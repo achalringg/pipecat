@@ -1,0 +1,4 @@
+<Response>
+    <Record fileFormat="mp3" maxLength="240" recordSession="true"/>
+    <Stream bidirectional="true" keepCallAlive="true">{ngrok_url}/ws</Stream>
+</Response>

@@ -1,0 +1,89 @@
+import uvicorn
+import os
+from fastapi import FastAPI, WebSocket, Request, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.responses import HTMLResponse, PlainTextResponse
+import plivo
+from bot import run_bot
+
+app = FastAPI()
+ngrok_url = os.getenv("NGROK_URL")
+print(ngrok_url)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # Allow all origins for testing
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.post("/call")
+async def make_call(request: Request):
+    try:
+        call_details = await request.json()
+        plivo_client = plivo.RestClient(os.getenv("PLIVO_AUTH_ID"), os.getenv("PLIVO_AUTH_TOKEN"))
+        plivo_client.calls.create(
+            from_=call_details.get("from"),
+            to_=call_details.get("recipient_phone_number"),
+            answer_url=f"{ngrok_url}/start_call",
+            hangup_url=f"{ngrok_url}/plivo_hangup_callback",
+            answer_method="POST",
+        )
+        plivo_client.__exit__()
+    except HTTPException as e:
+        print(f"Exception occurred in make_call: {e}")
+        raise e  # Re-raise the HTTPException to send the same status code and message
+    except Exception as e:
+        print(f"Exception occurred in make_call: {e}")
+        raise HTTPException(status_code=500, detail="Internal Server Error")
+
+
+@app.post("/start_call")
+async def start_call():
+    print("POST Plivo XML")
+    wss_ngrok_url = ngrok_url.replace("https:", "wss:")
+    formated_xml = open("templates/streams.xml").read().format(ngrok_url=wss_ngrok_url)
+    return HTMLResponse(formated_xml, media_type="application/xml")
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    await websocket.accept()
+    print("WebSocket connection accepted")
+
+    try:
+        # Wait for the initial connection message
+        connection_data = await websocket.receive_json()
+        print("Connection data received:", connection_data, flush=True)
+
+        # Extract the stream ID from the connection data
+        stream_id = connection_data.get("streamId")
+        if not stream_id:
+            raise ValueError("Stream ID not found in connection data")
+
+        print(f"Stream ID: {stream_id}")
+
+        # Wait for the start event
+        start_event = await websocket.receive_json()
+        if start_event.get("event") != "start":
+            raise ValueError("Expected 'start' event not received")
+
+        print("Start event received:", start_event, flush=True)
+
+        # Run the bot with the established WebSocket connection and stream ID
+        await run_bot(websocket, stream_id)
+
+    except Exception as e:
+        print(f"Error in WebSocket connection: {str(e)}", flush=True)
+        await websocket.close()
+
+
+@app.post("/plivo_hangup_callback")
+async def plivo_hangup_callback(request: Request):
+    # add any post call hangup processing
+    return PlainTextResponse("", status_code=200)
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=8765)
