@@ -30,7 +30,6 @@ async def make_call(request: Request):
             hangup_url=f"{ngrok_url}/plivo_hangup_callback",
             answer_method="POST",
         )
-        plivo_client.__exit__()
     except HTTPException as e:
         print(f"Exception occurred in make_call: {e}")
         raise e  # Re-raise the HTTPException to send the same status code and message

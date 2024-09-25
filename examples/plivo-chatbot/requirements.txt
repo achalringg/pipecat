@@ -1,4 +1,4 @@
-pipecat-ai[daily,cartesia,openai,silero,deepgram]
+pipecat-ai[daily,cartesia,openai,silero,deepgram,azure]
 fastapi
 uvicorn
 python-dotenv

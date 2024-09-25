@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 from pipecat.frames.frames import AudioRawFrame, Frame, StartInterruptionFrame
 from pipecat.serializers.base_serializer import FrameSerializer
-from pipecat.utils.audio import pcm_to_mulaw, mulaw_to_pcm
+from pipecat.utils.audio import pcm_to_ulaw, ulaw_to_pcm
 
 
 class PlivoFrameSerializer(FrameSerializer):
@@ -21,7 +21,7 @@ class PlivoFrameSerializer(FrameSerializer):
         if isinstance(frame, AudioRawFrame):
             data = frame.audio
 
-            serialized_data = pcm_to_mulaw(data, frame.sample_rate, self._params.plivo_sample_rate)
+            serialized_data = pcm_to_ulaw(data, frame.sample_rate, self._params.plivo_sample_rate)
             payload = base64.b64encode(serialized_data).decode("utf-8")
             answer = {
                 "event": "playAudio",
@@ -48,7 +48,7 @@ class PlivoFrameSerializer(FrameSerializer):
             payload_base64 = message["media"]["payload"]
             payload = base64.b64decode(payload_base64)
 
-            deserialized_data = mulaw_to_pcm(
+            deserialized_data = ulaw_to_pcm(
                 payload, self._params.plivo_sample_rate, self._params.sample_rate
             )
             audio_frame = AudioRawFrame(
