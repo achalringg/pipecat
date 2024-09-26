@@ -17,6 +17,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from pipecat.frames.frames import (
+    AudioRawFrame,
     ErrorFrame,
     Frame,
     FunctionCallInProgressFrame,
@@ -90,27 +91,7 @@ class BaseOpenAILLMService(LLMService):
     calls from the LLM.
     """
 
-    class InputParams(BaseModel):
-        frequency_penalty: Optional[float] = Field(
-            default_factory=lambda: NOT_GIVEN, ge=-2.0, le=2.0
-        )
-        presence_penalty: Optional[float] = Field(
-            default_factory=lambda: NOT_GIVEN, ge=-2.0, le=2.0
-        )
-        seed: Optional[int] = Field(default_factory=lambda: NOT_GIVEN, ge=0)
-        temperature: Optional[float] = Field(default_factory=lambda: NOT_GIVEN, ge=0.0, le=2.0)
-        top_p: Optional[float] = Field(default_factory=lambda: NOT_GIVEN, ge=0.0, le=1.0)
-        extra: Optional[Dict[str, Any]] = Field(default_factory=dict)
-
-    def __init__(
-        self,
-        *,
-        model: str,
-        api_key=None,
-        base_url=None,
-        params: InputParams = InputParams(),
-        **kwargs,
-    ):
+    def __init__(self, *, model: str, api_key=None, base_url=None, **kwargs):
         super().__init__(**kwargs)
         self._settings = {
             "frequency_penalty": params.frequency_penalty,
@@ -202,11 +183,13 @@ class BaseOpenAILLMService(LLMService):
 
         async for chunk in chunk_stream:
             if chunk.usage:
-                tokens = LLMTokenUsage(
-                    prompt_tokens=chunk.usage.prompt_tokens,
-                    completion_tokens=chunk.usage.completion_tokens,
-                    total_tokens=chunk.usage.total_tokens,
-                )
+                tokens = {
+                    "processor": self.name,
+                    "model": self._model,
+                    "prompt_tokens": chunk.usage.prompt_tokens,
+                    "completion_tokens": chunk.usage.completion_tokens,
+                    "total_tokens": chunk.usage.total_tokens,
+                }
                 await self.start_llm_usage_metrics(tokens)
 
             if len(chunk.choices) == 0:
@@ -309,14 +292,8 @@ class OpenAIContextAggregatorPair:
 
 
 class OpenAILLMService(BaseOpenAILLMService):
-    def __init__(
-        self,
-        *,
-        model: str = "gpt-4o",
-        params: BaseOpenAILLMService.InputParams = BaseOpenAILLMService.InputParams(),
-        **kwargs,
-    ):
-        super().__init__(model=model, params=params, **kwargs)
+    def __init__(self, *, model: str = "gpt-4o", **kwargs):
+        super().__init__(model=model, **kwargs)
 
     @staticmethod
     def create_context_aggregator(
@@ -339,7 +316,7 @@ class OpenAIImageGenService(ImageGenService):
         model: str = "dall-e-3",
     ):
         super().__init__()
-        self.set_model_name(model)
+        self._model = model
         self._image_size = image_size
         self._client = AsyncOpenAI(api_key=api_key)
         self._aiohttp_session = aiohttp_session
@@ -348,7 +325,7 @@ class OpenAIImageGenService(ImageGenService):
         logger.debug(f"Generating image from prompt: {prompt}")
 
         image = await self._client.images.generate(
-            prompt=prompt, model=self.model_name, n=1, size=self._image_size
+            prompt=prompt, model=self._model, n=1, size=self._image_size
         )
 
         image_url = image.data[0].url
@@ -381,12 +358,11 @@ class OpenAITTSService(TTSService):
         self,
         *,
         api_key: str | None = None,
-        voice: str = "alloy",
+        voice: Literal["alloy", "echo", "fable", "onyx", "nova", "shimmer"] = "alloy",
         model: Literal["tts-1", "tts-1-hd"] = "tts-1",
-        sample_rate: int = 24000,
         **kwargs,
     ):
-        super().__init__(sample_rate=sample_rate, **kwargs)
+        super().__init__(**kwargs)
 
         self._settings = {
             "sample_rate": sample_rate,

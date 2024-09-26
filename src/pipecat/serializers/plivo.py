@@ -20,6 +20,7 @@ class PlivoFrameSerializer(FrameSerializer):
     def serialize(self, frame: Frame) -> str | bytes | None:
         if isinstance(frame, AudioRawFrame):
             data = frame.audio
+            # Frame.sample_rate is 16000
 
             serialized_data = pcm_to_ulaw(data, frame.sample_rate, self._params.plivo_sample_rate)
             payload = base64.b64encode(serialized_data).decode("utf-8")
@@ -40,6 +41,7 @@ class PlivoFrameSerializer(FrameSerializer):
             return json.dumps(answer)
 
     def deserialize(self, data: str | bytes) -> Frame | None:
+        # print("Deserialising data", data)
         message = json.loads(data)
 
         if message["event"] != "media":
@@ -54,4 +56,5 @@ class PlivoFrameSerializer(FrameSerializer):
             audio_frame = AudioRawFrame(
                 audio=deserialized_data, num_channels=1, sample_rate=self._params.sample_rate
             )
+            # print("Audio frame", audio_frame.audio)
             return audio_frame

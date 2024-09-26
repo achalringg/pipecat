@@ -53,22 +53,17 @@ async def websocket_endpoint(websocket: WebSocket):
 
     try:
         # Wait for the initial connection message
-        connection_data = await websocket.receive_json()
-        print("Connection data received:", connection_data, flush=True)
+        start_event = await websocket.receive_json()
+        print("Start event received:", start_event, flush=True)
+        if start_event.get("event") != "start":
+            raise ValueError("Expected 'start' event not received")
 
         # Extract the stream ID from the connection data
-        stream_id = connection_data.get("streamId")
+        stream_id = start_event.get("start").get("streamId")
         if not stream_id:
             raise ValueError("Stream ID not found in connection data")
 
         print(f"Stream ID: {stream_id}")
-
-        # Wait for the start event
-        start_event = await websocket.receive_json()
-        if start_event.get("event") != "start":
-            raise ValueError("Expected 'start' event not received")
-
-        print("Start event received:", start_event, flush=True)
 
         # Run the bot with the established WebSocket connection and stream ID
         await run_bot(websocket, stream_id)
@@ -80,9 +75,13 @@ async def websocket_endpoint(websocket: WebSocket):
 
 @app.post("/plivo_hangup_callback")
 async def plivo_hangup_callback(request: Request):
+    """
+    Sample request.body()
+    Request body: b'ALegRequestUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&ALegUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&AnswerTime=2024-09-26+14%3A05%3A18&BillDuration=120&BillRate=0.005&CallStatus=completed&CallUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&Direction=outbound&Duration=66&EndTime=2024-09-26+14%3A06%3A23&Event=Hangup&From=917658035735900&HangupCause=NORMAL_CLEARING&HangupCauseCode=4000&HangupCauseName=Normal+Hangup&HangupSource=Callee&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-09-26+08%3A35%3A10.910772&StartTime=2024-09-26+14%3A05%3A08&To=91773345553974342&TotalCost=0.01000'
+    """
     # add any post call hangup processing
     return PlainTextResponse("", status_code=200)
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=8765)
+    uvicorn.run("server:app", host="0.0.0.0", port=8765, reload=True)
