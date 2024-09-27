@@ -2,7 +2,7 @@
 FROM python:3.10-bullseye
 
 # Set the working directory in the container
-WORKDIR /twilio-chatbot
+WORKDIR /plivo-chatbot
 
 # Copy the requirements file into the container
 COPY requirements.txt .

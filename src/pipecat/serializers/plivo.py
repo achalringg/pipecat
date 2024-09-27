@@ -37,7 +37,7 @@ class PlivoFrameSerializer(FrameSerializer):
             return json.dumps(answer)
 
         if isinstance(frame, StartInterruptionFrame):
-            answer = {"event": "clear", "streamId": self._stream_id}
+            answer = {"event": "clearAudio", "streamId": self._stream_id}
             return json.dumps(answer)
 
     def deserialize(self, data: str | bytes) -> Frame | None:
