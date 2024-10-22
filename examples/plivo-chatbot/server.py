@@ -1,10 +1,11 @@
 import uvicorn
 import os
-from fastapi import FastAPI, WebSocket, Request, HTTPException
+from fastapi import FastAPI, WebSocket, Request, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import HTMLResponse, PlainTextResponse
 import plivo
 from bot import run_bot
+import urllib.parse
 
 app = FastAPI()
 ngrok_url = os.getenv("NGROK_URL")
@@ -23,13 +24,31 @@ async def make_call(request: Request):
     try:
         call_details = await request.json()
         plivo_client = plivo.RestClient(os.getenv("PLIVO_AUTH_ID"), os.getenv("PLIVO_AUTH_TOKEN"))
+        callback_url = call_details.get("callback_url")
+        call_id = call_details.get("call_id")
+        if callback_url:
+            encoded_callback_url = urllib.parse.quote(callback_url)
+            encoded_call_id = urllib.parse.quote(call_id)
+            answer_url = f"{ngrok_url}/start_call?callback_url={encoded_callback_url}&callback_call_id={encoded_call_id}"
+            hangup_url = f"{ngrok_url}/plivo_hangup_callback?callback_url={encoded_callback_url}&callback_call_id={encoded_call_id}"
+        else:
+            answer_url = f"{ngrok_url}/start_call"
+            hangup_url = f"{ngrok_url}/plivo_hangup_callback"
+
         plivo_client.calls.create(
             from_=call_details.get("from"),
             to_=call_details.get("recipient_phone_number"),
-            answer_url=f"{ngrok_url}/start_call",
-            hangup_url=f"{ngrok_url}/plivo_hangup_callback",
+            answer_url=answer_url,
+            hangup_url=hangup_url,
             answer_method="POST",
         )
+        # plivo_client.calls.create(
+        #     from_=call_details.get("from"),
+        #     to_=call_details.get("recipient_phone_number"),
+        #     answer_url=f"{ngrok_url}/start_call",
+        #     hangup_url=f"{ngrok_url}/plivo_hangup_callback",
+        #     answer_method="POST",
+        # )
     except HTTPException as e:
         print(f"Exception occurred in make_call: {e}")
         raise e  # Re-raise the HTTPException to send the same status code and message
@@ -39,7 +58,7 @@ async def make_call(request: Request):
 
 
 @app.post("/start_call")
-async def start_call():
+async def start_call(callback_url: str = Query(None), callback_call_id: str = Query(None)):
     print("POST Plivo XML")
     wss_ngrok_url = ngrok_url.replace("https:", "wss:")
     formated_xml = open("templates/streams.xml").read().format(ngrok_url=wss_ngrok_url)
@@ -86,10 +105,32 @@ async def plivo_hangup_callback(request: Request):
     # add any post call hangup processing
     print("hello")
     print(await request.body())
+    print(await request.query_params())
     return PlainTextResponse("", status_code=200)
     """
     User cut the call: b'AnswerTime=&BillDuration=0&BillRate=0.005&CallStatus=busy&CallUUID=672b0b3f-e4b9-46e7-8fa9-3b48c7da8683&Direction=outbound&Duration=0&EndTime=2024-10-22+16%3A41%3A21&Event=Hangup&From=%2B918035735900&HangupCause=USER_BUSY&HangupCauseCode=3010&HangupCauseName=Busy+Line&HangupSource=Carrier&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=672b0b3f-e4b9-46e7-8fa9-3b48c7da8683&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-22+11%3A10%3A48.129660&StartTime=2024-10-22+16%3A40%3A48&To=919494865411&TotalCost=0.00000'
     We eneded the call due to timeout: b'ALegRequestUUID=cc32f844-e376-4dd7-b514-d55553f8f854&ALegUUID=cc32f844-e376-4dd7-b514-d55553f8f854&AnswerTime=2024-10-22+18%3A01%3A01&BillDuration=60&BillRate=0.005&CallStatus=completed&CallUUID=cc32f844-e376-4dd7-b514-d55553f8f854&Direction=outbound&Duration=8&EndTime=2024-10-22+18%3A01%3A09&Event=Hangup&From=918035735900&HangupCause=NORMAL_CLEARING&HangupCauseCode=4010&HangupCauseName=End+Of+XML+Instructions&HangupSource=Plivo&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=cc32f844-e376-4dd7-b514-d55553f8f854&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-22+12%3A30%3A58.640040&StartTime=2024-10-22+18%3A00%3A57&To=919494865411&TotalCost=0.00500'
+    Call Statuses: 
+    in-progress	
+The call was answered and is in progress. Calls with this status can be terminated using the Hangup API.
+
+completed	
+The call was completed, terminated either by the Hangup API or by one of the parties in the call.
+
+ringing	
+The call is ringing. This status is sent to the Ring URL.
+
+no-answer	
+The call was not answered.
+
+busy	
+The called line is busy.
+
+cancel	
+The call was canceled by the caller.
+
+timeout	
+There was a timeout while connecting your call, caused by either an issue with one of the terminating carriers or network lag in our system
     """
 
 
