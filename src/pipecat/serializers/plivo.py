@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 from pipecat.frames.frames import AudioRawFrame, Frame, StartInterruptionFrame
 from pipecat.serializers.base_serializer import FrameSerializer
-from pipecat.utils.audio import pcm_to_ulaw, ulaw_to_pcm
+from pipecat.audio.utils import pcm_to_ulaw, ulaw_to_pcm
 
 
 class PlivoFrameSerializer(FrameSerializer):

@@ -4,12 +4,16 @@ This project is a FastAPI-based chatbot that integrates with Twilio to handle We
 
 ## Table of Contents
 
-- [Features](#features)
-- [Requirements](#requirements)
-- [Installation](#installation)
-- [Configure Twilio URLs](#configure-twilio-urls)
-- [Running the Application](#running-the-application)
-- [Usage](#usage)
+- [Twilio Chatbot](#twilio-chatbot)
+  - [Table of Contents](#table-of-contents)
+  - [Features](#features)
+  - [Requirements](#requirements)
+  - [Installation](#installation)
+  - [Configure Twilio URLs](#configure-twilio-urls)
+  - [Running the Application](#running-the-application)
+    - [Using Python](#using-python)
+    - [Using Docker](#using-docker)
+  - [Usage](#usage)
 
 ## Features
 
@@ -81,3 +85,11 @@ This project is a FastAPI-based chatbot that integrates with Twilio to handle We
 ## Usage
 
 To start a call, simply make a call to your Twilio phone number. The webhook URL will direct the call to your FastAPI application, which will handle it accordingly.
+
+
+
+1. ngrok http 8765
+2. Put the ngrok url in the .env file
+3. pip install requirements.txt
+4. To use local: pip install --editable ".[daily,cartesia,openai,silero,deepgram,azure]"
+5. python server.py

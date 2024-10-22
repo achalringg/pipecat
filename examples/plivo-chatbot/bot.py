@@ -1,7 +1,9 @@
 import os
 import sys
+import aiohttp
+import base64
 
-from pipecat.frames.frames import EndFrame, LLMMessagesFrame
+from pipecat.frames.frames import EndFrame, LLMMessagesFrame, TTSSpeakFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
@@ -20,6 +22,7 @@ from pipecat.transports.network.fastapi_websocket import (
 )
 from pipecat.vad.silero import SileroVADAnalyzer
 from pipecat.serializers.plivo import PlivoFrameSerializer
+from pipecat.processors.user_idle_processor import UserIdleProcessor
 
 from loguru import logger
 
@@ -31,7 +34,7 @@ logger.remove(0)
 logger.add(sys.stderr, level="DEBUG")
 
 
-async def run_bot(websocket_client, stream_sid):
+async def run_bot(websocket_client, call_id, stream_id):
     transport = FastAPIWebsocketTransport(
         websocket=websocket_client,
         params=FastAPIWebsocketParams(
@@ -40,7 +43,7 @@ async def run_bot(websocket_client, stream_sid):
             vad_enabled=True,
             vad_analyzer=SileroVADAnalyzer(),
             vad_audio_passthrough=True,
-            serializer=PlivoFrameSerializer(stream_sid),
+            serializer=PlivoFrameSerializer(stream_id),
         ),
     )
 
@@ -68,10 +71,51 @@ async def run_bot(websocket_client, stream_sid):
     tma_in = LLMUserResponseAggregator(messages)
     tma_out = LLMAssistantResponseAggregator(messages)
 
+    async def user_idle_callback(user_idle: UserIdleProcessor):
+        # messages.append(
+        #     {
+        #         "role": "system",
+        #         "content": "Ask the user if they are still there and try to prompt for some input, but be short.",
+        #     }
+        # )
+        # await user_idle.push_frame(LLMMessagesFrame(messages))
+        # await user_idle.push_frame(TTSSpeakFrame("Hi, are you still there?"))
+        # await user_idle.push_frame(EndFrame()) This is not working
+        try:
+            # Inform Plivo to end the call
+            async with aiohttp.ClientSession() as session:
+                auth_id = os.getenv("PLIVO_AUTH_ID")
+                auth_token = os.getenv("PLIVO_AUTH_TOKEN")
+
+                # Create the Basic Auth token
+                auth_string = f"{auth_id}:{auth_token}"
+                auth_bytes = auth_string.encode("ascii")
+                base64_bytes = base64.b64encode(auth_bytes)
+                base64_auth = base64_bytes.decode("ascii")
+                plivo_url = (
+                    f"https://api.plivo.com/v1/Account/{auth_id}/Call/{call_id}/Stream/{stream_id}/"
+                )
+                headers = {
+                    "Authorization": f"Basic {base64_auth}",
+                    "Content-Type": "application/json",
+                }
+                async with session.delete(plivo_url, headers=headers) as response:
+                    if response.status == 204:
+                        logger.info("Successfully informed Plivo to end the call.")
+                    else:
+                        logger.error(
+                            f"Failed to end the call with Plivo. Status: {response.status}"
+                        )
+        except Exception as e:
+            logger.error(f"Exception while trying to end the call with Plivo: {e}")
+
+    user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=20.0)
+
     pipeline = Pipeline(
         [
             transport.input(),  # Websocket input from client
             stt,  # Speech-To-Text
+            user_idle,
             tma_in,  # User responses
             llm,  # LLM
             tts,  # Text-To-Speech
@@ -86,8 +130,9 @@ async def run_bot(websocket_client, stream_sid):
     async def on_client_connected(transport, client):
         logger.info("New client connection")
         # Kick off the conversation.
-        messages.append({"role": "system", "content": "Please introduce yourself to the user."})
-        await task.queue_frames([LLMMessagesFrame(messages)])
+        await tts.say("Hi! This is Tina calling fron CRED HR team.")
+        # messages.append({"role": "system", "content": "Please introduce yourself to the user."})
+        # await task.queue_frames([LLMMessagesFrame(messages)])
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
