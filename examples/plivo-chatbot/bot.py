@@ -12,7 +12,7 @@ from pipecat.processors.aggregators.llm_response import (
     LLMUserResponseAggregator,
 )
 
-# from pipecat.services.cartesia import CartesiaTTSService
+from pipecat.services.cartesia import CartesiaTTSService
 from pipecat.services.azure import AzureTTSService
 from pipecat.services.openai import OpenAILLMService
 from pipecat.services.deepgram import DeepgramSTTService
@@ -34,7 +34,25 @@ logger.remove(0)
 logger.add(sys.stderr, level="DEBUG")
 
 
-async def run_bot(websocket_client, call_id, stream_id):
+async def run_bot(websocket_client, call_id, stream_id, call_config=None):
+    # Default configurations
+    llm_model = "gpt-4o-mini"
+    tts_provider = "azure"
+    tts_voice = "en-US-SaraNeural"
+    intro_message = "Hi there!"
+    language = "en-IN"
+    prompt = "You are a helpful LLM in an audio call. Your goal is to demonstrate your capabilities in a succinct way. Your output will be converted to audio so don't include special characters in your answers. Respond to what the user said in a creative and helpful way."
+
+    # Override defaults with call_config if provided
+    if call_config:
+        print("Overrriding values")
+        llm_model = call_config.get("llm_model", llm_model)
+        tts_provider = call_config.get("tts_provider", tts_provider)
+        tts_voice = call_config.get("voice", tts_voice)
+        intro_message = call_config.get("intro_message", intro_message)
+        prompt = call_config.get("prompt", intro_message)
+        language = call_config.get("prompt", language)
+
     transport = FastAPIWebsocketTransport(
         websocket=websocket_client,
         params=FastAPIWebsocketParams(
@@ -47,7 +65,7 @@ async def run_bot(websocket_client, call_id, stream_id):
         ),
     )
 
-    llm = OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"), model="gpt-4o-mini")
+    llm = OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"), model=llm_model)
 
     stt = DeepgramSTTService(api_key=os.getenv("DEEPGRAM_API_KEY"))
 
@@ -55,16 +73,22 @@ async def run_bot(websocket_client, call_id, stream_id):
     #     api_key=os.getenv("CARTESIA_API_KEY"),
     #     voice_id="79a125e8-cd45-4c13-8a67-188112f4dd22",  # British Lady
     # )
-    tts = AzureTTSService(
-        api_key=os.getenv("AZURE_SPEECH_API_KEY"),
-        region=os.getenv("AZURE_SPEECH_REGION"),
-        voice="en-US-SaraNeural",
-    )
+    if tts_provider == "azure":
+        tts = AzureTTSService(
+            api_key=os.getenv("AZURE_SPEECH_API_KEY"),
+            region=os.getenv("AZURE_SPEECH_REGION"),
+            voice=tts_voice,
+        )
+    else:
+        tts = CartesiaTTSService(
+            api_key=os.getenv("CARTESIA_API_KEY"),
+            voice_id=tts_voice,
+        )
 
     messages = [
         {
             "role": "system",
-            "content": "You are a helpful LLM in an audio call. Your goal is to demonstrate your capabilities in a succinct way. Your output will be converted to audio so don't include special characters in your answers. Respond to what the user said in a creative and helpful way.",
+            "content": prompt,
         },
     ]
 
@@ -130,7 +154,7 @@ async def run_bot(websocket_client, call_id, stream_id):
     async def on_client_connected(transport, client):
         logger.info("New client connection")
         # Kick off the conversation.
-        await tts.say("Hi! This is Tina calling fron CRED HR team.")
+        await tts.say(intro_message)
         # messages.append({"role": "system", "content": "Please introduce yourself to the user."})
         # await task.queue_frames([LLMMessagesFrame(messages)])
 
