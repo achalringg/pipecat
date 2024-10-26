@@ -6,6 +6,9 @@ from starlette.responses import HTMLResponse, PlainTextResponse
 import plivo
 from bot import run_bot
 import urllib.parse
+import aiohttp
+from urllib.parse import parse_qs
+
 
 app = FastAPI()
 ngrok_url = os.getenv("NGROK_URL")
@@ -88,13 +91,33 @@ async def ring_call(
 ):
     request_body = await request.body()
     print(f"Request body: {request_body}")
+    parsed_body = parse_qs(request_body.decode())
+    call_uuid = parsed_body.get("CallUUID", [None])[0]
+    print(f"Ringing: Call UUID: {call_uuid}")
     """
     Request body: b'CallStatus=ringing&CallUUID=38cb006a-e25d-4455-9862-27550dbea7e9&CallerName=&Direction=outbound&Event=Ring&From=%2B918035735900&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=38cb006a-e25d-4455-9862-27550dbea7e9&SessionStart=2024-10-25+14%3A13%3A35.846244&To=919494865411'
     """
     if update_call_status_url:
+        # Parse the request body to extract CallUUID
+        parsed_body = parse_qs(request_body.decode())
+        call_uuid = parsed_body.get("CallUUID", [None])[0]
         print(f"Update call status URL: {update_call_status_url}")
         url = update_call_status_url.format(callback_call_id)
         print(url)
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                url,
+                json={
+                    "call_id": callback_call_id,
+                    "status": "ringing",
+                    "call_provider": "plivo",
+                    "call_provider_call_id": call_uuid,
+                },
+            ) as response:
+                response_text = await response.text()
+                print(
+                    f"Ringing callback Response status: {response.status}, Response body: {response_text}"
+                )
     return PlainTextResponse("", status_code=200)
 
 
@@ -134,15 +157,36 @@ async def websocket_endpoint(
 
 
 @app.post("/plivo_hangup_callback")
-async def plivo_hangup_callback(request: Request):
+async def plivo_hangup_callback(
+    request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
+):
     """
     Sample request.body()
     Request body: b'ALegRequestUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&ALegUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&AnswerTime=2024-09-26+14%3A05%3A18&BillDuration=120&BillRate=0.005&CallStatus=completed&CallUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&Direction=outbound&Duration=66&EndTime=2024-09-26+14%3A06%3A23&Event=Hangup&From=917658035735900&HangupCause=NORMAL_CLEARING&HangupCauseCode=4000&HangupCauseName=Normal+Hangup&HangupSource=Callee&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-09-26+08%3A35%3A10.910772&StartTime=2024-09-26+14%3A05%3A08&To=91773345553974342&TotalCost=0.01000'
     """
     # add any post call hangup processing
-    print("hello")
-    print(await request.body())
-    print(await request.query_params())
+    request_body = await request.body()
+    print(f"Request body: {request_body}")
+    parsed_body = parse_qs(request_body.decode())
+    call_uuid = parsed_body.get("CallUUID", [None])[0]
+    if update_call_status_url:
+        url = update_call_status_url.format(callback_call_id)
+        call_status = parsed_body.get("CallStatus", [None])[0]
+        print(url)
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                url,
+                json={
+                    "call_id": callback_call_id,
+                    "status": call_status,
+                    "call_provider": "plivo",
+                    "call_provider_call_id": call_uuid,
+                },
+            ) as response:
+                response_text = await response.text()
+                print(
+                    f"Hangup callback Response status: {response.status}, Response body: {response_text}"
+                )
     return PlainTextResponse("", status_code=200)
     """
     User cut the call: b'AnswerTime=&BillDuration=0&BillRate=0.005&CallStatus=busy&CallUUID=672b0b3f-e4b9-46e7-8fa9-3b48c7da8683&Direction=outbound&Duration=0&EndTime=2024-10-22+16%3A41%3A21&Event=Hangup&From=%2B918035735900&HangupCause=USER_BUSY&HangupCauseCode=3010&HangupCauseName=Busy+Line&HangupSource=Carrier&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=672b0b3f-e4b9-46e7-8fa9-3b48c7da8683&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-22+11%3A10%3A48.129660&StartTime=2024-10-22+16%3A40%3A48&To=919494865411&TotalCost=0.00000'
