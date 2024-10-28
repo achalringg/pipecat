@@ -11,8 +11,9 @@ from pipecat.processors.aggregators.llm_response import (
     LLMAssistantResponseAggregator,
     LLMUserResponseAggregator,
 )
-
+from src.pipecat.transcriptions.language import Language
 from pipecat.services.cartesia import CartesiaTTSService
+from pipecat.services.elevenlabs import ElevenLabsTTSService
 from pipecat.services.azure import AzureTTSService
 from pipecat.services.openai import OpenAILLMService
 from pipecat.services.deepgram import DeepgramSTTService
@@ -74,15 +75,24 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
     #     voice_id="79a125e8-cd45-4c13-8a67-188112f4dd22",  # British Lady
     # )
     if tts_provider == "azure":
+        input_params = AzureTTSService.InputParams(language=Language(language))
         tts = AzureTTSService(
             api_key=os.getenv("AZURE_SPEECH_API_KEY"),
             region=os.getenv("AZURE_SPEECH_REGION"),
             voice=tts_voice,
+            params=input_params,
+        )
+    elif tts_provider == "elevenlabs":
+        input_params = ElevenLabsTTSService.InputParams(language=Language(language))
+        tts = ElevenLabsTTSService(
+            api_key=os.getenv("ELEVENLABS_API_KEY", ""), voice_id=tts_voice, params=input_params
         )
     else:
+        input_params = CartesiaTTSService.InputParams(language=Language(language))
         tts = CartesiaTTSService(
             api_key=os.getenv("CARTESIA_API_KEY"),
             voice_id=tts_voice,
+            params=input_params,
         )
 
     messages = [

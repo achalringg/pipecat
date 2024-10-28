@@ -106,7 +106,6 @@ async def ring_call(
         call_uuid = parsed_body.get("CallUUID", [None])[0]
         print(f"Update call status URL: {update_call_status_url}")
         url = update_call_status_url.format(callback_call_id)
-        print(url)
         async with aiohttp.ClientSession() as session:
             async with session.patch(
                 url,
@@ -177,6 +176,8 @@ async def plivo_hangup_callback(
     if update_call_status_url:
         url = update_call_status_url.format(callback_call_id)
         call_status = parsed_body.get("CallStatus", [None])[0]
+        if callback_call_id in call_config_cache:
+            del call_config_cache[callback_call_id]
         async with aiohttp.ClientSession() as session:
             async with session.patch(
                 url,

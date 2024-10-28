@@ -89,7 +89,7 @@ To start a call, simply make a call to your Twilio phone number. The webhook URL
 
 
 1. ngrok http 8765
-2. Put the ngrok url in the .env file
-3. pip install requirements.txt
-4. To use local: pip install --editable ".[daily,cartesia,openai,silero,deepgram,azure]"
+2. Put the ngrok url in the .env file https://8bde-4-186-62-155.ngrok-free.app
+3. pip install -r requirements.txt
+4. To use local: pip install --editable ".[daily,cartesia,openai,silero,deepgram,azure,elevenlabs]" -> This should be run in the root dir
 5. python server.py
