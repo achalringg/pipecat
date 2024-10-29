@@ -152,7 +152,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
         except Exception as e:
             logger.error(f"Exception while trying to end the call with Plivo: {e}")
 
-    user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=15.0)
+    user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=20.0)
 
     pipeline = Pipeline(
         [
