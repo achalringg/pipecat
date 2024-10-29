@@ -11,7 +11,7 @@ from pipecat.processors.aggregators.llm_response import (
     LLMAssistantResponseAggregator,
     LLMUserResponseAggregator,
 )
-from src.pipecat.transcriptions.language import Language
+from pipecat.transcriptions.language import Language
 from pipecat.services.cartesia import CartesiaTTSService
 from pipecat.services.elevenlabs import ElevenLabsTTSService
 from pipecat.services.azure import AzureTTSService
@@ -52,7 +52,9 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
         tts_voice = call_config.get("voice", tts_voice)
         intro_message = call_config.get("intro_message", intro_message)
         prompt = call_config.get("prompt", intro_message)
-        language = call_config.get("prompt", language)
+        language = call_config.get("language", language)
+        if language.lower() == "hi-in":
+            language = "hi"
 
     transport = FastAPIWebsocketTransport(
         websocket=websocket_client,
@@ -143,7 +145,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
         except Exception as e:
             logger.error(f"Exception while trying to end the call with Plivo: {e}")
 
-    user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=20.0)
+    user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=15.0)
 
     pipeline = Pipeline(
         [
