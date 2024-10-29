@@ -85,16 +85,23 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
             params=input_params,
         )
     elif tts_provider == "elevenlabs":
+        # eleven_turbo_v2_5 / eleven_multilingual_v2
+        tts_model = call_config.get("tts_model", "eleven_turbo_v2_5")
         input_params = ElevenLabsTTSService.InputParams(language=Language(language))
         tts = ElevenLabsTTSService(
-            api_key=os.getenv("ELEVENLABS_API_KEY", ""), voice_id=tts_voice, params=input_params
+            api_key=os.getenv("ELEVENLABS_API_KEY", ""),
+            voice_id=tts_voice,
+            params=input_params,
+            model=tts_model,
         )
     else:
         input_params = CartesiaTTSService.InputParams(language=Language(language))
+        tts_model = call_config.get("tts_model", "sonic-english")
         tts = CartesiaTTSService(
             api_key=os.getenv("CARTESIA_API_KEY"),
             voice_id=tts_voice,
             params=input_params,
+            model=tts_model,
         )
 
     messages = [
