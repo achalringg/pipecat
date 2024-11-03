@@ -22,6 +22,7 @@ app.add_middleware(
 )
 
 call_config_cache = {}
+websocket_connections = {}
 
 
 @app.post("/call")
@@ -134,6 +135,8 @@ async def websocket_endpoint(
 ):
     await websocket.accept()
     print("WebSocket connection accepted")
+    if callback_call_id:
+        websocket_connections[callback_call_id] = websocket
 
     try:
         # Wait for the initial connection message
@@ -161,6 +164,10 @@ async def websocket_endpoint(
     except Exception as e:
         print(f"Error in WebSocket connection: {str(e)}", flush=True)
         await websocket.close()
+    finally:
+        # Ensure the WebSocket is removed from the dictionary when closed
+        if callback_call_id and callback_call_id in websocket_connections:
+            del websocket_connections[callback_call_id]
 
 
 @app.post("/plivo_hangup_callback")
@@ -198,6 +205,14 @@ async def plivo_hangup_callback(
                     )
     except Exception as e:
         print("Error in hangup callback", flush=True)
+
+    if callback_call_id:
+        websocket = websocket_connections.get(callback_call_id)
+        if websocket:
+            await websocket.close()
+            print(f"WebSocket connection closed for callback_call_id: {callback_call_id}")
+            del websocket_connections[callback_call_id]
+
     return PlainTextResponse("", status_code=200)
     """
     User cut the call: b'AnswerTime=&BillDuration=0&BillRate=0.005&CallStatus=busy&CallUUID=672b0b3f-e4b9-46e7-8fa9-3b48c7da8683&Direction=outbound&Duration=0&EndTime=2024-10-22+16%3A41%3A21&Event=Hangup&From=%2B918035735900&HangupCause=USER_BUSY&HangupCauseCode=3010&HangupCauseName=Busy+Line&HangupSource=Carrier&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=672b0b3f-e4b9-46e7-8fa9-3b48c7da8683&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-22+11%3A10%3A48.129660&StartTime=2024-10-22+16%3A40%3A48&To=919494865411&TotalCost=0.00000'

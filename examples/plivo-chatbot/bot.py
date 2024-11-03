@@ -25,6 +25,7 @@ from pipecat.transports.network.fastapi_websocket import (
 from pipecat.vad.silero import SileroVADAnalyzer
 from pipecat.serializers.plivo import PlivoFrameSerializer
 from pipecat.processors.user_idle_processor import UserIdleProcessor
+from pipecat.processors.frame_processor import FrameDirection
 
 from loguru import logger
 
@@ -169,6 +170,8 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
                         )
         except Exception as e:
             logger.error(f"Exception while trying to end the call with Plivo: {e}")
+        # user_idle.push_frame(EndFrame(), FrameDirection.UPSTREAM)
+        # user_idle.push_frame(EndFrame(), FrameDirection.DOWNSTREAM)
 
     user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=20.0)
 
