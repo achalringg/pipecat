@@ -100,26 +100,29 @@ async def ring_call(
     """
     Request body: b'CallStatus=ringing&CallUUID=38cb006a-e25d-4455-9862-27550dbea7e9&CallerName=&Direction=outbound&Event=Ring&From=%2B918035735900&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=38cb006a-e25d-4455-9862-27550dbea7e9&SessionStart=2024-10-25+14%3A13%3A35.846244&To=919494865411'
     """
-    if update_call_status_url:
-        # Parse the request body to extract CallUUID
-        parsed_body = parse_qs(request_body.decode())
-        call_uuid = parsed_body.get("CallUUID", [None])[0]
-        print(f"Update call status URL: {update_call_status_url}")
-        url = update_call_status_url.format(callback_call_id)
-        async with aiohttp.ClientSession() as session:
-            async with session.patch(
-                url,
-                json={
-                    "call_id": callback_call_id,
-                    "status": "ringing",
-                    "call_provider": "plivo",
-                    "call_provider_call_id": call_uuid,
-                },
-            ) as response:
-                response_text = await response.text()
-                print(
-                    f"Ringing callback Response status: {response.status}, Response body: {response_text}"
-                )
+    try:
+        if update_call_status_url:
+            # Parse the request body to extract CallUUID
+            parsed_body = parse_qs(request_body.decode())
+            call_uuid = parsed_body.get("CallUUID", [None])[0]
+            print(f"Update call status URL: {update_call_status_url}")
+            url = update_call_status_url.format(callback_call_id)
+            async with aiohttp.ClientSession() as session:
+                async with session.patch(
+                    url,
+                    json={
+                        "call_id": callback_call_id,
+                        "status": "ringing",
+                        "call_provider": "plivo",
+                        "call_provider_call_id": call_uuid,
+                    },
+                ) as response:
+                    response_text = await response.text()
+                    print(
+                        f"Ringing callback Response status: {response.status}, Response body: {response_text}"
+                    )
+    except Exception as e:
+        print("Exception occurred in updating status call back in ring_call")
     return PlainTextResponse("", status_code=200)
 
 
@@ -173,25 +176,28 @@ async def plivo_hangup_callback(
     print(f"Request body: {request_body}")
     parsed_body = parse_qs(request_body.decode())
     call_uuid = parsed_body.get("CallUUID", [None])[0]
-    if update_call_status_url:
-        url = update_call_status_url.format(callback_call_id)
-        call_status = parsed_body.get("CallStatus", [None])[0]
-        if callback_call_id in call_config_cache:
-            del call_config_cache[callback_call_id]
-        async with aiohttp.ClientSession() as session:
-            async with session.patch(
-                url,
-                json={
-                    "call_id": callback_call_id,
-                    "status": call_status,
-                    "call_provider": "plivo",
-                    "call_provider_call_id": call_uuid,
-                },
-            ) as response:
-                response_text = await response.text()
-                print(
-                    f"Hangup callback Response status: {response.status}, Response body: {response_text}"
-                )
+    try:
+        if update_call_status_url:
+            url = update_call_status_url.format(callback_call_id)
+            call_status = parsed_body.get("CallStatus", [None])[0]
+            if callback_call_id in call_config_cache:
+                del call_config_cache[callback_call_id]
+            async with aiohttp.ClientSession() as session:
+                async with session.patch(
+                    url,
+                    json={
+                        "call_id": callback_call_id,
+                        "status": call_status,
+                        "call_provider": "plivo",
+                        "call_provider_call_id": call_uuid,
+                    },
+                ) as response:
+                    response_text = await response.text()
+                    print(
+                        f"Hangup callback Response status: {response.status}, Response body: {response_text}"
+                    )
+    except Exception as e:
+        print("Error in hangup callback", flush=True)
     return PlainTextResponse("", status_code=200)
     """
     User cut the call: b'AnswerTime=&BillDuration=0&BillRate=0.005&CallStatus=busy&CallUUID=672b0b3f-e4b9-46e7-8fa9-3b48c7da8683&Direction=outbound&Duration=0&EndTime=2024-10-22+16%3A41%3A21&Event=Hangup&From=%2B918035735900&HangupCause=USER_BUSY&HangupCauseCode=3010&HangupCauseName=Busy+Line&HangupSource=Carrier&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=672b0b3f-e4b9-46e7-8fa9-3b48c7da8683&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-22+11%3A10%3A48.129660&StartTime=2024-10-22+16%3A40%3A48&To=919494865411&TotalCost=0.00000'

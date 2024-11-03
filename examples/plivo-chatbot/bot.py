@@ -52,7 +52,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
         tts_provider = call_config.get("tts_provider", tts_provider)
         tts_voice = call_config.get("voice", tts_voice)
         intro_message = call_config.get("intro_message", intro_message)
-        prompt = call_config.get("prompt", intro_message)
+        prompt = call_config.get("prompt", prompt)
         language = call_config.get("language", language)
         stt_provider = call_config.get("stt_provider", stt_provider)
         if language.lower() == "hi-in":
