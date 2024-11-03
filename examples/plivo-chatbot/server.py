@@ -205,13 +205,15 @@ async def plivo_hangup_callback(
                     )
     except Exception as e:
         print("Error in hangup callback", flush=True)
-
-    if callback_call_id:
-        websocket = websocket_connections.get(callback_call_id)
-        if websocket:
-            await websocket.close()
-            print(f"WebSocket connection closed for callback_call_id: {callback_call_id}")
-            del websocket_connections[callback_call_id]
+    try:
+        if callback_call_id:
+            websocket = websocket_connections.get(callback_call_id)
+            if websocket:
+                await websocket.close()
+                print(f"WebSocket connection closed for callback_call_id: {callback_call_id}")
+                del websocket_connections[callback_call_id]
+    except Exception as e:
+        print("Websocket might be already closed")
 
     return PlainTextResponse("", status_code=200)
     """
