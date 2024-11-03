@@ -76,9 +76,15 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
     if stt_provider == "deepgram":
         live_options = LiveOptions(
             model="nova-2",
-            language=Language.EN_IN,
+            language=Language.EN,
             sample_rate=16000,
             encoding="linear16",
+            channels=1,
+            interim_results=True,
+            smart_format=True,
+            punctuate=True,
+            profanity_filter=True,
+            vad_events=False,
         )
         stt = DeepgramSTTService(
             api_key=os.getenv("DEEPGRAM_API_KEY"),
