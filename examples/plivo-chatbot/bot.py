@@ -14,7 +14,7 @@ from pipecat.processors.aggregators.llm_response import (
 from pipecat.transcriptions.language import Language
 from pipecat.services.cartesia import CartesiaTTSService
 from pipecat.services.elevenlabs import ElevenLabsTTSService
-from pipecat.services.azure import AzureTTSService
+from pipecat.services.azure import AzureTTSService, AzureSTTService
 from pipecat.services.openai import OpenAILLMService
 from pipecat.services.deepgram import DeepgramSTTService
 from deepgram import LiveOptions
@@ -44,7 +44,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
     intro_message = "Hi there!"
     language = "en-IN"
     prompt = "You are a helpful LLM in an audio call. Your goal is to demonstrate your capabilities in a succinct way. Your output will be converted to audio so don't include special characters in your answers. Respond to what the user said in a creative and helpful way."
-
+    stt_provider = "azure"
     # Override defaults with call_config if provided
     if call_config:
         print("Overrriding values")
@@ -54,6 +54,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
         intro_message = call_config.get("intro_message", intro_message)
         prompt = call_config.get("prompt", intro_message)
         language = call_config.get("language", language)
+        stt_provider = call_config.get("stt_provider", stt_provider)
         if language.lower() == "hi-in":
             language = "hi"
 
@@ -71,14 +72,22 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
 
     llm = OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"), model=llm_model)
 
-    live_options = LiveOptions(
-        model="nova-2",
-        language=Language.EN_IN,
-        sample_rate=16000,
-        encoding="linear16",
-    )
-
-    stt = DeepgramSTTService(api_key=os.getenv("DEEPGRAM_API_KEY"), live_options=live_options)
+    if stt_provider == "deepgram":
+        live_options = LiveOptions(
+            model="nova-2",
+            language=Language.EN_IN,
+            sample_rate=16000,
+            encoding="linear16",
+        )
+        stt = DeepgramSTTService(
+            api_key=os.getenv("DEEPGRAM_API_KEY"),
+            live_options=live_options,
+        )
+    elif stt_provider == "azure":
+        stt = AzureSTTService(
+            api_key=os.getenv("AZURE_SPEECH_API_KEY"),
+            region=os.getenv("AZURE_SPEECH_REGION"),
+        )
 
     # tts = CartesiaTTSService(
     #     api_key=os.getenv("CARTESIA_API_KEY"),
