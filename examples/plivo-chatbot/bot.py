@@ -71,14 +71,13 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
 
     llm = OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"), model=llm_model)
 
-    live_options = (
-        LiveOptions(
-            model="nova-2",
-            language=Language.EN_IN,
-            sample_rate=16000,
-            encoding="linear16",
-        ),
+    live_options = LiveOptions(
+        model="nova-2",
+        language=Language.EN_IN,
+        sample_rate=16000,
+        encoding="linear16",
     )
+
     stt = DeepgramSTTService(api_key=os.getenv("DEEPGRAM_API_KEY"), live_options=live_options)
 
     # tts = CartesiaTTSService(
