@@ -174,10 +174,10 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
             await user_idle.cleanup()
         except Exception as e:
             logger.error(f"User idle cleanup error: {e}")
-        try:
-            await websocket_client.close()
-        except Exception as e:
-            logger.error("Websocket might be already closed")
+        # try:
+        #     await websocket_client.close()
+        # except Exception as e:
+        #     logger.error("Websocket might be already closed")
         # user_idle.push_frame(EndFrame(), FrameDirection.UPSTREAM)
         # user_idle.push_frame(EndFrame(), FrameDirection.DOWNSTREAM)
 
