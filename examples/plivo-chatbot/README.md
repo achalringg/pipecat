@@ -2,6 +2,14 @@
 
 This project is a FastAPI-based chatbot that integrates with Twilio to handle WebSocket connections and provide real-time communication. The project includes endpoints for starting a call and handling WebSocket connections.
 
+#To deploy on remote Dv machine
+On the root folder. run the following commands:
+1. sudo docker build  -t plivo-chatbot -f examples/plivo-chatbot/Dockerfile .
+(or) sudo docker build  --no-cache -t plivo-chatbot -f examples/plivo-chatbot Dockerfile .
+2. sudo docker ps -a
+3. sudo docker stop <Id of the running contianer>
+4. sudo docker run -p 8765:8765 -d plivo-chatbot
+
 ## Table of Contents
 
 - [Twilio Chatbot](#twilio-chatbot)
