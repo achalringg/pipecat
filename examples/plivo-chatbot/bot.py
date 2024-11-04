@@ -17,7 +17,7 @@ from pipecat.services.cartesia import CartesiaTTSService
 from pipecat.services.elevenlabs import ElevenLabsTTSService
 from pipecat.services.azure import AzureTTSService, AzureSTTService
 from pipecat.services.openai import OpenAILLMService
-from pipecat.services.deepgram import DeepgramSTTService
+from pipecat.services.deepgram import DeepgramSTTService, DeepgramTTSService
 from deepgram import LiveOptions
 from pipecat.transports.network.fastapi_websocket import (
     FastAPIWebsocketTransport,
@@ -119,6 +119,11 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
             params=input_params,
             model=tts_model,
         )
+    elif tts_provider == "deepgram":
+        tts = DeepgramTTSService(
+            api_key=os.getenv("DEEPGRAM_API_KEY"),
+            voice=tts_voice,
+        )
     else:
         input_params = CartesiaTTSService.InputParams(language=Language(language))
         tts_model = call_config.get("tts_model", "sonic-english")
@@ -205,19 +210,6 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
             context_aggregator.assistant(),
         ]
     )
-
-    # pipeline = Pipeline(
-    #     [
-    #         transport.input(),  # Websocket input from client
-    #         stt,  # Speech-To-Text
-    #         user_idle,
-    #         tma_in,  # User responses
-    #         llm,  # LLM
-    #         tts,  # Text-To-Speech
-    #         transport.output(),  # Websocket output to client
-    #         tma_out,  # LLM responses
-    #     ]
-    # )
 
     task = PipelineTask(pipeline, params=PipelineParams(allow_interruptions=True))
 
