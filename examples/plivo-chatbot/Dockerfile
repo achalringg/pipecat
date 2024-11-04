@@ -1,21 +1,23 @@
-# Use an official Python runtime as a parent image
-FROM python:3.10-bullseye
+FROM python:3.12-bullseye
 
-# Set the working directory in the container
-WORKDIR /plivo-chatbot
 
-# Copy the requirements file into the container
-COPY requirements.txt .
+WORKDIR /app
 
-# Install any needed packages specified in requirements.txt
+
+COPY examples/plivo-chatbot/requirements.txt .
+
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy the current directory contents into the container
-COPY . .
 
-# Expose the desired port
+COPY dist ./dist
+
+
+RUN pip install --no-cache-dir ./dist/*.whl
+
+
+COPY examples/plivo-chatbot/ .
+
+
 EXPOSE 8765
 
-# Run the application
 CMD ["python", "server.py"]
-# CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8765"]
