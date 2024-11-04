@@ -1,0 +1,247 @@
+import uvicorn
+import os
+from fastapi import FastAPI, WebSocket, Request, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.responses import HTMLResponse, PlainTextResponse
+import plivo
+from bot import run_bot
+import urllib.parse
+import aiohttp
+from urllib.parse import parse_qs
+
+
+app = FastAPI()
+ngrok_url = os.getenv("NGROK_URL")
+print(ngrok_url)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # Allow all origins for testing
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+call_config_cache = {}
+websocket_connections = {}
+
+
+@app.post("/call")
+async def make_call(request: Request):
+    try:
+        call_details = await request.json()
+        print(call_details)
+        plivo_client = plivo.RestClient(os.getenv("PLIVO_AUTH_ID"), os.getenv("PLIVO_AUTH_TOKEN"))
+        update_call_status_url = call_details.get("update_call_status_url")
+        call_id = call_details.get("call_id")
+        if update_call_status_url:
+            encoded_update_call_status_url = urllib.parse.quote(update_call_status_url)
+            encoded_call_id = urllib.parse.quote(call_id)
+            call_config_cache[call_id] = call_details.get("call_config")
+            answer_url = f"{ngrok_url}/start_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
+            hangup_url = f"{ngrok_url}/plivo_hangup_callback?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
+            ring_url = f"{ngrok_url}/ring_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
+        else:
+            answer_url = f"{ngrok_url}/start_call"
+            hangup_url = f"{ngrok_url}/plivo_hangup_callback"
+            ring_url = f"{ngrok_url}/ring_call"
+
+        plivo_client.calls.create(
+            from_=call_details.get("from"),
+            to_=call_details.get("recipient_phone_number"),
+            answer_url=answer_url,
+            hangup_url=hangup_url,
+            ring_url=ring_url,
+            answer_method="POST",
+        )
+        # plivo_client.calls.create(
+        #     from_=call_details.get("from"),
+        #     to_=call_details.get("recipient_phone_number"),
+        #     answer_url=f"{ngrok_url}/start_call",
+        #     hangup_url=f"{ngrok_url}/plivo_hangup_callback",
+        #     answer_method="POST",
+        # )
+    except HTTPException as e:
+        print(f"Exception occurred in make_call: {e}")
+        raise e  # Re-raise the HTTPException to send the same status code and message
+    except Exception as e:
+        print(f"Exception occurred in make_call: {e}")
+        raise HTTPException(status_code=500, detail="Internal Server Error")
+
+
+@app.post("/start_call")
+async def start_call(
+    request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
+):
+    request_body = await request.body()
+    # print(f"Request body: {request_body}")
+    """
+    Request body: b'ALegRequestUUID=38cb006a-e25d-4455-9862-27550dbea7e9&ALegUUID=38cb006a-e25d-4455-9862-27550dbea7e9&BillRate=0.005&CallStatus=in-progress&CallUUID=38cb006a-e25d-4455-9862-27550dbea7e9&CountryCode=IN&Direction=outbound&Event=StartApp&From=918035735900&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=38cb006a-e25d-4455-9862-27550dbea7e9&RouteType=Domestic_Anchored&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-25+14%3A13%3A37.779297&To=919494865411'
+    """
+    wss_ngrok_url = ngrok_url.replace("https:", "wss:") + "/ws"
+
+    if update_call_status_url:
+        encoded_update_call_status_url = urllib.parse.quote(update_call_status_url)
+        encoded_call_id = urllib.parse.quote(callback_call_id)
+        wss_ngrok_url += f"?callback_call_id={encoded_call_id}"
+    print(f"encoded wss_ngrok_url: {wss_ngrok_url}")
+    formated_xml = open("templates/streams.xml").read().format(ngrok_url=wss_ngrok_url)
+    # get_call_config_url.format(callback_call_id)
+    return HTMLResponse(formated_xml, media_type="application/xml")
+
+
+@app.post("/ring_call")
+async def ring_call(
+    request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
+):
+    request_body = await request.body()
+    print(f"Request body: {request_body}")
+    parsed_body = parse_qs(request_body.decode())
+    call_uuid = parsed_body.get("CallUUID", [None])[0]
+    print(f"Ringing: Call UUID: {call_uuid}")
+    """
+    Request body: b'CallStatus=ringing&CallUUID=38cb006a-e25d-4455-9862-27550dbea7e9&CallerName=&Direction=outbound&Event=Ring&From=%2B918035735900&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=38cb006a-e25d-4455-9862-27550dbea7e9&SessionStart=2024-10-25+14%3A13%3A35.846244&To=919494865411'
+    """
+    try:
+        if update_call_status_url:
+            # Parse the request body to extract CallUUID
+            parsed_body = parse_qs(request_body.decode())
+            call_uuid = parsed_body.get("CallUUID", [None])[0]
+            print(f"Update call status URL: {update_call_status_url}")
+            url = update_call_status_url.format(callback_call_id)
+            async with aiohttp.ClientSession() as session:
+                async with session.patch(
+                    url,
+                    json={
+                        "call_id": callback_call_id,
+                        "status": "ringing",
+                        "call_provider": "plivo",
+                        "call_provider_call_id": call_uuid,
+                    },
+                ) as response:
+                    response_text = await response.text()
+                    print(
+                        f"Ringing callback Response status: {response.status}, Response body: {response_text}"
+                    )
+    except Exception as e:
+        print("Exception occurred in updating status call back in ring_call")
+    return PlainTextResponse("", status_code=200)
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(
+    websocket: WebSocket,
+    update_call_status_url: str = Query(None),
+    callback_call_id: str = Query(None),
+):
+    await websocket.accept()
+    print("WebSocket connection accepted")
+    if callback_call_id:
+        websocket_connections[callback_call_id] = websocket
+
+    try:
+        # Wait for the initial connection message
+        start_event = await websocket.receive_json()
+        print("Start event received:", start_event, flush=True)
+        if start_event.get("event") != "start":
+            raise ValueError("Expected 'start' event not received")
+
+        # Extract the stream ID from the connection data
+        stream_id = start_event.get("start").get("streamId")
+        if not stream_id:
+            raise ValueError("Stream ID not found in connection data")
+
+        print(f"Stream ID: {stream_id}")
+
+        call_id = start_event.get("start").get("callId")
+        if not call_id:
+            raise ValueError("Call ID not found in connection data")
+
+        call_config = call_config_cache.get(callback_call_id)
+
+        # Run the bot with the established WebSocket connection and stream ID
+        await run_bot(websocket, call_id, stream_id, call_config)
+
+    except Exception as e:
+        print(f"Error in WebSocket connection: {str(e)}", flush=True)
+        await websocket.close()
+    finally:
+        # Ensure the WebSocket is removed from the dictionary when closed
+        if callback_call_id and callback_call_id in websocket_connections:
+            del websocket_connections[callback_call_id]
+
+
+@app.post("/plivo_hangup_callback")
+async def plivo_hangup_callback(
+    request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
+):
+    """
+    Sample request.body()
+    Request body: b'ALegRequestUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&ALegUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&AnswerTime=2024-09-26+14%3A05%3A18&BillDuration=120&BillRate=0.005&CallStatus=completed&CallUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&Direction=outbound&Duration=66&EndTime=2024-09-26+14%3A06%3A23&Event=Hangup&From=917658035735900&HangupCause=NORMAL_CLEARING&HangupCauseCode=4000&HangupCauseName=Normal+Hangup&HangupSource=Callee&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-09-26+08%3A35%3A10.910772&StartTime=2024-09-26+14%3A05%3A08&To=91773345553974342&TotalCost=0.01000'
+    """
+    # add any post call hangup processing
+    request_body = await request.body()
+    print(f"Request body: {request_body}")
+    parsed_body = parse_qs(request_body.decode())
+    call_uuid = parsed_body.get("CallUUID", [None])[0]
+    try:
+        if update_call_status_url:
+            url = update_call_status_url.format(callback_call_id)
+            call_status = parsed_body.get("CallStatus", [None])[0]
+            if callback_call_id in call_config_cache:
+                del call_config_cache[callback_call_id]
+            async with aiohttp.ClientSession() as session:
+                async with session.patch(
+                    url,
+                    json={
+                        "call_id": callback_call_id,
+                        "status": call_status,
+                        "call_provider": "plivo",
+                        "call_provider_call_id": call_uuid,
+                    },
+                ) as response:
+                    response_text = await response.text()
+                    print(
+                        f"Hangup callback Response status: {response.status}, Response body: {response_text}"
+                    )
+    except Exception as e:
+        print("Error in hangup callback", flush=True)
+    try:
+        if callback_call_id:
+            websocket = websocket_connections.get(callback_call_id)
+            if websocket:
+                await websocket.close()
+                print(f"WebSocket connection closed for callback_call_id: {callback_call_id}")
+                del websocket_connections[callback_call_id]
+    except Exception as e:
+        print("Websocket might be already closed")
+
+    return PlainTextResponse("", status_code=200)
+    """
+    User cut the call: b'AnswerTime=&BillDuration=0&BillRate=0.005&CallStatus=busy&CallUUID=672b0b3f-e4b9-46e7-8fa9-3b48c7da8683&Direction=outbound&Duration=0&EndTime=2024-10-22+16%3A41%3A21&Event=Hangup&From=%2B918035735900&HangupCause=USER_BUSY&HangupCauseCode=3010&HangupCauseName=Busy+Line&HangupSource=Carrier&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=672b0b3f-e4b9-46e7-8fa9-3b48c7da8683&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-22+11%3A10%3A48.129660&StartTime=2024-10-22+16%3A40%3A48&To=919494865411&TotalCost=0.00000'
+    We eneded the call due to timeout: b'ALegRequestUUID=cc32f844-e376-4dd7-b514-d55553f8f854&ALegUUID=cc32f844-e376-4dd7-b514-d55553f8f854&AnswerTime=2024-10-22+18%3A01%3A01&BillDuration=60&BillRate=0.005&CallStatus=completed&CallUUID=cc32f844-e376-4dd7-b514-d55553f8f854&Direction=outbound&Duration=8&EndTime=2024-10-22+18%3A01%3A09&Event=Hangup&From=918035735900&HangupCause=NORMAL_CLEARING&HangupCauseCode=4010&HangupCauseName=End+Of+XML+Instructions&HangupSource=Plivo&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=cc32f844-e376-4dd7-b514-d55553f8f854&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-22+12%3A30%3A58.640040&StartTime=2024-10-22+18%3A00%3A57&To=919494865411&TotalCost=0.00500'
+    Call Statuses: 
+    in-progress	
+The call was answered and is in progress. Calls with this status can be terminated using the Hangup API.
+
+completed	
+The call was completed, terminated either by the Hangup API or by one of the parties in the call.
+
+ringing	
+The call is ringing. This status is sent to the Ring URL.
+
+no-answer	
+The call was not answered.
+
+busy	
+The called line is busy.
+
+cancel	
+The call was canceled by the caller.
+
+timeout	
+There was a timeout while connecting your call, caused by either an issue with one of the terminating carriers or network lag in our system
+    """
+
+
+if __name__ == "__main__":
+    uvicorn.run("server:app", host="0.0.0.0", port=8765)
