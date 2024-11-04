@@ -144,56 +144,56 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
     # tma_in = LLMUserResponseAggregator(messages)
     # tma_out = LLMAssistantResponseAggregator(messages)
 
-    # async def user_idle_callback(user_idle: UserIdleProcessor):
-    #     # messages.append(
-    #     #     {
-    #     #         "role": "system",
-    #     #         "content": "Ask the user if they are still there and try to prompt for some input, but be short.",
-    #     #     }
-    #     # )
-    #     # await user_idle.push_frame(LLMMessagesFrame(messages))
-    #     # await user_idle.push_frame(TTSSpeakFrame("Hi, are you still there?"))
-    #     # await user_idle.push_frame(EndFrame()) This is not working
-    #     try:
-    #         # Inform Plivo to end the call
-    #         async with aiohttp.ClientSession() as session:
-    #             auth_id = os.getenv("PLIVO_AUTH_ID")
-    #             auth_token = os.getenv("PLIVO_AUTH_TOKEN")
+    async def user_idle_callback(user_idle: UserIdleProcessor):
+        # messages.append(
+        #     {
+        #         "role": "system",
+        #         "content": "Ask the user if they are still there and try to prompt for some input, but be short.",
+        #     }
+        # )
+        # await user_idle.push_frame(LLMMessagesFrame(messages))
+        # await user_idle.push_frame(TTSSpeakFrame("Hi, are you still there?"))
+        # await user_idle.push_frame(EndFrame()) This is not working
+        try:
+            # Inform Plivo to end the call
+            async with aiohttp.ClientSession() as session:
+                auth_id = os.getenv("PLIVO_AUTH_ID")
+                auth_token = os.getenv("PLIVO_AUTH_TOKEN")
 
-    #             # Create the Basic Auth token
-    #             auth_string = f"{auth_id}:{auth_token}"
-    #             auth_bytes = auth_string.encode("ascii")
-    #             base64_bytes = base64.b64encode(auth_bytes)
-    #             base64_auth = base64_bytes.decode("ascii")
-    #             plivo_url = (
-    #                 f"https://api.plivo.com/v1/Account/{auth_id}/Call/{call_id}/Stream/{stream_id}/"
-    #             )
-    #             headers = {
-    #                 "Authorization": f"Basic {base64_auth}",
-    #                 "Content-Type": "application/json",
-    #             }
-    #             print("Making call to Plivo URL to end call:", plivo_url)
-    #             async with session.delete(plivo_url, headers=headers) as response:
-    #                 if response.status == 204:
-    #                     logger.info("Successfully informed Plivo to end the call.")
-    #                 else:
-    #                     logger.error(
-    #                         f"Failed to end the call with Plivo. Status: {response.status}"
-    #                     )
-    #     except Exception as e:
-    #         logger.error(f"Exception while trying to end the call with Plivo: {e}")
-    #     try:
-    #         await user_idle.cleanup()
-    #     except Exception as e:
-    #         logger.error(f"User idle cleanup error: {e}")
-    #     # try:
-    #     #     await websocket_client.close()
-    #     # except Exception as e:
-    #     #     logger.error("Websocket might be already closed")
-    #     # user_idle.push_frame(EndFrame(), FrameDirection.UPSTREAM)
-    #     # user_idle.push_frame(EndFrame(), FrameDirection.DOWNSTREAM)
+                # Create the Basic Auth token
+                auth_string = f"{auth_id}:{auth_token}"
+                auth_bytes = auth_string.encode("ascii")
+                base64_bytes = base64.b64encode(auth_bytes)
+                base64_auth = base64_bytes.decode("ascii")
+                plivo_url = (
+                    f"https://api.plivo.com/v1/Account/{auth_id}/Call/{call_id}/Stream/{stream_id}/"
+                )
+                headers = {
+                    "Authorization": f"Basic {base64_auth}",
+                    "Content-Type": "application/json",
+                }
+                print("Making call to Plivo URL to end call:", plivo_url)
+                async with session.delete(plivo_url, headers=headers) as response:
+                    if response.status == 204:
+                        logger.info("Successfully informed Plivo to end the call.")
+                    else:
+                        logger.error(
+                            f"Failed to end the call with Plivo. Status: {response.status}"
+                        )
+        except Exception as e:
+            logger.error(f"Exception while trying to end the call with Plivo: {e}")
+        try:
+            await user_idle.cleanup()
+        except Exception as e:
+            logger.error(f"User idle cleanup error: {e}")
+        # try:
+        #     await websocket_client.close()
+        # except Exception as e:
+        #     logger.error("Websocket might be already closed")
+        # user_idle.push_frame(EndFrame(), FrameDirection.UPSTREAM)
+        # user_idle.push_frame(EndFrame(), FrameDirection.DOWNSTREAM)
 
-    # user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=20.0)
+    user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=20.0)
 
     context = OpenAILLMContext(messages)
     context_aggregator = llm.create_context_aggregator(context)
@@ -202,7 +202,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
         [
             transport.input(),  # Websocket input from client
             stt,  # Speech-To-Text
-            # user_idle,
+            user_idle,
             context_aggregator.user(),
             llm,  # LLM
             tts,  # Text-To-Speech
