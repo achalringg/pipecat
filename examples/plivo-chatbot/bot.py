@@ -7,6 +7,7 @@ from pipecat.frames.frames import EndFrame, LLMMessagesFrame, TTSSpeakFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
+from pipecat.processors.aggregators.openai_llm_context import OpenAILLMContext
 from pipecat.processors.aggregators.llm_response import (
     LLMAssistantResponseAggregator,
     LLMUserResponseAggregator,
@@ -189,18 +190,34 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
 
     user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=20.0)
 
+    context = OpenAILLMContext(messages)
+    context_aggregator = llm.create_context_aggregator(context)
+
     pipeline = Pipeline(
         [
             transport.input(),  # Websocket input from client
             stt,  # Speech-To-Text
             user_idle,
-            tma_in,  # User responses
+            context_aggregator.user(),
             llm,  # LLM
             tts,  # Text-To-Speech
             transport.output(),  # Websocket output to client
-            tma_out,  # LLM responses
+            context_aggregator.assistant(),
         ]
     )
+
+    # pipeline = Pipeline(
+    #     [
+    #         transport.input(),  # Websocket input from client
+    #         stt,  # Speech-To-Text
+    #         user_idle,
+    #         tma_in,  # User responses
+    #         llm,  # LLM
+    #         tts,  # Text-To-Speech
+    #         transport.output(),  # Websocket output to client
+    #         tma_out,  # LLM responses
+    #     ]
+    # )
 
     task = PipelineTask(pipeline, params=PipelineParams(allow_interruptions=True))
 
