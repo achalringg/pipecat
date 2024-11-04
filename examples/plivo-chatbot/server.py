@@ -244,4 +244,4 @@ There was a timeout while connecting your call, caused by either an issue with o
 
 
 if __name__ == "__main__":
-    uvicorn.run("server:app", host="0.0.0.0", port=8765, reload=True)
+    uvicorn.run("server:app", host="0.0.0.0", port=8765)
