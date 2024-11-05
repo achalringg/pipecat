@@ -193,7 +193,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
         # user_idle.push_frame(EndFrame(), FrameDirection.UPSTREAM)
         # user_idle.push_frame(EndFrame(), FrameDirection.DOWNSTREAM)
 
-    user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=20.0)
+    user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=15.0)
 
     context = OpenAILLMContext(messages)
     context_aggregator = llm.create_context_aggregator(context)
