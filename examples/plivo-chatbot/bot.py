@@ -2,8 +2,8 @@ import os
 import sys
 import aiohttp
 import base64
-
-from pipecat.frames.frames import EndFrame, LLMMessagesFrame, TTSSpeakFrame
+import asyncio
+from pipecat.frames.frames import EndFrame, LLMMessagesFrame, TTSSpeakFrame, EndTaskFrame, TextFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
@@ -29,13 +29,77 @@ from pipecat.processors.user_idle_processor import UserIdleProcessor
 from pipecat.processors.frame_processor import FrameDirection
 
 from loguru import logger
-
+from openai.types.chat import ChatCompletionToolParam
+from pipecat.utils.string import match_endofsentence
 from dotenv import load_dotenv
 
 load_dotenv(override=True)
 
 logger.remove(0)
 logger.add(sys.stderr, level="DEBUG")
+
+
+async def end_call_function(function_name, tool_call_id, args, llm, context, result_callback):
+    print("End call fucntion called")
+    print(f"Function name: {function_name}")
+    print(f"LLM: {llm}")
+    print(f"Context: {context}")
+    print(f"Tool Call ID: {tool_call_id}")
+    for key, value in args.items():
+        print(f"{key}: {value}")
+
+    final_message = args["final_message"]
+    start = 0
+    while start < len(final_message):
+        end_position = match_endofsentence(final_message[start:])
+        if end_position == 0:
+            # No more sentence-ending punctuation found, push the rest of the message
+            await llm.push_frame(TextFrame(final_message[start:].strip()))
+            break
+        else:
+            # Push the sentence up to the found punctuation
+            end = start + end_position
+            await llm.push_frame(TextFrame(final_message[start:end].strip()))
+            start = end
+    # await llm.push_frame(TextFrame(args["final_message"]))
+    # await result_callback(args["final_message"])
+    # await llm.push_frame(EndFrame(), FrameDirection.DOWNSTREAM)
+    # await llm.push_frame(EndTaskFrame(), FrameDirection.UPSTREAM)
+    await asyncio.sleep(10)
+    try:
+        # Inform Plivo to end the call
+        async with aiohttp.ClientSession() as session:
+            auth_id = os.getenv("PLIVO_AUTH_ID")
+            auth_token = os.getenv("PLIVO_AUTH_TOKEN")
+
+            # Create the Basic Auth token
+            auth_string = f"{auth_id}:{auth_token}"
+            auth_bytes = auth_string.encode("ascii")
+            base64_bytes = base64.b64encode(auth_bytes)
+            base64_auth = base64_bytes.decode("ascii")
+            plivo_url = f"https://api.plivo.com/v1/Account/{auth_id}/Call/{context.call_id}/Stream/{context.stream_id}/"
+            headers = {
+                "Authorization": f"Basic {base64_auth}",
+                "Content-Type": "application/json",
+            }
+            print("Making call to Plivo URL to end call:", plivo_url)
+            async with session.delete(plivo_url, headers=headers) as response:
+                if response.status == 204:
+                    logger.info("Successfully informed Plivo to end the call.")
+                    await result_callback(
+                        {"status": "success", "message": "Call ended successfully"}
+                    )
+                else:
+                    logger.error(f"Failed to end the call with Plivo. Status: {response.status}")
+                    await result_callback(
+                        {
+                            "status": "error",
+                            "message": f"Failed to end call. Status: {response.status}",
+                        }
+                    )
+    except Exception as e:
+        logger.error(f"Exception while trying to end the call with Plivo: {e}")
+        await result_callback({"status": "error", "message": str(e)})
 
 
 async def run_bot(websocket_client, call_id, stream_id, call_config=None):
@@ -45,7 +109,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
     tts_voice = "en-US-SaraNeural"
     intro_message = "Hi there!"
     language = "en-IN"
-    prompt = "You are a helpful LLM in an audio call. Your goal is to demonstrate your capabilities in a succinct way. Your output will be converted to audio so don't include special characters in your answers. Respond to what the user said in a creative and helpful way."
+    prompt = "You are a helpful LLM in an audio call. Your goal is to demonstrate your capabilities in a succinct way. Your output will be converted to audio so don't include special characters in your answers. Respond to what the user said in a creative and helpful way. When you feel the conversation has reached a natural conclusion, you can use the end_call function to end the call."
     stt_provider = "azure"
     # Override defaults with call_config if provided
     if call_config:
@@ -74,6 +138,29 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
 
     llm = OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"), model=llm_model)
 
+    # Register the end_call function
+    llm.register_function("end_call", end_call_function)
+
+    tools = [
+        ChatCompletionToolParam(
+            type="function",
+            function={
+                "name": "end_call",
+                "description": "End the current call when the conversation has reached a natural conclusion or user says bye or tells to cut the call or speak with you later as they are busy.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "final_message": {
+                            "type": "string",
+                            "description": "The final message to say to the user before ending the call. Should be a polite goodbye message appropriate for the conversation context.",
+                        }
+                    },
+                    "required": ["final_message"],
+                },
+            },
+        )
+    ]
+
     if stt_provider == "deepgram":
         live_options = LiveOptions(
             model="nova-2",
@@ -97,10 +184,6 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
             region=os.getenv("AZURE_SPEECH_REGION"),
         )
 
-    # tts = CartesiaTTSService(
-    #     api_key=os.getenv("CARTESIA_API_KEY"),
-    #     voice_id="79a125e8-cd45-4c13-8a67-188112f4dd22",  # British Lady
-    # )
     if tts_provider == "azure":
         input_params = AzureTTSService.InputParams(language=Language(language))
         tts = AzureTTSService(
@@ -182,10 +265,10 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
                         )
         except Exception as e:
             logger.error(f"Exception while trying to end the call with Plivo: {e}")
-        try:
-            await user_idle.cleanup()
-        except Exception as e:
-            logger.error(f"User idle cleanup error: {e}")
+        # try:
+        #     await user_idle.cleanup()
+        # except Exception as e:
+        #     logger.error(f"User idle cleanup error: {e}")
         # try:
         #     await websocket_client.close()
         # except Exception as e:
@@ -195,9 +278,11 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
 
     user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=20.0)
 
-    context = OpenAILLMContext(messages)
+    context = OpenAILLMContext(messages, tools)
+    # Add call_id and stream_id to context for end_call function
+    context.call_id = call_id
+    context.stream_id = stream_id
     context_aggregator = llm.create_context_aggregator(context)
-
     pipeline = Pipeline(
         [
             transport.input(),  # Websocket input from client
