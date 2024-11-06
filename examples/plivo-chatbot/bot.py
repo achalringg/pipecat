@@ -49,7 +49,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
     stt_provider = "azure"
     # Override defaults with call_config if provided
     if call_config:
-        print("Overrriding values")
+        logger.debug("Overrriding values", call_config)
         llm_model = call_config.get("llm_model", llm_model)
         tts_provider = call_config.get("tts_provider", tts_provider)
         tts_voice = call_config.get("voice", tts_voice)
