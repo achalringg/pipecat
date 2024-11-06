@@ -77,7 +77,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
     if stt_provider == "deepgram":
         live_options = LiveOptions(
             model="nova-2",
-            language=Language(language).value,
+            language=language,
             sample_rate=16000,
             encoding="linear16",
             channels=1,
