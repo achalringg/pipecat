@@ -3,7 +3,16 @@ import sys
 import aiohttp
 import base64
 import asyncio
-from pipecat.frames.frames import EndFrame, LLMMessagesFrame, TTSSpeakFrame, EndTaskFrame, TextFrame
+from pipecat.frames.frames import (
+    EndFrame,
+    LLMMessagesFrame,
+    TTSSpeakFrame,
+    EndTaskFrame,
+    TextFrame,
+    BotSpeakingFrame,
+    BotStoppedSpeakingFrame,
+    Frame,
+)
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
@@ -26,11 +35,10 @@ from pipecat.transports.network.fastapi_websocket import (
 from pipecat.vad.silero import SileroVADAnalyzer
 from pipecat.serializers.plivo import PlivoFrameSerializer
 from pipecat.processors.user_idle_processor import UserIdleProcessor
-from pipecat.processors.frame_processor import FrameDirection
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
-from pipecat.utils.string import match_endofsentence
 from dotenv import load_dotenv
 
 load_dotenv(override=True)
@@ -39,67 +47,33 @@ logger.remove(0)
 logger.add(sys.stderr, level="DEBUG")
 
 
-async def end_call_function(function_name, tool_call_id, args, llm, context, result_callback):
-    print("End call fucntion called")
-    print(f"Function name: {function_name}")
-    print(f"LLM: {llm}")
-    print(f"Context: {context}")
-    print(f"Tool Call ID: {tool_call_id}")
-    for key, value in args.items():
-        print(f"{key}: {value}")
+# Define TTSCompletionListener
+class TTSCompletionListener(FrameProcessor):
+    def __init__(self, tts_done_event, **kwargs):
+        super().__init__(**kwargs)
+        self.tts_done_event = tts_done_event
+        self.waiting_for_final_tts = False  # Initialize the flag
 
-    final_message = args["final_message"]
-    start = 0
-    while start < len(final_message):
-        end_position = match_endofsentence(final_message[start:])
-        if end_position == 0:
-            # No more sentence-ending punctuation found, push the rest of the message
-            await llm.push_frame(TextFrame(final_message[start:].strip()))
-            break
-        else:
-            # Push the sentence up to the found punctuation
-            end = start + end_position
-            await llm.push_frame(TextFrame(final_message[start:end].strip()))
-            start = end
-    # await llm.push_frame(TextFrame(args["final_message"]))
-    # await result_callback(args["final_message"])
-    # await llm.push_frame(EndFrame(), FrameDirection.DOWNSTREAM)
-    # await llm.push_frame(EndTaskFrame(), FrameDirection.UPSTREAM)
-    await asyncio.sleep(10)
-    try:
-        # Inform Plivo to end the call
-        async with aiohttp.ClientSession() as session:
-            auth_id = os.getenv("PLIVO_AUTH_ID")
-            auth_token = os.getenv("PLIVO_AUTH_TOKEN")
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await self.push_frame(frame, direction)
+        if self.waiting_for_final_tts and isinstance(frame, BotStoppedSpeakingFrame):
+            self.tts_done_event.set()
+            self.waiting_for_final_tts = False  # Reset the flag
 
-            # Create the Basic Auth token
-            auth_string = f"{auth_id}:{auth_token}"
-            auth_bytes = auth_string.encode("ascii")
-            base64_bytes = base64.b64encode(auth_bytes)
-            base64_auth = base64_bytes.decode("ascii")
-            plivo_url = f"https://api.plivo.com/v1/Account/{auth_id}/Call/{context.call_id}/Stream/{context.stream_id}/"
-            headers = {
-                "Authorization": f"Basic {base64_auth}",
-                "Content-Type": "application/json",
-            }
-            print("Making call to Plivo URL to end call:", plivo_url)
-            async with session.delete(plivo_url, headers=headers) as response:
-                if response.status == 204:
-                    logger.info("Successfully informed Plivo to end the call.")
-                    await result_callback(
-                        {"status": "success", "message": "Call ended successfully"}
-                    )
-                else:
-                    logger.error(f"Failed to end the call with Plivo. Status: {response.status}")
-                    await result_callback(
-                        {
-                            "status": "error",
-                            "message": f"Failed to end call. Status: {response.status}",
-                        }
-                    )
-    except Exception as e:
-        logger.error(f"Exception while trying to end the call with Plivo: {e}")
-        await result_callback({"status": "error", "message": str(e)})
+
+# Define BotSpeakingFrameMonitor
+class BotSpeakingFrameMonitor(FrameProcessor):
+    def __init__(self, final_message_done_event, **kwargs):
+        super().__init__(**kwargs)
+        self.final_message_done_event = final_message_done_event
+        self.waiting_for_final_message = False
+        self.last_frame_time = None
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await self.push_frame(frame, direction)
+        if self.waiting_for_final_message and isinstance(frame, BotSpeakingFrame):
+            logger.debug("Received BotSpeakingFrame")
+            self.last_frame_time = asyncio.get_event_loop().time()
 
 
 async def run_bot(websocket_client, call_id, stream_id, call_config=None):
@@ -124,6 +98,11 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
         if language.lower() == "hi-in":
             language = "hi"
 
+    # Create the final_message_done_event for synchronization
+    final_message_done_event = asyncio.Event()
+    # Create the BotSpeakingFrameMonitor
+    bot_speaking_frame_monitor = BotSpeakingFrameMonitor(final_message_done_event)
+
     transport = FastAPIWebsocketTransport(
         websocket=websocket_client,
         params=FastAPIWebsocketParams(
@@ -137,6 +116,99 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
     )
 
     llm = OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"), model=llm_model)
+
+    # In the run_bot function, before defining end_call_function
+    task_references = []
+
+    async def end_call_function(function_name, tool_call_id, args, llm, context, result_callback):
+        print("End call fucntion called")
+        print(f"Function name: {function_name}")
+        print(f"LLM: {llm}")
+        print(f"Context: {context}")
+        print(f"Tool Call ID: {tool_call_id}")
+        for key, value in args.items():
+            print(f"{key}: {value}")
+
+        final_message = args["final_message"]
+        await llm.push_frame(TTSSpeakFrame(final_message))
+
+        # Set the flag to start monitoring
+        bot_speaking_frame_monitor.waiting_for_final_message = True
+        bot_speaking_frame_monitor.last_frame_time = asyncio.get_event_loop().time()
+
+        # Start monitoring for BotSpeakingFrame inactivity
+        async def wait_for_bot_speaking_inactivity():
+            try:
+                while True:
+                    await asyncio.sleep(0.1)
+                    if bot_speaking_frame_monitor.last_frame_time is None:
+                        continue
+                    elapsed = (
+                        asyncio.get_event_loop().time() - bot_speaking_frame_monitor.last_frame_time
+                    )
+                    if elapsed >= 2.0:
+                        # No BotSpeakingFrame received for 2 seconds
+                        break
+                # Set the event
+                final_message_done_event.set()
+            except asyncio.CancelledError:
+                pass
+
+        # Start the monitoring task
+        inactivity_task = asyncio.create_task(wait_for_bot_speaking_inactivity())
+        task_references.append(inactivity_task)
+
+        # Wait for the event
+        logger.debug("Waiting for final message audio to finish...")
+        await final_message_done_event.wait()
+        logger.debug("Final message audio has been sent.")
+
+        # Reset the flag
+        bot_speaking_frame_monitor.waiting_for_final_message = False
+
+        # Sleeping for 1 second
+        await asyncio.sleep(2)
+        try:
+            # Inform Plivo to end the call
+            async with aiohttp.ClientSession() as session:
+                auth_id = os.getenv("PLIVO_AUTH_ID")
+                auth_token = os.getenv("PLIVO_AUTH_TOKEN")
+
+                # Create the Basic Auth token
+                auth_string = f"{auth_id}:{auth_token}"
+                auth_bytes = auth_string.encode("ascii")
+                base64_bytes = base64.b64encode(auth_bytes)
+                base64_auth = base64_bytes.decode("ascii")
+                plivo_url = f"https://api.plivo.com/v1/Account/{auth_id}/Call/{context.call_id}/Stream/{context.stream_id}/"
+                headers = {
+                    "Authorization": f"Basic {base64_auth}",
+                    "Content-Type": "application/json",
+                }
+                print("Making call to Plivo URL to end call:", plivo_url)
+                async with session.delete(plivo_url, headers=headers) as response:
+                    if response.status == 204:
+                        logger.info("Successfully informed Plivo to end the call.")
+                        await result_callback(
+                            {
+                                "status": "success",
+                                "message": "The call has ended. Don't reply anything.",
+                            }
+                        )
+                    else:
+                        logger.error(
+                            f"Failed to end the call with Plivo. Status: {response.status}"
+                        )
+                        await result_callback(
+                            {
+                                "status": "error",
+                                "message": "The call has ended. Don't reply anything",
+                            }
+                        )
+        except Exception as e:
+            logger.error(f"Exception while trying to end the call with Plivo: {e}")
+            await result_callback(
+                {"status": "error", "message": "The call has ended. Don't reply anything."}
+            )
 
     # Register the end_call function
     llm.register_function("end_call", end_call_function)
@@ -228,15 +300,6 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
     # tma_out = LLMAssistantResponseAggregator(messages)
 
     async def user_idle_callback(user_idle: UserIdleProcessor):
-        # messages.append(
-        #     {
-        #         "role": "system",
-        #         "content": "Ask the user if they are still there and try to prompt for some input, but be short.",
-        #     }
-        # )
-        # await user_idle.push_frame(LLMMessagesFrame(messages))
-        # await user_idle.push_frame(TTSSpeakFrame("Hi, are you still there?"))
-        # await user_idle.push_frame(EndFrame()) This is not working
         try:
             # Inform Plivo to end the call
             async with aiohttp.ClientSession() as session:
@@ -265,16 +328,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
                         )
         except Exception as e:
             logger.error(f"Exception while trying to end the call with Plivo: {e}")
-        # try:
-        #     await user_idle.cleanup()
-        # except Exception as e:
-        #     logger.error(f"User idle cleanup error: {e}")
-        # try:
-        #     await websocket_client.close()
-        # except Exception as e:
-        #     logger.error("Websocket might be already closed")
-        # user_idle.push_frame(EndFrame(), FrameDirection.UPSTREAM)
-        # user_idle.push_frame(EndFrame(), FrameDirection.DOWNSTREAM)
+            await user_idle.cleanup()
 
     user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=20.0)
 
@@ -291,6 +345,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
             context_aggregator.user(),
             llm,  # LLM
             tts,  # Text-To-Speech
+            bot_speaking_frame_monitor,  # Add BotSpeakingFrameMonitor here
             transport.output(),  # Websocket output to client
             context_aggregator.assistant(),
         ]
@@ -310,6 +365,11 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
     async def on_client_disconnected(transport, client):
         logger.info("Client disconnected")
         await task.queue_frames([EndFrame()])
+        # Cancel any running tasks
+        for t in task_references:
+            t.cancel()
+        # Clear the list to remove references
+        task_references.clear()
 
     runner = PipelineRunner(handle_sigint=False)
 
