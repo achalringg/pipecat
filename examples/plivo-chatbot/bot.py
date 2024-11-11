@@ -111,7 +111,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
             vad_analyzer=SileroVADAnalyzer(),
             vad_audio_passthrough=True,
             serializer=PlivoFrameSerializer(stream_id),
-            audio_in_filter=NoisereduceFilter(),
+            # audio_in_filter=NoisereduceFilter(),
         ),
     )
 
