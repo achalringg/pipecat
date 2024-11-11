@@ -7,7 +7,7 @@
 import asyncio
 
 from typing import Awaitable, Callable
-
+from loguru import logger
 from pipecat.frames.frames import (
     BotSpeakingFrame,
     Frame,
@@ -41,18 +41,22 @@ class UserIdleProcessor(FrameProcessor):
         self._create_idle_task()
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
+        # print(f"user_idle_processor.process_frame: {frame.name}")
         await super().process_frame(frame, direction)
 
         await self.push_frame(frame, direction)
 
         # We shouldn't call the idle callback if the user or the bot are speaking.
         if isinstance(frame, UserStartedSpeakingFrame):
+            logger.debug("UserStartedSpeakingFrame, resetting the idle event")
             self._interrupted = True
             self._idle_event.set()
         elif isinstance(frame, UserStoppedSpeakingFrame):
+            logger.debug("UserStoppedSpeakingFrame, resetting the idle event")
             self._interrupted = False
             self._idle_event.set()
         elif isinstance(frame, BotSpeakingFrame):
+            # print("Bot is speaking, resetting the idle event")
             self._idle_event.set()
 
     async def cleanup(self):
