@@ -72,7 +72,6 @@ class BotSpeakingFrameMonitor(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await self.push_frame(frame, direction)
         if self.waiting_for_final_message and isinstance(frame, BotSpeakingFrame):
-            logger.debug("Received BotSpeakingFrame")
             self.last_frame_time = asyncio.get_event_loop().time()
 
 
@@ -140,13 +139,13 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
         async def wait_for_bot_speaking_inactivity():
             try:
                 while True:
-                    await asyncio.sleep(0.1)
+                    await asyncio.sleep(0.2)
                     if bot_speaking_frame_monitor.last_frame_time is None:
                         continue
                     elapsed = (
                         asyncio.get_event_loop().time() - bot_speaking_frame_monitor.last_frame_time
                     )
-                    if elapsed >= 2.0:
+                    if elapsed >= 1.5:
                         # No BotSpeakingFrame received for 2 seconds
                         break
                 # Set the event
@@ -166,8 +165,6 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
         # Reset the flag
         bot_speaking_frame_monitor.waiting_for_final_message = False
 
-        # Sleeping for 1 second
-        await asyncio.sleep(2)
         try:
             # Inform Plivo to end the call
             async with aiohttp.ClientSession() as session:
