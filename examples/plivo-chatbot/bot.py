@@ -327,7 +327,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
             logger.error(f"Exception while trying to end the call with Plivo: {e}")
             await user_idle.cleanup()
 
-    user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=20.0)
+    user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=10.0)
 
     context = OpenAILLMContext(messages, tools)
     # Add call_id and stream_id to context for end_call function
