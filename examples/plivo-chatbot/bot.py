@@ -122,12 +122,12 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
 
     async def end_call_function(function_name, tool_call_id, args, llm, context, result_callback):
         print("End call fucntion called")
-        print(f"Function name: {function_name}")
-        print(f"LLM: {llm}")
-        print(f"Context: {context}")
-        print(f"Tool Call ID: {tool_call_id}")
-        for key, value in args.items():
-            print(f"{key}: {value}")
+        # print(f"Function name: {function_name}")
+        # print(f"LLM: {llm}")
+        # print(f"Context: {context}")
+        # print(f"Tool Call ID: {tool_call_id}")
+        # for key, value in args.items():
+        #     print(f"{key}: {value}")
 
         final_message = args["final_message"]
         await llm.push_frame(TTSSpeakFrame(final_message))
@@ -182,7 +182,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
                     "Authorization": f"Basic {base64_auth}",
                     "Content-Type": "application/json",
                 }
-                print("Making call to Plivo URL to end call:", plivo_url)
+                logger.debug("Making call to Plivo URL to end call:", plivo_url)
                 async with session.delete(plivo_url, headers=headers) as response:
                     if response.status == 204:
                         logger.info("Successfully informed Plivo to end the call.")
@@ -222,7 +222,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
                     "properties": {
                         "final_message": {
                             "type": "string",
-                            "description": "The final message to say to the user before ending the call. Should be a polite goodbye message appropriate for the conversation context.",
+                            "description": "The final message to say to the user before ending the call. Should be a polite goodbye message appropriate for the conversation context. Keep is short and less than 15 words.",
                         }
                     },
                     "required": ["final_message"],
@@ -316,7 +316,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
                     "Authorization": f"Basic {base64_auth}",
                     "Content-Type": "application/json",
                 }
-                print("Making call to Plivo URL to end call:", plivo_url)
+                logger.debug("Making call to Plivo URL to end call:", plivo_url)
                 async with session.delete(plivo_url, headers=headers) as response:
                     if response.status == 204:
                         logger.info("Successfully informed Plivo to end the call.")
