@@ -36,7 +36,7 @@ from pipecat.vad.silero import SileroVADAnalyzer
 from pipecat.serializers.plivo import PlivoFrameSerializer
 from pipecat.processors.user_idle_processor import UserIdleProcessor
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
-
+from pipecat.audio.filters.noisereduce_filter import NoisereduceFilter
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
 from dotenv import load_dotenv
@@ -111,6 +111,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
             vad_analyzer=SileroVADAnalyzer(),
             vad_audio_passthrough=True,
             serializer=PlivoFrameSerializer(stream_id),
+            audio_in_filter=NoisereduceFilter(),
         ),
     )
 
