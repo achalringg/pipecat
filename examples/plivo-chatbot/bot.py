@@ -324,6 +324,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
                         logger.error(
                             f"Failed to end the call with Plivo. Status: {response.status}"
                         )
+                        await user_idle.cleanup()
         except Exception as e:
             logger.error(f"Exception while trying to end the call with Plivo: {e}")
             await user_idle.cleanup()
