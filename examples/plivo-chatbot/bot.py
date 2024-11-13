@@ -61,6 +61,23 @@ class TTSCompletionListener(FrameProcessor):
             self.waiting_for_final_tts = False  # Reset the flag
 
 
+def create_plivo_auth_headers(call_id, stream_id):
+    auth_id = os.getenv("PLIVO_AUTH_ID")
+    auth_token = os.getenv("PLIVO_AUTH_TOKEN")
+
+    # Create the Basic Auth token
+    auth_string = f"{auth_id}:{auth_token}"
+    auth_bytes = auth_string.encode("ascii")
+    base64_bytes = base64.b64encode(auth_bytes)
+    base64_auth = base64_bytes.decode("ascii")
+    plivo_url = f"https://api.plivo.com/v1/Account/{auth_id}/Call/{call_id}/Stream/{stream_id}/"
+    headers = {
+        "Authorization": f"Basic {base64_auth}",
+        "Content-Type": "application/json",
+    }
+    return plivo_url, headers
+
+
 # Define BotSpeakingFrameMonitor
 class BotSpeakingFrameMonitor(FrameProcessor):
     def __init__(self, final_message_done_event, **kwargs):
@@ -111,6 +128,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
             vad_analyzer=SileroVADAnalyzer(),
             vad_audio_passthrough=True,
             serializer=PlivoFrameSerializer(stream_id),
+            audio_out_sample_rate=16000,
             # audio_in_filter=NoisereduceFilter(),
         ),
     )
@@ -121,13 +139,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
     task_references = []
 
     async def end_call_function(function_name, tool_call_id, args, llm, context, result_callback):
-        print("End call fucntion called")
-        # print(f"Function name: {function_name}")
-        # print(f"LLM: {llm}")
-        # print(f"Context: {context}")
-        # print(f"Tool Call ID: {tool_call_id}")
-        # for key, value in args.items():
-        #     print(f"{key}: {value}")
+        logger.debug("End call function called")
 
         final_message = args["final_message"]
         await llm.push_frame(TTSSpeakFrame(final_message))
@@ -169,19 +181,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
         try:
             # Inform Plivo to end the call
             async with aiohttp.ClientSession() as session:
-                auth_id = os.getenv("PLIVO_AUTH_ID")
-                auth_token = os.getenv("PLIVO_AUTH_TOKEN")
-
-                # Create the Basic Auth token
-                auth_string = f"{auth_id}:{auth_token}"
-                auth_bytes = auth_string.encode("ascii")
-                base64_bytes = base64.b64encode(auth_bytes)
-                base64_auth = base64_bytes.decode("ascii")
-                plivo_url = f"https://api.plivo.com/v1/Account/{auth_id}/Call/{context.call_id}/Stream/{context.stream_id}/"
-                headers = {
-                    "Authorization": f"Basic {base64_auth}",
-                    "Content-Type": "application/json",
-                }
+                plivo_url, headers = create_plivo_auth_headers(call_id, stream_id)
                 logger.debug("Making call to Plivo URL to end call:", plivo_url)
                 async with session.delete(plivo_url, headers=headers) as response:
                     if response.status == 204:
@@ -301,21 +301,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
         try:
             # Inform Plivo to end the call
             async with aiohttp.ClientSession() as session:
-                auth_id = os.getenv("PLIVO_AUTH_ID")
-                auth_token = os.getenv("PLIVO_AUTH_TOKEN")
-
-                # Create the Basic Auth token
-                auth_string = f"{auth_id}:{auth_token}"
-                auth_bytes = auth_string.encode("ascii")
-                base64_bytes = base64.b64encode(auth_bytes)
-                base64_auth = base64_bytes.decode("ascii")
-                plivo_url = (
-                    f"https://api.plivo.com/v1/Account/{auth_id}/Call/{call_id}/Stream/{stream_id}/"
-                )
-                headers = {
-                    "Authorization": f"Basic {base64_auth}",
-                    "Content-Type": "application/json",
-                }
+                plivo_url, headers = create_plivo_auth_headers(call_id, stream_id)
                 logger.debug("Making call to Plivo URL to end call:", plivo_url)
                 async with session.delete(plivo_url, headers=headers) as response:
                     if response.status == 204:

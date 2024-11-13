@@ -360,3 +360,26 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
     runner = PipelineRunner(handle_sigint=False)
 
     await runner.run(task)
+
+
+# Code to add background sound
+"""
+  soundfile_mixer = SoundfileMixer(
+        sound_files={"office": "./assets/cafe-noise.wav"},
+        default_sound="office",
+        volume=0.5,
+    )
+
+    transport = FastAPIWebsocketTransport(
+        websocket=websocket_client,
+        params=FastAPIWebsocketParams(
+            audio_out_enabled=True,
+            add_wav_header=False,
+            vad_enabled=True,
+            vad_analyzer=SileroVADAnalyzer(),
+            vad_audio_passthrough=True,
+            serializer=TwilioFrameSerializer(stream_sid),
+            audio_out_mixer=soundfile_mixer
+        ),
+    )
+"""
