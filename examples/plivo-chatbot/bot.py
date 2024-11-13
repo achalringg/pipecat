@@ -128,7 +128,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
             vad_analyzer=SileroVADAnalyzer(),
             vad_audio_passthrough=True,
             serializer=PlivoFrameSerializer(stream_id),
-            audio_out_sample_rate=16000,
+            audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
             # audio_in_filter=NoisereduceFilter(),
         ),
     )
@@ -186,27 +186,27 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
                 async with session.delete(plivo_url, headers=headers) as response:
                     if response.status == 204:
                         logger.info("Successfully informed Plivo to end the call.")
-                        await result_callback(
-                            {
-                                "status": "success",
-                                "message": "The call has ended. Don't reply anything.",
-                            }
-                        )
+                        # await result_callback(
+                        #     {
+                        #         "status": "success",
+                        #         "message": "The call has ended. Don't reply anything.",
+                        #     }
+                        # )
                     else:
                         logger.error(
                             f"Failed to end the call with Plivo. Status: {response.status}"
                         )
-                        await result_callback(
-                            {
-                                "status": "error",
-                                "message": "The call has ended. Don't reply anything",
-                            }
-                        )
+                        # await result_callback(
+                        #     {
+                        #         "status": "error",
+                        #         "message": "The call has ended. Don't reply anything",
+                        #     }
+                        # )
         except Exception as e:
             logger.error(f"Exception while trying to end the call with Plivo: {e}")
-            await result_callback(
-                {"status": "error", "message": "The call has ended. Don't reply anything."}
-            )
+            # await result_callback(
+            #     {"status": "error", "message": "The call has ended. Don't reply anything."}
+            # )
 
     # Register the end_call function
     llm.register_function("end_call", end_call_function)
@@ -271,6 +271,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
             voice_id=tts_voice,
             params=input_params,
             model=tts_model,
+            output_format="pcm_16000",
         )
     elif tts_provider == "deepgram":
         tts = DeepgramTTSService(
@@ -352,6 +353,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
         await task.queue_frames([EndFrame()])
         # Cancel any running tasks
         for t in task_references:
+            logger.debug("Cancelling task")
             t.cancel()
         # Clear the list to remove references
         task_references.clear()
