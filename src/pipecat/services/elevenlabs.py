@@ -278,8 +278,9 @@ class ElevenLabsTTSService(WordTTSService):
             await self.resume_processing_frames()
         elif isinstance(frame, StartInterruptionFrame):
             logger.debug("StartInterruptionFrame inside elevenlabs")
-            await self._disconnect()
-            await self._connect()
+            await self.flush_audio()
+            # await self._disconnect()
+            # await self._connect()
 
     async def _connect(self):
         try:
