@@ -277,7 +277,7 @@ class ElevenLabsTTSService(WordTTSService):
         elif isinstance(frame, BotStoppedSpeakingFrame):
             await self.resume_processing_frames()
         elif isinstance(frame, StartInterruptionFrame):
-            logger.debug("StartInterruptionFrame inside elevenlabs")
+            logger.debug("StartInterruptionFrame inside elevenlabs; Flushing audio")
             await self.flush_audio()
             # await self._disconnect()
             # await self._connect()
