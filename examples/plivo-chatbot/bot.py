@@ -40,6 +40,7 @@ from pipecat.audio.filters.noisereduce_filter import NoisereduceFilter
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
 from dotenv import load_dotenv
+from pipecat.processors.filters.stt_mute_filter import STTMuteConfig, STTMuteFilter, STTMuteStrategy
 
 load_dotenv(override=True)
 
@@ -101,6 +102,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
     language = "en-IN"
     prompt = "You are a helpful LLM in an audio call. Your goal is to demonstrate your capabilities in a succinct way. Your output will be converted to audio so don't include special characters in your answers. Respond to what the user said in a creative and helpful way. When you feel the conversation has reached a natural conclusion, you can use the end_call function to end the call."
     stt_provider = "azure"
+    mute_during_intro = False
     # Override defaults with call_config if provided
     if call_config:
         logger.debug("Overrriding values", call_config)
@@ -111,6 +113,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
         prompt = call_config.get("prompt", prompt)
         language = call_config.get("language", language)
         stt_provider = call_config.get("stt_provider", stt_provider)
+        mute_during_intro = call_config.get("mute_during_intro", mute_during_intro)
         if language.lower() == "hi-in":
             language = "hi"
 
@@ -323,9 +326,19 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
     context.call_id = call_id
     context.stream_id = stream_id
     context_aggregator = llm.create_context_aggregator(context)
-    pipeline = Pipeline(
+
+    pipeline_steps = [
+        transport.input(),  # Websocket input from client
+    ]
+
+    if mute_during_intro:
+        # Mute during first speech only
+        stt_mute_filter_config = STTMuteConfig(strategy=STTMuteStrategy.FIRST_SPEECH)
+        stt_mute_filter = STTMuteFilter(stt_service=stt, config=stt_mute_filter_config)
+        pipeline_steps.append(stt_mute_filter)  # Add stt_mute_filter if mute_during_intro is True
+
+    pipeline_steps.extend(
         [
-            transport.input(),  # Websocket input from client
             stt,  # Speech-To-Text
             user_idle,
             context_aggregator.user(),
@@ -336,6 +349,8 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
             context_aggregator.assistant(),
         ]
     )
+
+    pipeline = Pipeline(pipeline_steps)
 
     task = PipelineTask(pipeline, params=PipelineParams(allow_interruptions=True))
 
