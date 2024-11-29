@@ -246,4 +246,4 @@ There was a timeout while connecting your call, caused by either an issue with o
 if __name__ == "__main__":
     environment = os.getenv("ENVIRONMENT", "production")
     reload = environment == "development"
-    uvicorn.run("server:app", host="0.0.0.0", port=8765, reload=reload)
+    uvicorn.run("server:app", host="0.0.0.0", port=8765, reload=reload, workers=2)
