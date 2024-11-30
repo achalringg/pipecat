@@ -41,6 +41,7 @@ from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
 from dotenv import load_dotenv
 from pipecat.processors.filters.stt_mute_filter import STTMuteConfig, STTMuteFilter, STTMuteStrategy
+from transcript_service import store_transcript
 
 load_dotenv(override=True)
 
@@ -93,7 +94,7 @@ class BotSpeakingFrameMonitor(FrameProcessor):
             self.last_frame_time = asyncio.get_event_loop().time()
 
 
-async def run_bot(websocket_client, call_id, stream_id, call_config=None):
+async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_config=None):
     # Default configurations
     llm_model = "gpt-4o-mini"
     tts_provider = "azure"
@@ -296,6 +297,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
             "role": "system",
             "content": prompt,
         },
+        {"role": "assistant", "content": intro_message},
     ]
 
     # tma_in = LLMUserResponseAggregator(messages)
@@ -365,6 +367,10 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
         logger.info("Client disconnected")
+        await store_transcript(
+            callback_call_id,
+            context_aggregator.assistant().context.get_messages_for_persistent_storage(),
+        )
         await task.queue_frames([EndFrame()])
         # Cancel any running tasks
         for t in task_references:

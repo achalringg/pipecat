@@ -8,6 +8,18 @@ from bot import run_bot
 import urllib.parse
 import aiohttp
 from urllib.parse import parse_qs
+import aioboto3
+import json
+from botocore.exceptions import ClientError
+from transcript_service import get_transcript_text, get_transcript_url
+
+# Add after the existing imports
+session = aioboto3.Session(
+    aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
+    aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
+    region_name=os.getenv("AWS_REGION", "us-east-1"),
+)
+BUCKET_NAME = os.getenv("S3_BUCKET_NAME")
 
 
 app = FastAPI()
@@ -159,7 +171,7 @@ async def websocket_endpoint(
         call_config = call_config_cache.get(callback_call_id)
 
         # Run the bot with the established WebSocket connection and stream ID
-        await run_bot(websocket, call_id, stream_id, call_config)
+        await run_bot(websocket, call_id, stream_id, callback_call_id, call_config)
 
     except Exception as e:
         print(f"Error in WebSocket connection: {str(e)}", flush=True)
@@ -189,6 +201,8 @@ async def plivo_hangup_callback(
             call_status = parsed_body.get("CallStatus", [None])[0]
             if callback_call_id in call_config_cache:
                 del call_config_cache[callback_call_id]
+            # Get transcript from S3
+            transcript = await get_transcript_url(callback_call_id)
             async with aiohttp.ClientSession() as session:
                 async with session.patch(
                     url,
@@ -197,6 +211,7 @@ async def plivo_hangup_callback(
                         "status": call_status,
                         "call_provider": "plivo",
                         "call_provider_call_id": call_uuid,
+                        "transcript": transcript,
                     },
                 ) as response:
                     response_text = await response.text()
@@ -243,7 +258,32 @@ There was a timeout while connecting your call, caused by either an issue with o
     """
 
 
+@app.get("/transcript/{call_id}")
+async def get_call_transcript(call_id: str):
+    try:
+        transcript = await get_transcript_text(call_id)
+        if transcript:
+            return {"status": "success", "transcript": transcript}
+        else:
+            raise HTTPException(status_code=404, detail="Transcript not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/transcript_url/{call_id}")
+async def get_call_transcript_url(call_id: str):
+    try:
+        transcript_url = get_transcript_url(call_id)
+        if transcript_url:
+            return {"status": "success", "transcript": transcript_url}
+        else:
+            raise HTTPException(status_code=404, detail="Transcript not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 if __name__ == "__main__":
     environment = os.getenv("ENVIRONMENT", "production")
     reload = environment == "development"
-    uvicorn.run("server:app", host="0.0.0.0", port=8765, reload=reload, workers=2)
+    # Make sure to not add more than 1 workers and the call_config_cache will start breaking. So, use redis instead of local in that case.
+    uvicorn.run("server:app", host="0.0.0.0", port=8765, reload=reload)
