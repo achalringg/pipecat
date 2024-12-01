@@ -200,6 +200,9 @@ async def plivo_hangup_callback(
         if update_call_status_url:
             url = update_call_status_url.format(callback_call_id)
             call_status = parsed_body.get("CallStatus", [None])[0]
+            call_sub_status = parsed_body.get("HangupCauseName", [None])[0]
+            if call_sub_status and "XML" in call_sub_status:
+                call_sub_status = "Normal Hangup"
             if callback_call_id in call_config_cache:
                 del call_config_cache[callback_call_id]
             # Get transcript from S3
@@ -213,6 +216,7 @@ async def plivo_hangup_callback(
                     json={
                         "call_id": callback_call_id,
                         "status": call_status,
+                        "sub_status": call_sub_status,
                         "call_provider": "plivo",
                         "call_provider_call_id": call_uuid,
                         "transcript": transcript,
