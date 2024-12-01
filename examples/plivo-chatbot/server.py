@@ -12,6 +12,7 @@ import aioboto3
 import json
 from botocore.exceptions import ClientError
 from transcript_service import get_transcript_text, get_transcript_url
+import traceback
 
 # Add after the existing imports
 session = aioboto3.Session(
@@ -203,6 +204,9 @@ async def plivo_hangup_callback(
                 del call_config_cache[callback_call_id]
             # Get transcript from S3
             transcript = await get_transcript_url(callback_call_id)
+            print(
+                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_uuid}"
+            )
             async with aiohttp.ClientSession() as session:
                 async with session.patch(
                     url,
@@ -214,12 +218,14 @@ async def plivo_hangup_callback(
                         "transcript": transcript,
                     },
                 ) as response:
+                    print("Got response {response}")
                     response_text = await response.text()
                     print(
                         f"Hangup callback Response status: {response.status}, Response body: {response_text}"
                     )
     except Exception as e:
         print("Error in hangup callback", flush=True)
+        traceback.print_exc()
     try:
         if callback_call_id:
             websocket = websocket_connections.get(callback_call_id)
