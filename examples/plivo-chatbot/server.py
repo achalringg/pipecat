@@ -203,7 +203,7 @@ async def plivo_hangup_callback(
             if callback_call_id in call_config_cache:
                 del call_config_cache[callback_call_id]
             # Get transcript from S3
-            transcript = await get_transcript_url(callback_call_id)
+            transcript = get_transcript_url(callback_call_id)
             print(
                 f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_uuid}"
             )
