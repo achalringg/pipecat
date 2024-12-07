@@ -1,4 +1,5 @@
 # cleanup_containers_playbook.yml
+# Command: ansible-playbook -i inventory.ini cleanup_old_containers.yml
 ---
 - name: Cleanup exited Docker containers
   hosts: target_servers

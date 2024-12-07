@@ -22,7 +22,7 @@ from pipecat.processors.aggregators.llm_response import (
     LLMUserResponseAggregator,
 )
 from pipecat.transcriptions.language import Language
-from pipecat.services.cartesia import CartesiaTTSService
+from pipecat.services.cartesia import CartesiaTTSService, CartesiaHttpTTSService
 from pipecat.services.elevenlabs import ElevenLabsTTSService
 from pipecat.services.azure import AzureTTSService, AzureSTTService
 from pipecat.services.openai import OpenAILLMService
@@ -285,12 +285,20 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
     else:
         input_params = CartesiaTTSService.InputParams(language=Language(language))
         tts_model = call_config.get("tts_model", "sonic-english")
-        tts = CartesiaTTSService(
-            api_key=os.getenv("CARTESIA_API_KEY"),
-            voice_id=tts_voice,
-            params=input_params,
-            model=tts_model,
-        )
+        if language == "hi":
+            tts = CartesiaHttpTTSService(
+                api_key=os.getenv("CARTESIA_API_KEY"),
+                voice_id=tts_voice,
+                params=input_params,
+                model=tts_model,
+            )
+        else:
+            tts = CartesiaTTSService(
+                api_key=os.getenv("CARTESIA_API_KEY"),
+                voice_id=tts_voice,
+                params=input_params,
+                model=tts_model,
+            )
 
     messages = [
         {

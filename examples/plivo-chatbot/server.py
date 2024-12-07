@@ -222,7 +222,7 @@ async def plivo_hangup_callback(
                         "transcript": transcript,
                     },
                 ) as response:
-                    print("Got response {response}")
+                    print("Got response for plivo_hangup_callback to backend")
                     response_text = await response.text()
                     print(
                         f"Hangup callback Response status: {response.status}, Response body: {response_text}"
