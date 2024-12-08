@@ -9,7 +9,7 @@ if [ -n "$container_id" ]; then
     container_status=$(sudo docker inspect --format="{{.State.Status}}" "$container_id")
     if [ "$container_status" == "running" ]; then
         echo "Restarting the existing container (ID: $container_id)..."
-        sudo docker restart "$container_id"
+        sudo docker restart -t 60 "$container_id"
     else
         echo "Starting the existing container (ID: $container_id)..."
         sudo docker start "$container_id"
