@@ -46,7 +46,7 @@ from transcript_service import store_transcript
 load_dotenv(override=True)
 
 logger.remove(0)
-logger.add(sys.stderr, level="DEBUG")
+logger.add(sys.stderr, level="INFO")
 
 
 # Define TTSCompletionListener

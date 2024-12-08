@@ -42,7 +42,7 @@ websocket_connections = {}
 async def make_call(request: Request):
     try:
         call_details = await request.json()
-        print(call_details)
+        print("make_call:", call_details)
         plivo_client = plivo.RestClient(os.getenv("PLIVO_AUTH_ID"), os.getenv("PLIVO_AUTH_TOKEN"))
         update_call_status_url = call_details.get("update_call_status_url")
         call_id = call_details.get("call_id")
@@ -107,7 +107,7 @@ async def ring_call(
     request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
 ):
     request_body = await request.body()
-    print(f"Request body: {request_body}")
+    print(f"Ring Request body: {request_body}")
     parsed_body = parse_qs(request_body.decode())
     call_uuid = parsed_body.get("CallUUID", [None])[0]
     print(f"Ringing: Call UUID: {call_uuid}")
@@ -193,7 +193,7 @@ async def plivo_hangup_callback(
     """
     # add any post call hangup processing
     request_body = await request.body()
-    print(f"Request body: {request_body}")
+    print(f"Plivo hangup callback request body for call_id: {callback_call_id} is {request_body}")
     parsed_body = parse_qs(request_body.decode())
     call_uuid = parsed_body.get("CallUUID", [None])[0]
     try:
