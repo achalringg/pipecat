@@ -383,3 +383,75 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
         ),
     )
 """
+
+
+'''
+async def short_word_callback(user_idle: UserIdleProcessor):
+        global user_idle_timeout
+    
+       
+        context.set_tools([{
+                "type": "function",
+                "function": {
+                    "name": "call_end",
+                    "description": "Use this function to hang up or for call end purpose",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "call_sid": {
+                                "type": "string",
+                                "description": "The call_sid is id of call",
+                            }
+                        },
+                        "required": ["call_sid"],
+                    
+                    },
+                },
+            }])
+        context.add_message(
+            {"role": "system", "content": """When you cannot catch or understand the user's response:
+
+                                # Response Handling Steps
+                                1. Track missed response count
+                                2. For attempts 1-3:
+                                - Apologize for not catching the response
+                                - Ask user to repeat/clarify
+                                - Example: "I apologize, but I couldn't catch your last response. Could you please repeat that?"
+
+                                3. After 3 missed responses:
+                                - Switch to idle check mode
+                                - Ask "Are you still there?"
+                                - Track idle check count (maximum 2 times)
+
+                                4. After 2 idle checks without response. Assume Bye from user side and you also end with goodbye and Hang up the call :
+                                 After that Assume  "user", reply is "Goodbye."
+                                - Silently use the "call_end" tool with {call_sid}
+                                - No verbal announcement of call termination
+
+                                # Counter Rules
+                                - Maintain count of missed responses (max 3)
+                                - Maintain count of idle checks (max 2)
+                                - Reset all counts if valid response received
+                                - Total maximum attempts before call end: 5 (3 missed + 2 idle)
+
+                                # Execution Flow
+                                Missed Response Phase:
+                                Attempt 1: Apologize and request clarification
+                                Attempt 2: Apologize and request clarification
+                                Attempt 3: Apologize and request clarification
+
+                                Idle Check Phase:
+                                Check 1: "Are you still there?"
+                                Check 2: "Are you still there?"
+
+                                Call End:
+                                After that Assume  "user", reply is "Goodbye."
+                                Hang up the call . Silent use the "call_end" tool with {call_sid}"
+
+                             """}
+        )
+    # logger.debug(f"Starting transfer_call with function_name: {function_name}")
+        await user_idle.push_frame(OpenAILLMContextFrame(context),FrameDirection.DOWNSTREAM) 
+        # await user_idle.push_frame(LLMMessagesFrame(messages),FrameDirection.DOWNSTREAM)
+    user_idle = UserIdleProcessor(callback=short_word_callback, timeout=13.0)
+    '''
