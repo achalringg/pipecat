@@ -12,7 +12,7 @@ extensions=("py" "js" "ts" "jsx" "tsx" "rs" "ex" "exs" "go" "java" "c" "cpp" "h"
 # Check if we're in a git repository
 if git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
     # Use git ls-files to get all tracked files and untracked files not ignored by .gitignore
-    files=$(git ls-files --cached --others --exclude-standard)
+    files=$(git ls-files --cached --others --exclude-standard -- src)
 else
     # If not in a git repository, fall back to find
     files=$(find . -type f)

@@ -12,6 +12,8 @@ from pipecat.frames.frames import (
     BotSpeakingFrame,
     BotStoppedSpeakingFrame,
     Frame,
+    VADParamsUpdateFrame,
+    BotStartedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
@@ -42,11 +44,13 @@ from openai.types.chat import ChatCompletionToolParam
 from dotenv import load_dotenv
 from pipecat.processors.filters.stt_mute_filter import STTMuteConfig, STTMuteFilter, STTMuteStrategy
 from transcript_service import store_transcript
+from pipecat.processors.audio.vad.silero import SileroVAD
+from pipecat.audio.vad.vad_analyzer import VADParams
 
 load_dotenv(override=True)
 
 logger.remove(0)
-logger.add(sys.stderr, level="INFO")
+logger.add(sys.stderr, level="DEBUG")
 
 
 # Define TTSCompletionListener
@@ -82,14 +86,25 @@ def create_plivo_auth_headers(call_id, stream_id):
 
 # Define BotSpeakingFrameMonitor
 class BotSpeakingFrameMonitor(FrameProcessor):
-    def __init__(self, final_message_done_event, **kwargs):
+    def __init__(self, final_message_done_event, vad_params_idle, vad_params_speaking, **kwargs):
         super().__init__(**kwargs)
         self.final_message_done_event = final_message_done_event
         self.waiting_for_final_message = False
         self.last_frame_time = None
+        self.vad_params_idle = vad_params_idle
+        self.vad_params_speaking = vad_params_speaking
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await self.push_frame(frame, direction)
+        if self.vad_params_speaking:
+            if isinstance(frame, BotStoppedSpeakingFrame):
+                await self.push_frame(
+                    VADParamsUpdateFrame(self.vad_params_idle), FrameDirection.UPSTREAM
+                )
+            elif isinstance(frame, BotStartedSpeakingFrame):
+                await self.push_frame(
+                    VADParamsUpdateFrame(self.vad_params_speaking), FrameDirection.UPSTREAM
+                )
         if self.waiting_for_final_message and isinstance(frame, BotSpeakingFrame):
             self.last_frame_time = asyncio.get_event_loop().time()
 
@@ -104,6 +119,7 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
     prompt = "You are a helpful LLM in an audio call. Your goal is to demonstrate your capabilities in a succinct way. Your output will be converted to audio so don't include special characters in your answers. Respond to what the user said in a creative and helpful way. When you feel the conversation has reached a natural conclusion, you can use the end_call function to end the call."
     stt_provider = "azure"
     mute_during_intro = False
+    advanced_vad = False
     # Override defaults with call_config if provided
     if call_config:
         logger.debug("Overrriding values", call_config)
@@ -117,11 +133,21 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
         mute_during_intro = call_config.get("mute_during_intro", mute_during_intro)
         if language.lower() == "hi-in":
             language = "hi"
+        advanced_vad = call_config.get("advanced_vad", advanced_vad)
 
     # Create the final_message_done_event for synchronization
     final_message_done_event = asyncio.Event()
     # Create the BotSpeakingFrameMonitor
-    bot_speaking_frame_monitor = BotSpeakingFrameMonitor(final_message_done_event)
+    if advanced_vad:
+        # Params to use when the bot is speaking
+        vad_params_speaking = VADParams(
+            confidence=0.75, start_secs=0.35, stop_secs=0.9, min_volume=0.65
+        )
+    else:
+        vad_params_speaking = None
+    bot_speaking_frame_monitor = BotSpeakingFrameMonitor(
+        final_message_done_event, VADParams(), vad_params_speaking
+    )
 
     transport = FastAPIWebsocketTransport(
         websocket=websocket_client,
@@ -291,6 +317,7 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
                 voice_id=tts_voice,
                 params=input_params,
                 model=tts_model,
+                sample_rate=16000,
             )
         else:
             tts = CartesiaTTSService(
@@ -298,6 +325,7 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
                 voice_id=tts_voice,
                 params=input_params,
                 model=tts_model,
+                sample_rate=16000,
             )
 
     messages = [
