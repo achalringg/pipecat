@@ -102,10 +102,13 @@ class BotSpeakingFrameMonitor(FrameProcessor):
                 await self.push_frame(
                     VADParamsUpdateFrame(self.vad_params_idle), FrameDirection.UPSTREAM
                 )
+                logger.debug("Already Pushed BotStoppedSpeakingFrame")
+
             elif isinstance(frame, BotStartedSpeakingFrame):
                 await self.push_frame(
                     VADParamsUpdateFrame(self.vad_params_speaking), FrameDirection.UPSTREAM
                 )
+                logger.debug("Already Pushed BotStartedSpeakingFrame")
         if self.waiting_for_final_message and isinstance(frame, BotSpeakingFrame):
             self.last_frame_time = asyncio.get_event_loop().time()
 
