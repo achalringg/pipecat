@@ -6,10 +6,6 @@ container_id=$(sudo docker ps -a --filter "ancestor=plivo-chatbot" --format "{{.
 # Step 2: Pull the latest code from the repository
 echo "Pulling the latest code..."
 git pull
-git checkout dv0.0.50
-git pull
-source venv/bin/activate
-python -m build
 
 # Step 3: Build the Docker image
 echo "Building the Docker image..."
