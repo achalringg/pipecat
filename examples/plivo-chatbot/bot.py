@@ -141,7 +141,7 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
     if advanced_vad:
         # Params to use when the bot is speaking
         vad_params_speaking = VADParams(
-            confidence=0.75, start_secs=0.35, stop_secs=0.9, min_volume=0.65
+            confidence=0.75, start_secs=0.30, stop_secs=0.8, min_volume=0.65
         )
     else:
         vad_params_speaking = None
@@ -371,7 +371,7 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
 
     if mute_during_intro:
         # Mute during first speech only
-        stt_mute_filter_config = STTMuteConfig(strategy=STTMuteStrategy.FIRST_SPEECH)
+        stt_mute_filter_config = STTMuteConfig(strategies={STTMuteStrategy.FIRST_SPEECH})
         stt_mute_filter = STTMuteFilter(stt_service=stt, config=stt_mute_filter_config)
         pipeline_steps.append(stt_mute_filter)  # Add stt_mute_filter if mute_during_intro is True
 

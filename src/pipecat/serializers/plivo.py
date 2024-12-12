@@ -3,8 +3,8 @@ import json
 
 from pydantic import BaseModel
 
-from pipecat.frames.frames import AudioRawFrame, Frame, StartInterruptionFrame
-from pipecat.serializers.base_serializer import FrameSerializer
+from pipecat.frames.frames import AudioRawFrame, Frame, InputAudioRawFrame, StartInterruptionFrame
+from pipecat.serializers.base_serializer import FrameSerializer, FrameSerializerType
 from pipecat.audio.utils import pcm_to_ulaw, ulaw_to_pcm
 
 
@@ -16,6 +16,10 @@ class PlivoFrameSerializer(FrameSerializer):
     def __init__(self, stream_id: str, params: InputParams = InputParams()):
         self._stream_id = stream_id
         self._params = params
+
+    @property
+    def type(self) -> FrameSerializerType:
+        return FrameSerializerType.TEXT
 
     def serialize(self, frame: Frame) -> str | bytes | None:
         if isinstance(frame, AudioRawFrame):
@@ -53,7 +57,7 @@ class PlivoFrameSerializer(FrameSerializer):
             deserialized_data = ulaw_to_pcm(
                 payload, self._params.plivo_sample_rate, self._params.sample_rate
             )
-            audio_frame = AudioRawFrame(
+            audio_frame = InputAudioRawFrame(
                 audio=deserialized_data, num_channels=1, sample_rate=self._params.sample_rate
             )
             # print("Audio frame", audio_frame.audio)
