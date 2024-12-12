@@ -95,6 +95,7 @@ class BotSpeakingFrameMonitor(FrameProcessor):
         self.vad_params_speaking = vad_params_speaking
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
         await self.push_frame(frame, direction)
         if self.vad_params_speaking:
             if isinstance(frame, BotStoppedSpeakingFrame):
