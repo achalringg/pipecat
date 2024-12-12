@@ -279,6 +279,11 @@ class ElevenLabsTTSService(WordTTSService):
             await self.pause_processing_frames()
         elif isinstance(frame, BotStoppedSpeakingFrame):
             await self.resume_processing_frames()
+        elif isinstance(frame, StartInterruptionFrame):
+            logger.debug("StartInterruptionFrame inside elevenlabs; Flushing audio")
+            await self.flush_audio()
+            # await self._disconnect()
+            # await self._connect()
 
     async def _connect(self):
         await self._connect_websocket()
@@ -391,7 +396,9 @@ class ElevenLabsTTSService(WordTTSService):
 
         try:
             if not self._websocket:
+                logger.debug("No websocket:Connecting to ElevenLabs")
                 await self._connect()
+                logger.debug("Connected to ElevenLabs")
 
             try:
                 if not self._started:
@@ -399,7 +406,7 @@ class ElevenLabsTTSService(WordTTSService):
                     yield TTSStartedFrame()
                     self._started = True
                     self._cumulative_time = 0
-
+                logger.debug("Sending text to ElevenLabs")
                 await self._send_text(text)
                 await self.start_tts_usage_metrics(text)
             except Exception as e:
