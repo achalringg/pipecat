@@ -99,13 +99,11 @@ class BotSpeakingFrameMonitor(FrameProcessor):
         await self.push_frame(frame, direction)
         if self.vad_params_speaking:
             if isinstance(frame, BotStoppedSpeakingFrame):
-                logger.debug("Pushing BotStoppedSpeakingFrame VADParamsUpdateFrame")
                 await self.push_frame(
                     VADParamsUpdateFrame(self.vad_params_idle), FrameDirection.UPSTREAM
                 )
 
             elif isinstance(frame, BotStartedSpeakingFrame):
-                logger.debug("Pushing BotStartedSpeakingFrame VADParamsUpdateFrame")
                 await self.push_frame(
                     VADParamsUpdateFrame(self.vad_params_speaking), FrameDirection.UPSTREAM
                 )
