@@ -1,0 +1,8 @@
+#pipecat-ai[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,noisereduce]
+fastapi
+uvicorn
+python-dotenv
+loguru
+plivo
+aioboto3
+aiofiles~=24.1.0

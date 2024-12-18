@@ -1,0 +1,20 @@
+# deploy_playbook.yml
+---
+- name: Deploy to target servers
+  hosts: target_servers
+  become: no
+
+  tasks:
+  - name: Change to dv-pipecat directory and execute deployment script
+    shell: |
+      cd dv-pipecat
+      # git pull
+      # git checkout dv0.0.50
+      # git pull source venv/bin/activate
+      # python -m build
+      bash deploy.sh
+    register: deploy_output
+
+  - name: Show deployment output
+    debug:
+      var: deploy_output.stdout_lines
