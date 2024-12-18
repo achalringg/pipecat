@@ -102,13 +102,11 @@ class BotSpeakingFrameMonitor(FrameProcessor):
                 await self.push_frame(
                     VADParamsUpdateFrame(self.vad_params_idle), FrameDirection.UPSTREAM
                 )
-                logger.debug("Already Pushed BotStoppedSpeakingFrame")
 
             elif isinstance(frame, BotStartedSpeakingFrame):
                 await self.push_frame(
                     VADParamsUpdateFrame(self.vad_params_speaking), FrameDirection.UPSTREAM
                 )
-                logger.debug("Already Pushed BotStartedSpeakingFrame")
         if self.waiting_for_final_message and isinstance(frame, BotSpeakingFrame):
             self.last_frame_time = asyncio.get_event_loop().time()
 
@@ -123,7 +121,7 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
     prompt = "You are a helpful LLM in an audio call. Your goal is to demonstrate your capabilities in a succinct way. Your output will be converted to audio so don't include special characters in your answers. Respond to what the user said in a creative and helpful way. When you feel the conversation has reached a natural conclusion, you can use the end_call function to end the call."
     stt_provider = "azure"
     mute_during_intro = False
-    advanced_vad = False
+    advanced_vad = True
     # Override defaults with call_config if provided
     if call_config:
         logger.debug("Overrriding values", call_config)

@@ -25,6 +25,7 @@ async def store_transcript(call_id: str, transcript: list):
     filtered_transcript = (
         transcript[1:] if transcript and transcript[0].get("role") == "system" else transcript
     )
+    # Use this? if item.get('role') != 'tool' and 'tool_calls' not in item
 
     try:
         # Convert transcript to JSON string
