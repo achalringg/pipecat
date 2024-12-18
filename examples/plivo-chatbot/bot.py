@@ -99,11 +99,13 @@ class BotSpeakingFrameMonitor(FrameProcessor):
         await self.push_frame(frame, direction)
         if self.vad_params_speaking:
             if isinstance(frame, BotStoppedSpeakingFrame):
+                logger.debug("Pushing BotStoppedSpeakingFrame VADParamsUpdateFrame")
                 await self.push_frame(
                     VADParamsUpdateFrame(self.vad_params_idle), FrameDirection.UPSTREAM
                 )
 
             elif isinstance(frame, BotStartedSpeakingFrame):
+                logger.debug("Pushing BotStartedSpeakingFrame VADParamsUpdateFrame")
                 await self.push_frame(
                     VADParamsUpdateFrame(self.vad_params_speaking), FrameDirection.UPSTREAM
                 )
@@ -142,6 +144,7 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
     # Create the BotSpeakingFrameMonitor
     if advanced_vad:
         # Params to use when the bot is speaking
+        logger.debug("Setting Advanced VAD")
         vad_params_speaking = VADParams(
             confidence=0.75, start_secs=0.30, stop_secs=0.8, min_volume=0.65
         )
