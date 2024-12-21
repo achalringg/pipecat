@@ -9,9 +9,9 @@
     shell: |
       cd dv-pipecat
       git pull
-      git checkout dv0.0.51
-      rm -rf dist/
-      source venv/bin/activate && python -m build
+      # git checkout dv0.0.51
+      # rm -rf dist/
+      # source venv/bin/activate && python -m build
       bash deploy.sh
     register: deploy_output
     args:
