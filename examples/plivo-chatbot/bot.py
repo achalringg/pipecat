@@ -46,6 +46,7 @@ from pipecat.processors.filters.stt_mute_filter import STTMuteConfig, STTMuteFil
 from transcript_service import store_transcript
 from pipecat.processors.audio.vad.silero import SileroVAD
 from pipecat.audio.vad.vad_analyzer import VADParams
+from helpers import get_vad_params
 
 load_dotenv(override=True)
 
@@ -140,16 +141,17 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
     # Create the final_message_done_event for synchronization
     final_message_done_event = asyncio.Event()
     # Create the BotSpeakingFrameMonitor
-    if advanced_vad:
-        # Params to use when the bot is speaking
-        logger.debug("Setting Advanced VAD")
-        vad_params_speaking = VADParams(
-            confidence=0.75, start_secs=0.30, stop_secs=0.8, min_volume=0.65
-        )
-    else:
-        vad_params_speaking = None
+    # if advanced_vad:
+    #     # Params to use when the bot is speaking
+    #     logger.debug("Setting Advanced VAD")
+    #     vad_params_speaking = VADParams(
+    #         confidence=0.75, start_secs=0.30, stop_secs=0.8, min_volume=0.65
+    #     )
+    # else:
+    #     vad_params_speaking = None
+    vad_params_speaking, vad_params_bot_silent = get_vad_params(advanced_vad)
     bot_speaking_frame_monitor = BotSpeakingFrameMonitor(
-        final_message_done_event, VADParams(), vad_params_speaking
+        final_message_done_event, vad_params_bot_silent, vad_params_speaking
     )
 
     transport = FastAPIWebsocketTransport(
