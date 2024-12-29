@@ -292,6 +292,11 @@ async def get_call_transcript_url(call_id: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.get("/healthcheck")
+async def healthcheck():
+    return {"status": "ok"}
+
+
 if __name__ == "__main__":
     environment = os.getenv("ENVIRONMENT", "production")
     reload = environment == "development"
