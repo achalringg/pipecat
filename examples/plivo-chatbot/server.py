@@ -30,7 +30,7 @@ print("Redis connection pool initialized")
 
 app = FastAPI()
 ngrok_url = os.getenv("NGROK_URL")
-print(ngrok_url)
+print("ngrok_url:", ngrok_url)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],  # Allow all origins for testing
