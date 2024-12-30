@@ -343,6 +343,9 @@ async def healthcheck():
 
 
 if __name__ == "__main__":
+    print("Executing __main__ block")
+    print(f"ENVIRONMENT value: {os.getenv('ENVIRONMENT')}")
+
     environment = os.getenv("ENVIRONMENT", "production")
     reload = environment == "development"
     # Make sure to not add more than 1 workers and the call_config_cache will start breaking. So, use redis instead of local in that case.
