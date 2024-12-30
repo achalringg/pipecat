@@ -13,6 +13,7 @@ import json
 from botocore.exceptions import ClientError
 from transcript_service import get_transcript_text, get_transcript_url
 import traceback
+import redis.asyncio as redis
 
 # Add after the existing imports
 session = aioboto3.Session(
@@ -22,6 +23,10 @@ session = aioboto3.Session(
 )
 BUCKET_NAME = os.getenv("S3_BUCKET_NAME")
 
+REDIS_URL = os.getenv("REDIS_URL")
+redis_pool = redis.ConnectionPool.from_url(REDIS_URL, decode_responses=True)
+redis_client = redis.Redis.from_pool(redis_pool)
+print("Redis connection pool initialized")
 
 app = FastAPI()
 ngrok_url = os.getenv("NGROK_URL")
@@ -36,6 +41,41 @@ app.add_middleware(
 
 call_config_cache = {}
 websocket_connections = {}
+redis_prefix = "pc_"
+
+
+def get_redis_key(call_id: str) -> str:
+    """Generates a prefixed Redis key for a given call ID."""
+    return f"{redis_prefix}{call_id}"
+
+
+async def get_call_config(call_id: str):
+    """Gets call config from local cache or Redis."""
+    call_config = call_config_cache.get(call_id)
+    if not call_config:
+        call_config_json = await redis_client.get(get_redis_key(call_id))
+        call_config = json.loads(call_config_json) if call_config_json else None
+        if call_config:
+            call_config_cache[call_id] = call_config
+    return call_config
+
+
+async def set_call_config(call_id: str, call_config):
+    """Sets call config in local cache and Redis."""
+    call_config_cache[call_id] = call_config
+    await redis_client.setex(get_redis_key(call_id), 48 * 60 * 60, json.dumps(call_config))
+
+
+async def delete_call_config(call_id: str):
+    """Deletes call config from local cache and Redis."""
+    try:
+        if call_id in call_config_cache:
+            del call_config_cache[call_id]
+        redis_key = get_redis_key(call_id)
+        if await redis_client.exists(redis_key):
+            await redis_client.delete(redis_key)
+    except Exception as e:
+        print(f"Error deleting call config for call_id {call_id}: {e}")
 
 
 @app.post("/call")
@@ -49,7 +89,8 @@ async def make_call(request: Request):
         if update_call_status_url:
             encoded_update_call_status_url = urllib.parse.quote(update_call_status_url)
             encoded_call_id = urllib.parse.quote(call_id)
-            call_config_cache[call_id] = call_details.get("call_config")
+            await set_call_config(call_id, call_details.get("call_config"))
+            # call_config_cache[call_id] = call_details.get("call_config")
             answer_url = f"{ngrok_url}/start_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
             hangup_url = f"{ngrok_url}/plivo_hangup_callback?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
             ring_url = f"{ngrok_url}/ring_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
@@ -169,7 +210,8 @@ async def websocket_endpoint(
         if not call_id:
             raise ValueError("Call ID not found in connection data")
 
-        call_config = call_config_cache.get(callback_call_id)
+        call_config = await get_call_config(callback_call_id)
+        # call_config = call_config_cache.get(callback_call_id)
 
         # Run the bot with the established WebSocket connection and stream ID
         await run_bot(websocket, call_id, stream_id, callback_call_id, call_config)
@@ -203,8 +245,11 @@ async def plivo_hangup_callback(
             call_sub_status = parsed_body.get("HangupCauseName", [None])[0]
             if call_sub_status and "XML" in call_sub_status:
                 call_sub_status = "Normal Hangup"
-            if callback_call_id in call_config_cache:
-                del call_config_cache[callback_call_id]
+
+            # Delete call config using helper function
+            await delete_call_config(callback_call_id)
+            # if callback_call_id in call_config_cache:
+            #     del call_config_cache[callback_call_id]
             # Get transcript from S3
             transcript = get_transcript_url(callback_call_id)
             print(

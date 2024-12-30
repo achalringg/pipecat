@@ -6,3 +6,4 @@ loguru
 plivo
 aioboto3
 aiofiles~=24.1.0
+redis==5.2.1
