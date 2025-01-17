@@ -39,7 +39,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-call_config_cache = {}
 websocket_connections = {}
 redis_prefix = "pc_"
 
@@ -50,27 +49,20 @@ def get_redis_key(call_id: str) -> str:
 
 
 async def get_call_config(call_id: str):
-    """Gets call config from local cache or Redis."""
-    call_config = call_config_cache.get(call_id)
-    if not call_config:
-        call_config_json = await redis_client.get(get_redis_key(call_id))
-        call_config = json.loads(call_config_json) if call_config_json else None
-        if call_config:
-            call_config_cache[call_id] = call_config
+    """Gets call config from or Redis."""
+    call_config_json = await redis_client.get(get_redis_key(call_id))
+    call_config = json.loads(call_config_json) if call_config_json else None
     return call_config
 
 
 async def set_call_config(call_id: str, call_config):
-    """Sets call config in local cache and Redis."""
-    call_config_cache[call_id] = call_config
+    """Sets call config in Redis."""
     await redis_client.setex(get_redis_key(call_id), 48 * 60 * 60, json.dumps(call_config))
 
 
 async def delete_call_config(call_id: str):
-    """Deletes call config from local cache and Redis."""
+    """Deletes call config from  Redis."""
     try:
-        if call_id in call_config_cache:
-            del call_config_cache[call_id]
         redis_key = get_redis_key(call_id)
         if await redis_client.exists(redis_key):
             await redis_client.delete(redis_key)
@@ -90,7 +82,6 @@ async def make_call(request: Request):
             encoded_update_call_status_url = urllib.parse.quote(update_call_status_url)
             encoded_call_id = urllib.parse.quote(call_id)
             await set_call_config(call_id, call_details.get("call_config"))
-            # call_config_cache[call_id] = call_details.get("call_config")
             answer_url = f"{ngrok_url}/start_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
             hangup_url = f"{ngrok_url}/plivo_hangup_callback?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
             ring_url = f"{ngrok_url}/ring_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
@@ -211,7 +202,6 @@ async def websocket_endpoint(
             raise ValueError("Call ID not found in connection data")
 
         call_config = await get_call_config(callback_call_id)
-        # call_config = call_config_cache.get(callback_call_id)
 
         # Run the bot with the established WebSocket connection and stream ID
         await run_bot(websocket, call_id, stream_id, callback_call_id, call_config)
@@ -248,9 +238,6 @@ async def plivo_hangup_callback(
 
             # Delete call config using helper function
             await delete_call_config(callback_call_id)
-            # if callback_call_id in call_config_cache:
-            #     del call_config_cache[callback_call_id]
-            # Get transcript from S3
             transcript = get_transcript_url(callback_call_id)
             print(
                 f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_uuid}"
@@ -348,5 +335,4 @@ if __name__ == "__main__":
 
     environment = os.getenv("ENVIRONMENT", "production")
     reload = environment == "development"
-    # Make sure to not add more than 1 workers and the call_config_cache will start breaking. So, use redis instead of local in that case.
-    uvicorn.run("server:app", host="0.0.0.0", port=8765, reload=reload)
+    uvicorn.run("server:app", host="0.0.0.0", port=8765, reload=reload, workers=2)
