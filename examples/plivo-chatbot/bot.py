@@ -51,7 +51,7 @@ from helpers import get_vad_params
 load_dotenv(override=True)
 
 logger.remove(0)
-logger.add(sys.stderr, level="INFO")
+logger.add(sys.stderr, level="DEBUG")
 
 
 # Define TTSCompletionListener
@@ -395,7 +395,9 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
 
     pipeline = Pipeline(pipeline_steps)
 
-    task = PipelineTask(pipeline, params=PipelineParams(allow_interruptions=True))
+    task = PipelineTask(
+        pipeline, params=PipelineParams(allow_interruptions=True, enable_metrics=True)
+    )
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
