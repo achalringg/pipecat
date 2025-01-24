@@ -1,5 +1,5 @@
 #
-# Copyright (c) 2024, Daily
+# Copyright (c) 2024–2025, Daily
 #
 # SPDX-License-Identifier: BSD 2-Clause License
 #
@@ -108,7 +108,7 @@ def language_to_aws_language(language: Language) -> str | None:
     return language_map.get(language)
 
 
-class AWSTTSService(TTSService):
+class PollyTTSService(TTSService):
     class InputParams(BaseModel):
         engine: Optional[str] = None
         language: Optional[Language] = Language.EN
@@ -119,9 +119,10 @@ class AWSTTSService(TTSService):
     def __init__(
         self,
         *,
-        api_key: str,
-        aws_access_key_id: str,
-        region: str,
+        api_key: Optional[str] = None,
+        aws_access_key_id: Optional[str] = None,
+        aws_session_token: Optional[str] = None,
+        region: Optional[str] = None,
         voice_id: str = "Joanna",
         sample_rate: int = 24000,
         params: InputParams = InputParams(),
@@ -133,6 +134,7 @@ class AWSTTSService(TTSService):
             "polly",
             aws_access_key_id=aws_access_key_id,
             aws_secret_access_key=api_key,
+            aws_session_token=aws_session_token,
             region_name=region,
         )
         self._settings = {
@@ -244,3 +246,16 @@ class AWSTTSService(TTSService):
 
         finally:
             yield TTSStoppedFrame()
+
+
+class AWSTTSService(PollyTTSService):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("always")
+            warnings.warn(
+                "'AWSTTSService' is deprecated, use 'PollyTTSService' instead.", DeprecationWarning
+            )

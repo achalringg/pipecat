@@ -1,20 +1,19 @@
 #
-# Copyright (c) 2024, Daily
+# Copyright (c) 2024–2025, Daily
 #
 # SPDX-License-Identifier: BSD 2-Clause License
 #
 
 import asyncio
-
 from concurrent.futures import ThreadPoolExecutor
+
+from loguru import logger
 
 from pipecat.frames.frames import InputAudioRawFrame, StartFrame
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.transports.base_input import BaseInputTransport
 from pipecat.transports.base_output import BaseOutputTransport
 from pipecat.transports.base_transport import BaseTransport, TransportParams
-
-from loguru import logger
 
 try:
     import pyaudio
@@ -70,7 +69,9 @@ class LocalAudioOutputTransport(BaseOutputTransport):
     def __init__(self, py_audio: pyaudio.PyAudio, params: TransportParams):
         super().__init__(params)
 
-        self._executor = ThreadPoolExecutor(max_workers=5)
+        # We only write audio frames from a single task, so only one thread
+        # should be necessary.
+        self._executor = ThreadPoolExecutor(max_workers=1)
 
         self._out_stream = py_audio.open(
             format=py_audio.get_format_from_width(2),

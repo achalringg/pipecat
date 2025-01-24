@@ -1,10 +1,9 @@
 #
-# Copyright (c) 2024, Daily
+# Copyright (c) 2024–2025, Daily
 #
 # SPDX-License-Identifier: BSD 2-Clause License
 #
 
-import asyncio
 import io
 import json
 import struct
@@ -33,12 +32,13 @@ from pipecat.frames.frames import (
 )
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.ai_services import TTSService
+from pipecat.services.websocket_service import WebsocketService
 from pipecat.transcriptions.language import Language
 
 try:
     from pyht.async_client import AsyncClient
-    from pyht.client import TTSOptions
-    from pyht.protos.api_pb2 import Format
+    from pyht.client import Format, TTSOptions
+    from pyht.client import Language as PlayHTLanguage
 except ModuleNotFoundError as e:
     logger.error(f"Exception: {e}")
     logger.error(
@@ -48,23 +48,24 @@ except ModuleNotFoundError as e:
 
 
 def language_to_playht_language(language: Language) -> str | None:
-    language_map = {
+    BASE_LANGUAGES = {
+        Language.AF: "afrikans",
+        Language.AM: "amharic",
+        Language.AR: "arabic",
+        Language.BN: "bengali",
         Language.BG: "bulgarian",
         Language.CA: "catalan",
         Language.CS: "czech",
         Language.DA: "danish",
         Language.DE: "german",
+        Language.EL: "greek",
         Language.EN: "english",
-        Language.EN_US: "english",
-        Language.EN_GB: "english",
-        Language.EN_AU: "english",
-        Language.EN_NZ: "english",
-        Language.EN_IN: "english",
         Language.ES: "spanish",
         Language.FR: "french",
-        Language.FR_CA: "french",
-        Language.EL: "greek",
+        Language.GL: "galician",
+        Language.HE: "hebrew",
         Language.HI: "hindi",
+        Language.HR: "croatian",
         Language.HU: "hungarian",
         Language.ID: "indonesian",
         Language.IT: "italian",
@@ -74,17 +75,33 @@ def language_to_playht_language(language: Language) -> str | None:
         Language.NL: "dutch",
         Language.PL: "polish",
         Language.PT: "portuguese",
-        Language.PT_BR: "portuguese",
         Language.RU: "russian",
+        Language.SQ: "albanian",
+        Language.SR: "serbian",
         Language.SV: "swedish",
         Language.TH: "thai",
+        Language.TL: "tagalog",
         Language.TR: "turkish",
         Language.UK: "ukrainian",
+        Language.UR: "urdu",
+        Language.XH: "xhosa",
+        Language.ZH: "mandarin",
     }
-    return language_map.get(language)
+
+    result = BASE_LANGUAGES.get(language)
+
+    # If not found in base languages, try to find the base language from a variant
+    if not result:
+        # Convert enum value to string and get the base language part (e.g. es-ES -> es)
+        lang_str = str(language.value)
+        base_code = lang_str.split("-")[0].lower()
+        # Look up the base code in our supported languages
+        result = base_code if base_code in BASE_LANGUAGES.values() else None
+
+    return result
 
 
-class PlayHTTTSService(TTSService):
+class PlayHTTTSService(TTSService, WebsocketService):
     class InputParams(BaseModel):
         language: Optional[Language] = Language.EN
         speed: Optional[float] = 1.0
@@ -102,15 +119,16 @@ class PlayHTTTSService(TTSService):
         params: InputParams = InputParams(),
         **kwargs,
     ):
-        super().__init__(
+        TTSService.__init__(
+            self,
             sample_rate=sample_rate,
             **kwargs,
         )
+        WebsocketService.__init__(self)
 
         self._api_key = api_key
         self._user_id = user_id
         self._websocket_url = None
-        self._websocket = None
         self._receive_task = None
         self._request_id = None
 
@@ -148,7 +166,9 @@ class PlayHTTTSService(TTSService):
     async def _connect(self):
         await self._connect_websocket()
 
-        self._receive_task = self.get_event_loop().create_task(self._receive_task_handler())
+        self._receive_task = self.get_event_loop().create_task(
+            self._receive_task_handler(self.push_error)
+        )
 
     async def _disconnect(self):
         await self._disconnect_websocket()
@@ -192,7 +212,7 @@ class PlayHTTTSService(TTSService):
     async def _get_websocket_url(self):
         async with aiohttp.ClientSession() as session:
             async with session.post(
-                "https://api.play.ht/api/v3/websocket-auth",
+                "https://api.play.ht/api/v4/websocket-auth",
                 headers={
                     "Authorization": f"Bearer {self._api_key}",
                     "X-User-Id": self._user_id,
@@ -201,10 +221,19 @@ class PlayHTTTSService(TTSService):
             ) as response:
                 if response.status in (200, 201):
                     data = await response.json()
-                    if "websocket_url" in data and isinstance(data["websocket_url"], str):
-                        self._websocket_url = data["websocket_url"]
+                    # Handle the new response format with multiple URLs
+                    if "websocket_urls" in data:
+                        # Select URL based on voice_engine
+                        if self._settings["voice_engine"] in data["websocket_urls"]:
+                            self._websocket_url = data["websocket_urls"][
+                                self._settings["voice_engine"]
+                            ]
+                        else:
+                            raise ValueError(
+                                f"Unsupported voice engine: {self._settings['voice_engine']}"
+                            )
                     else:
-                        raise ValueError("Invalid or missing WebSocket URL in response")
+                        raise ValueError("Invalid response: missing websocket_urls")
                 else:
                     raise Exception(f"Failed to get WebSocket URL: {response.status}")
 
@@ -231,38 +260,19 @@ class PlayHTTTSService(TTSService):
                 logger.debug(f"Received text message: {message}")
                 try:
                     msg = json.loads(message)
-                    if "request_id" in msg and msg["request_id"] == self._request_id:
-                        await self.push_frame(TTSStoppedFrame())
-                        self._request_id = None
+                    if msg.get("type") == "start":
+                        # Handle start of stream
+                        logger.debug(f"Started processing request: {msg.get('request_id')}")
+                    elif msg.get("type") == "end":
+                        # Handle end of stream
+                        if "request_id" in msg and msg["request_id"] == self._request_id:
+                            await self.push_frame(TTSStoppedFrame())
+                            self._request_id = None
                     elif "error" in msg:
                         logger.error(f"{self} error: {msg}")
-                        await self.push_error(ErrorFrame(f'{self} error: {msg["error"]}'))
+                        await self.push_error(ErrorFrame(f"{self} error: {msg['error']}"))
                 except json.JSONDecodeError:
                     logger.error(f"Invalid JSON message: {message}")
-
-    async def _reconnect_websocket(self, retry_state: RetryCallState):
-        logger.warning(f"{self} reconnecting (attempt: {retry_state.attempt_number})")
-        await self._disconnect_websocket()
-        await self._connect_websocket()
-
-    async def _receive_task_handler(self):
-        while True:
-            try:
-                async for attempt in AsyncRetrying(
-                    stop=stop_after_attempt(3),
-                    wait=wait_exponential(multiplier=1, min=4, max=10),
-                    before_sleep=self._reconnect_websocket,
-                    reraise=True,
-                ):
-                    with attempt:
-                        await self._receive_messages()
-            except asyncio.CancelledError:
-                break
-            except Exception as e:
-                message = f"{self} error receiving messages: {e}"
-                logger.error(message)
-                await self.push_error(ErrorFrame(message, fatal=True))
-                break
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -332,7 +342,7 @@ class PlayHTHttpTTSService(TTSService):
         api_key: str,
         user_id: str,
         voice_url: str,
-        voice_engine: str = "Play3.0-mini",
+        voice_engine: str = "Play3.0-mini-http",  # Options: Play3.0-mini-http, Play3.0-mini-ws
         sample_rate: int = 24000,
         params: InputParams = InputParams(),
         **kwargs,
@@ -358,9 +368,19 @@ class PlayHTHttpTTSService(TTSService):
         }
         self.set_model_name(voice_engine)
         self.set_voice(voice_url)
+
+        language_str = self._settings["language"]
+        playht_language = None
+        if language_str:
+            # Convert string to PlayHT Language enum
+            for lang in PlayHTLanguage:
+                if lang.value == language_str:
+                    playht_language = lang
+                    break
+
         self._options = TTSOptions(
             voice=self._voice_id,
-            language=self._settings["language"],
+            language=playht_language,
             sample_rate=self._settings["sample_rate"],
             format=self._settings["format"],
             speed=self._settings["speed"],

@@ -1,5 +1,5 @@
 #
-# Copyright (c) 2024, Daily
+# Copyright (c) 2024–2025, Daily
 #
 # SPDX-License-Identifier: BSD 2-Clause License
 #
@@ -27,6 +27,7 @@ from pipecat.audio.vad.vad_analyzer import VADAnalyzer, VADParams
 from pipecat.frames.frames import (
     CancelFrame,
     EndFrame,
+    ErrorFrame,
     Frame,
     InputAudioRawFrame,
     InterimTranscriptionFrame,
@@ -202,7 +203,9 @@ class DailyTransportClient(EventHandler):
         self._joined = False
         self._leave_counter = 0
 
-        self._executor = ThreadPoolExecutor(max_workers=5)
+        # We use the executor to cleanup the client. We just do it from one
+        # place, so only one thread is really needed.
+        self._executor = ThreadPoolExecutor(max_workers=1)
 
         self._client: CallClient = CallClient(event_handler=self)
 
@@ -466,9 +469,11 @@ class DailyTransportClient(EventHandler):
         return await asyncio.wait_for(future, timeout=10)
 
     async def cleanup(self):
-        await self._loop.run_in_executor(self._executor, self._cleanup)
         self._callback_task.cancel()
         await self._callback_task
+        # Make sure we don't block the event loop in case `client.release()`
+        # takes extra time.
+        await self._loop.run_in_executor(self._executor, self._cleanup)
 
     def _cleanup(self):
         if self._client:
@@ -491,6 +496,21 @@ class DailyTransportClient(EventHandler):
         self._client.stop_dialout(participant_id, completion=completion_callback(future))
         await future
 
+    async def send_dtmf(self, settings):
+        future = self._loop.create_future()
+        self._client.send_dtmf(settings, completion=completion_callback(future))
+        await future
+
+    async def sip_call_transfer(self, settings):
+        future = self._loop.create_future()
+        self._client.sip_call_transfer(settings, completion=completion_callback(future))
+        await future
+
+    async def sip_refer(self, settings):
+        future = self._loop.create_future()
+        self._client.sip_refer(settings, completion=completion_callback(future))
+        await future
+
     async def start_recording(self, streaming_settings, stream_id, force_new):
         future = self._loop.create_future()
         self._client.start_recording(
@@ -501,6 +521,16 @@ class DailyTransportClient(EventHandler):
     async def stop_recording(self, stream_id):
         future = self._loop.create_future()
         self._client.stop_recording(stream_id, completion=completion_callback(future))
+        await future
+
+    async def send_prebuilt_chat_message(self, message: str, user_name: str | None = None):
+        if not self._joined:
+            return
+
+        future = self._loop.create_future()
+        self._client.send_prebuilt_chat_message(
+            message, user_name=user_name, completion=completion_callback(future)
+        )
         await future
 
     async def capture_participant_transcription(self, participant_id: str):
@@ -892,6 +922,7 @@ class DailyTransport(BaseTransport):
         # these handlers.
         self._register_event_handler("on_joined")
         self._register_event_handler("on_left")
+        self._register_event_handler("on_error")
         self._register_event_handler("on_app_message")
         self._register_event_handler("on_call_state_updated")
         self._register_event_handler("on_dialin_connected")
@@ -955,11 +986,29 @@ class DailyTransport(BaseTransport):
     async def stop_dialout(self, participant_id):
         await self._client.stop_dialout(participant_id)
 
+    async def send_dtmf(self, settings):
+        await self._client.send_dtmf(settings)
+
+    async def sip_call_transfer(self, settings):
+        await self._client.sip_call_transfer(settings)
+
+    async def sip_refer(self, settings):
+        await self._client.sip_refer(settings)
+
     async def start_recording(self, streaming_settings=None, stream_id=None, force_new=None):
         await self._client.start_recording(streaming_settings, stream_id, force_new)
 
     async def stop_recording(self, stream_id=None):
         await self._client.stop_recording(stream_id)
+
+    async def send_prebuilt_chat_message(self, message: str, user_name: str | None = None):
+        """Sends a chat message to Daily's Prebuilt main room.
+
+        Args:
+        message: The chat message to send
+        user_name: Optional user name that will appear as sender of the message
+        """
+        await self._client.send_prebuilt_chat_message(message, user_name)
 
     async def capture_participant_transcription(self, participant_id: str):
         await self._client.capture_participant_transcription(participant_id)
@@ -988,9 +1037,17 @@ class DailyTransport(BaseTransport):
         await self._call_event_handler("on_left")
 
     async def _on_error(self, error):
-        # TODO(aleix): Report error to input/output transports. The one managing
-        # the client should report the error.
-        pass
+        await self._call_event_handler("on_error", error)
+        # Push error frame to notify the pipeline
+        error_frame = ErrorFrame(error)
+
+        if self._input:
+            await self._input.push_error(error_frame)
+        elif self._output:
+            await self._output.push_error(error_frame)
+        else:
+            logger.error("Both input and output are None while trying to push error")
+            raise RuntimeError("No valid input or output channel to push error")
 
     async def _on_app_message(self, message: Any, sender: str):
         if self._input:
