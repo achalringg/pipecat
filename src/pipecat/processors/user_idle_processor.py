@@ -6,7 +6,7 @@
 
 import asyncio
 from typing import Awaitable, Callable
-
+from loguru import logger
 from pipecat.frames.frames import (
     BotSpeakingFrame,
     CancelFrame,

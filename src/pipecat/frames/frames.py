@@ -734,7 +734,7 @@ class STTUpdateSettingsFrame(ServiceUpdateSettingsFrame):
 
 
 @dataclass
-class VADParamsUpdateFrame(ControlFrame):
+class VADParamsUpdateFrame(SystemFrame):
     """A control frame containing a request to update VAD params. Intended
     to be pushed upstream from RTVI processor.
     """

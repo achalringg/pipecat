@@ -12,6 +12,7 @@ from typing import Any, AsyncGenerator, Dict, List, Literal, Mapping, Optional, 
 import aiohttp
 from loguru import logger
 from pydantic import BaseModel, model_validator
+from tenacity import AsyncRetrying, RetryCallState, stop_after_attempt, wait_exponential
 
 from pipecat.frames.frames import (
     BotStoppedSpeakingFrame,
@@ -294,6 +295,11 @@ class ElevenLabsTTSService(WordTTSService, WebsocketService):
             await self.pause_processing_frames()
         elif isinstance(frame, BotStoppedSpeakingFrame):
             await self.resume_processing_frames()
+        elif isinstance(frame, StartInterruptionFrame):
+            logger.debug("StartInterruptionFrame inside elevenlabs; Flushing audio")
+            await self.flush_audio()
+            # await self._disconnect()
+            # await self._connect()
 
     async def _connect(self):
         await self._connect_websocket()
@@ -380,6 +386,7 @@ class ElevenLabsTTSService(WordTTSService, WebsocketService):
                 await self.add_word_timestamps(word_times)
                 self._cumulative_time = word_times[-1][1]
 
+
     async def _keepalive_task_handler(self):
         while True:
             try:
@@ -400,7 +407,9 @@ class ElevenLabsTTSService(WordTTSService, WebsocketService):
 
         try:
             if not self._websocket:
+                logger.debug("No websocket:Connecting to ElevenLabs")
                 await self._connect()
+                logger.debug("Connected to ElevenLabs")
 
             try:
                 if not self._started:
@@ -408,7 +417,7 @@ class ElevenLabsTTSService(WordTTSService, WebsocketService):
                     yield TTSStartedFrame()
                     self._started = True
                     self._cumulative_time = 0
-
+                logger.debug("Sending text to ElevenLabs")
                 await self._send_text(text)
                 await self.start_tts_usage_metrics(text)
             except Exception as e:
