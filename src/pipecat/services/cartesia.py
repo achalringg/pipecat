@@ -11,7 +11,6 @@ from typing import AsyncGenerator, List, Optional, Union
 
 from loguru import logger
 from pydantic import BaseModel
-from tenacity import AsyncRetrying, RetryCallState, stop_after_attempt, wait_exponential
 
 
 from pipecat.frames.frames import (
@@ -279,7 +278,6 @@ class CartesiaTTSService(WordTTSService, WebsocketService):
                 await self.push_error(ErrorFrame(f"{self} error: {msg['error']}"))
             else:
                 logger.error(f"{self} error, unknown message type: {msg}")
-
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)

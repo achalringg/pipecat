@@ -8,7 +8,6 @@ import json
 from typing import AsyncGenerator
 
 from loguru import logger
-from tenacity import AsyncRetrying, RetryCallState, stop_after_attempt, wait_exponential
 
 from pipecat.frames.frames import (
     CancelFrame,
@@ -194,7 +193,6 @@ class LmntTTSService(TTSService, WebsocketService):
                         return
                 except json.JSONDecodeError:
                     logger.error(f"Invalid JSON message: {message}")
-
 
     async def run_tts(self, text: str) -> AsyncGenerator[Frame, None]:
         """Generate TTS audio from text."""
