@@ -28,6 +28,7 @@ from pipecat.services.cartesia import CartesiaTTSService, CartesiaHttpTTSService
 from pipecat.services.elevenlabs import ElevenLabsTTSService
 from pipecat.services.azure import AzureTTSService, AzureSTTService
 from pipecat.services.openai import OpenAILLMService
+from pipecat.services.groq import GroqLLMService
 from pipecat.services.deepgram import DeepgramSTTService, DeepgramTTSService
 from deepgram import LiveOptions
 from pipecat.transports.network.fastapi_websocket import (
@@ -115,6 +116,7 @@ class BotSpeakingFrameMonitor(FrameProcessor):
 async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_config=None):
     # Default configurations
     llm_model = "gpt-4o-mini"
+    llm_provider = "openai"  # Added llm_provider to config Groq
     tts_provider = "azure"
     tts_voice = "en-US-SaraNeural"
     intro_message = "Hi there!"
@@ -127,6 +129,9 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
     if call_config:
         logger.debug("Overrriding values", call_config)
         llm_model = call_config.get("llm_model", llm_model)
+        llm_provider = call_config.get(
+            "llm_provider", llm_provider
+        )  # Getting llm_provider from config
         tts_provider = call_config.get("tts_provider", tts_provider)
         tts_voice = call_config.get("voice", tts_voice)
         intro_message = call_config.get("intro_message", intro_message)
@@ -168,7 +173,10 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
         ),
     )
 
-    llm = OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"), model=llm_model)
+    if llm_provider == "groq":  # Condition to use GroqLLMService
+        llm = GroqLLMService(api_key=os.getenv("GROQ_API_KEY"), model=llm_model)
+    else:  # Default to OpenAILLMService if llm_provider is not groq
+        llm = OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"), model=llm_model)
 
     # In the run_bot function, before defining end_call_function
     task_references = []
