@@ -216,6 +216,7 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
         try:
             # Inform Plivo to end the call
             async with aiohttp.ClientSession() as session:
+                logger.debug(f"call_id: {call_id}, stream_id: {stream_id}")
                 plivo_url, headers = create_plivo_auth_headers(call_id, stream_id)
                 logger.debug("Making call to Plivo URL to end call:", plivo_url)
                 async with session.delete(plivo_url, headers=headers) as response:
