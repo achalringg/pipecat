@@ -420,6 +420,7 @@ async def run_bot(
         stt = AzureSTTService(
             api_key=os.getenv("AZURE_SPEECH_API_KEY"),
             region=os.getenv("AZURE_SPEECH_REGION"),
+            multi_lingual=[Language(language), Language.EN_IN],
         )
 
     if tts_provider == "azure":
