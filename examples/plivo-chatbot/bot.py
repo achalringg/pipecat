@@ -1,55 +1,76 @@
+"""Plivo Chatbot Implementation.
+
+This module sets up and runs the Plivo chatbot using various services and processors
+from the Pipecat framework.
+"""
+
+# Standard Library Imports
+import asyncio
+import base64
 import os
 import sys
+
+# Third-Party Imports
 import aiohttp
-import base64
-import asyncio
+from deepgram import LiveOptions
+from dotenv import load_dotenv
+
+# Local Application Imports
+from helpers import get_vad_params
+from loguru import logger
+from openai.types.chat import ChatCompletionToolParam
+from starlette.websockets import WebSocket, WebSocketState
+from transcript_service import store_transcript
+
+# First-Party Imports
+from pipecat.audio.filters.noisereduce_filter import NoisereduceFilter
+from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import (
-    EndFrame,
-    LLMMessagesFrame,
-    TTSSpeakFrame,
-    EndTaskFrame,
-    TextFrame,
     BotSpeakingFrame,
-    BotStoppedSpeakingFrame,
-    Frame,
-    VADParamsUpdateFrame,
     BotStartedSpeakingFrame,
+    BotStoppedSpeakingFrame,
+    EndFrame,
+    EndTaskFrame,
+    Frame,
+    LLMMessagesFrame,
+    TextFrame,
+    TTSSpeakFrame,
+    VADParamsUpdateFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
-from pipecat.processors.aggregators.openai_llm_context import OpenAILLMContext
 from pipecat.processors.aggregators.llm_response import (
     LLMAssistantResponseAggregator,
     LLMUserResponseAggregator,
 )
-from pipecat.transcriptions.language import Language
-from pipecat.services.cartesia import CartesiaTTSService, CartesiaHttpTTSService
-from pipecat.services.elevenlabs import ElevenLabsTTSService
-from pipecat.services.azure import AzureTTSService, AzureSTTService
-from pipecat.services.openai import OpenAILLMService
-from pipecat.services.groq import GroqLLMService
+from pipecat.processors.aggregators.openai_llm_context import OpenAILLMContext
+from pipecat.processors.audio.vad.silero import SileroVAD
+from pipecat.processors.filters.stt_mute_filter import (
+    STTMuteConfig,
+    STTMuteFilter,
+    STTMuteStrategy,
+)
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.processors.user_idle_processor import UserIdleProcessor
+from pipecat.serializers.exotel import ExotelFrameSerializer
+from pipecat.serializers.plivo import PlivoFrameSerializer
+from pipecat.services.azure import AzureSTTService, AzureTTSService
+from pipecat.services.cartesia import CartesiaHttpTTSService, CartesiaTTSService
 from pipecat.services.deepgram import DeepgramSTTService, DeepgramTTSService
-from deepgram import LiveOptions
+from pipecat.services.elevenlabs import ElevenLabsTTSService
+from pipecat.services.groq import GroqLLMService
+from pipecat.services.openai import OpenAILLMService
+from pipecat.transcriptions.language import Language
 from pipecat.transports.network.fastapi_websocket import (
-    FastAPIWebsocketTransport,
     FastAPIWebsocketParams,
+    FastAPIWebsocketTransport,
 )
 from pipecat.vad.silero import SileroVADAnalyzer
-from pipecat.serializers.plivo import PlivoFrameSerializer
-from pipecat.processors.user_idle_processor import UserIdleProcessor
-from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
-from pipecat.audio.filters.noisereduce_filter import NoisereduceFilter
-from loguru import logger
-from openai.types.chat import ChatCompletionToolParam
-from dotenv import load_dotenv
-from pipecat.processors.filters.stt_mute_filter import STTMuteConfig, STTMuteFilter, STTMuteStrategy
-from transcript_service import store_transcript
-from pipecat.processors.audio.vad.silero import SileroVAD
-from pipecat.audio.vad.vad_analyzer import VADParams
-from helpers import get_vad_params
 
+# Initialize Environment Variables
 load_dotenv(override=True)
+
 
 logger.remove(0)
 logger.add(sys.stderr, level="DEBUG")
@@ -86,6 +107,72 @@ def create_plivo_auth_headers(call_id, stream_id):
     return plivo_url, headers
 
 
+def get_telephony_serialiser(provider, stream_id):
+    if provider == "plivo":
+        return PlivoFrameSerializer(stream_id=stream_id)
+    elif provider == "exotel":
+        return ExotelFrameSerializer(stream_sid=stream_id)
+    elif provider == "custom":
+        return ExotelFrameSerializer(stream_sid=stream_id)
+
+
+async def cleanup_connection(callback_call_id, context_aggregator, task, task_references):
+    logger.info("Performing connection cleanup")
+    await store_transcript(
+        callback_call_id,
+        context_aggregator.assistant().context.get_messages_for_persistent_storage(),
+    )
+    logger.info("Stored transcript")
+    await task.queue_frames([EndFrame()])
+    for t in task_references:
+        logger.debug("Cancelling task")
+        t.cancel()
+    task_references.clear()
+
+
+async def end_call(
+    provider,
+    call_id,
+    stream_id,
+    websocket: WebSocket,
+    callback_call_id,
+    context_aggregator,
+    task,
+    task_references,
+):
+    try:
+        if provider == "plivo":
+            async with aiohttp.ClientSession() as session:
+                plivo_url, headers = create_plivo_auth_headers(call_id, stream_id)
+                logger.debug("Making call to Plivo URL to end call:", plivo_url)
+                async with session.delete(plivo_url, headers=headers) as response:
+                    if response.status == 204:
+                        logger.info("Successfully informed Plivo to end the call.")
+                        return True
+                    else:
+                        logger.error(
+                            f"Failed to end the call with Plivo. Status: {response.status}"
+                        )
+                        return False
+        elif provider == "exotel":
+            if websocket.client_state != WebSocketState.DISCONNECTED:
+                await websocket.close()
+                await cleanup_connection(
+                    callback_call_id, context_aggregator, task, task_references
+                )
+            return True
+        elif provider == "custom":
+            if websocket.client_state != WebSocketState.DISCONNECTED:
+                await websocket.close()
+                await cleanup_connection(
+                    callback_call_id, context_aggregator, task, task_references
+                )
+            return True
+    except Exception as e:
+        logger.exception("End call failed")
+        return False
+
+
 # Define BotSpeakingFrameMonitor
 class BotSpeakingFrameMonitor(FrameProcessor):
     def __init__(self, final_message_done_event, vad_params_idle, vad_params_speaking, **kwargs):
@@ -113,7 +200,9 @@ class BotSpeakingFrameMonitor(FrameProcessor):
             self.last_frame_time = asyncio.get_event_loop().time()
 
 
-async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_config=None):
+async def run_bot(
+    websocket_client: WebSocket, call_id, stream_id, callback_call_id, call_config=None
+):
     # Default configurations
     llm_model = "gpt-4o-mini"
     llm_provider = "openai"  # Added llm_provider to config Groq
@@ -125,6 +214,7 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
     stt_provider = "azure"
     mute_during_intro = False
     advanced_vad = True
+    telephony_provider = "plivo"
     # Override defaults with call_config if provided
     if call_config:
         logger.debug("Overrriding values", call_config)
@@ -142,6 +232,7 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
         if language.lower() == "hi-in":
             language = "hi"
         advanced_vad = call_config.get("advanced_vad", advanced_vad)
+        telephony_provider = call_config.get("telephony_provider", telephony_provider)
 
     # Create the final_message_done_event for synchronization
     final_message_done_event = asyncio.Event()
@@ -158,7 +249,7 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
             vad_enabled=True,
             vad_analyzer=SileroVADAnalyzer(),
             vad_audio_passthrough=True,
-            serializer=PlivoFrameSerializer(stream_id),
+            serializer=get_telephony_serialiser(telephony_provider, stream_id),
             audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
             # audio_in_filter=NoisereduceFilter(),
         ),
@@ -212,36 +303,16 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
         # Reset the flag
         bot_speaking_frame_monitor.waiting_for_final_message = False
 
-        try:
-            # Inform Plivo to end the call
-            async with aiohttp.ClientSession() as session:
-                logger.debug(f"call_id: {call_id}, stream_id: {stream_id}")
-                plivo_url, headers = create_plivo_auth_headers(call_id, stream_id)
-                logger.debug(f"Making call to Plivo URL to end call:{plivo_url}")
-                async with session.delete(plivo_url, headers=headers) as response:
-                    if response.status == 204:
-                        logger.info("Successfully informed Plivo to end the call.")
-                        # await result_callback(
-                        #     {
-                        #         "status": "success",
-                        #         "message": "The call has ended. Don't reply anything.",
-                        #     }
-                        # )
-                    else:
-                        logger.error(
-                            f"Failed to end the call with Plivo. Status: {response.status}"
-                        )
-                        # await result_callback(
-                        #     {
-                        #         "status": "error",
-                        #         "message": "The call has ended. Don't reply anything",
-                        #     }
-                        # )
-        except Exception as e:
-            logger.error(f"Exception while trying to end the call with Plivo: {e}")
-            # await result_callback(
-            #     {"status": "error", "message": "The call has ended. Don't reply anything."}
-            # )
+        success = await end_call(
+            telephony_provider,
+            call_id,
+            stream_id,
+            websocket_client,
+            callback_call_id,
+            context_aggregator,
+            task,
+            task_references,
+        )
 
     async def generic_function_handler(
         function_name, tool_call_id, args, llm, context, result_callback
@@ -349,6 +420,7 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
         stt = AzureSTTService(
             api_key=os.getenv("AZURE_SPEECH_API_KEY"),
             region=os.getenv("AZURE_SPEECH_REGION"),
+            multi_lingual=[Language(language), Language.EN_IN],
         )
 
     if tts_provider == "azure":
@@ -407,23 +479,22 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
     # tma_out = LLMAssistantResponseAggregator(messages)
 
     async def user_idle_callback(user_idle: UserIdleProcessor):
+        logger.debug("User idle; ending call")
+        success = await end_call(
+            telephony_provider,
+            call_id,
+            stream_id,
+            websocket_client,
+            callback_call_id,
+            context_aggregator,
+            task,
+            task_references,
+        )
         try:
-            # Inform Plivo to end the call
-            async with aiohttp.ClientSession() as session:
-                logger.debug(f"call_id: {call_id}, stream_id: {stream_id}")
-                plivo_url, headers = create_plivo_auth_headers(call_id, stream_id)
-                logger.debug(f"Making call to Plivo URL to end call:{plivo_url}")
-                async with session.delete(plivo_url, headers=headers) as response:
-                    if response.status == 204:
-                        logger.info("Successfully informed Plivo to end the call.")
-                    else:
-                        logger.error(
-                            f"Failed to end the call with Plivo. Status: {response.status}"
-                        )
-                        await user_idle.cleanup()
+            if not success:
+                await user_idle.cleanup()
         except Exception as e:
-            logger.error(f"Exception while trying to end the call with Plivo: {e}")
-            await user_idle.cleanup()
+            logger.error(f"Exception while cleaning useridle processor: {e}")
 
     user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=10.0)
 
@@ -473,17 +544,7 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
         logger.info("Client disconnected")
-        await store_transcript(
-            callback_call_id,
-            context_aggregator.assistant().context.get_messages_for_persistent_storage(),
-        )
-        await task.queue_frames([EndFrame()])
-        # Cancel any running tasks
-        for t in task_references:
-            logger.debug("Cancelling task")
-            t.cancel()
-        # Clear the list to remove references
-        task_references.clear()
+        await cleanup_connection(callback_call_id, context_aggregator, task, task_references)
 
     runner = PipelineRunner(handle_sigint=False)
 
