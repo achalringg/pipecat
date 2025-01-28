@@ -145,15 +145,6 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
 
     # Create the final_message_done_event for synchronization
     final_message_done_event = asyncio.Event()
-    # Create the BotSpeakingFrameMonitor
-    # if advanced_vad:
-    #     # Params to use when the bot is speaking
-    #     logger.debug("Setting Advanced VAD")
-    #     vad_params_speaking = VADParams(
-    #         confidence=0.75, start_secs=0.30, stop_secs=0.8, min_volume=0.65
-    #     )
-    # else:
-    #     vad_params_speaking = None
     vad_params_speaking, vad_params_bot_silent = get_vad_params(advanced_vad)
     bot_speaking_frame_monitor = BotSpeakingFrameMonitor(
         final_message_done_event, vad_params_bot_silent, vad_params_speaking
@@ -252,6 +243,53 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
             #     {"status": "error", "message": "The call has ended. Don't reply anything."}
             # )
 
+    async def generic_function_handler(
+        function_name, tool_call_id, args, llm, context, result_callback
+    ):
+        logger.debug(f"Generic function handler called for function: {function_name}")
+        tool_config = None
+        if call_config and call_config.get("tools"):
+            for tool in call_config.get("tools"):
+                if tool["name"] == function_name:
+                    tool_config = tool
+                    break
+        if not tool_config:
+            await result_callback(
+                {"status": "error", "message": f"Tool '{function_name}' not found in call config."}
+            )
+            return
+
+        if "http" in tool_config:
+            http_config = tool_config["http"]
+            url = http_config.get("url")
+            method = http_config.get("method", "POST")
+            headers = http_config.get("headers", {})
+
+            try:
+                async with aiohttp.ClientSession() as session:
+                    if method.upper() == "GET":
+                        async with session.request(
+                            method, url, headers=headers, params=args
+                        ) as response:
+                            response_json = await response.json()
+                            await result_callback({"status": "success", "data": response_json})
+                    else:
+                        async with session.request(
+                            method, url, headers=headers, json=args
+                        ) as response:
+                            response_json = await response.json()
+                            await result_callback({"status": "success", "data": response_json})
+            except Exception as e:
+                logger.error(f"Error executing HTTP request for function '{function_name}': {e}")
+                await result_callback({"status": "error", "message": str(e)})
+        else:
+            await result_callback(
+                {
+                    "status": "error",
+                    "message": f"No HTTP configuration found for tool '{function_name}'.",
+                }
+            )
+
     # Register the end_call function
     llm.register_function("end_call", end_call_function)
 
@@ -274,6 +312,21 @@ async def run_bot(websocket_client, call_id, stream_id, callback_call_id, call_c
             },
         )
     ]
+
+    if call_config and call_config.get("tools"):
+        for tool in call_config.get("tools"):
+            if tool["name"] != "end_call":  # avoid re-registering end_call
+                llm.register_function(tool["name"], generic_function_handler)
+                tools.append(
+                    ChatCompletionToolParam(
+                        type="function",
+                        function={
+                            "name": tool["name"],
+                            "description": tool["description"],
+                            "parameters": tool["parameters"],
+                        },
+                    )
+                )
 
     if stt_provider == "deepgram":
         live_options = LiveOptions(
