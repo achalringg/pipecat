@@ -1,57 +1,76 @@
+"""Plivo Chatbot Implementation.
+
+This module sets up and runs the Plivo chatbot using various services and processors
+from the Pipecat framework.
+"""
+
+# Standard Library Imports
+import asyncio
+import base64
 import os
 import sys
+
+# Third-Party Imports
 import aiohttp
-import base64
-import asyncio
+from deepgram import LiveOptions
+from dotenv import load_dotenv
+
+# Local Application Imports
+from helpers import get_vad_params
+from loguru import logger
+from openai.types.chat import ChatCompletionToolParam
+from starlette.websockets import WebSocket, WebSocketState
+from transcript_service import store_transcript
+
+# First-Party Imports
+from pipecat.audio.filters.noisereduce_filter import NoisereduceFilter
+from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import (
-    EndFrame,
-    LLMMessagesFrame,
-    TTSSpeakFrame,
-    EndTaskFrame,
-    TextFrame,
     BotSpeakingFrame,
-    BotStoppedSpeakingFrame,
-    Frame,
-    VADParamsUpdateFrame,
     BotStartedSpeakingFrame,
+    BotStoppedSpeakingFrame,
+    EndFrame,
+    EndTaskFrame,
+    Frame,
+    LLMMessagesFrame,
+    TextFrame,
+    TTSSpeakFrame,
+    VADParamsUpdateFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
-from pipecat.processors.aggregators.openai_llm_context import OpenAILLMContext
 from pipecat.processors.aggregators.llm_response import (
     LLMAssistantResponseAggregator,
     LLMUserResponseAggregator,
 )
-from pipecat.transcriptions.language import Language
-from pipecat.services.cartesia import CartesiaTTSService, CartesiaHttpTTSService
-from pipecat.services.elevenlabs import ElevenLabsTTSService
-from pipecat.services.azure import AzureTTSService, AzureSTTService
-from pipecat.services.openai import OpenAILLMService
-from pipecat.services.groq import GroqLLMService
+from pipecat.processors.aggregators.openai_llm_context import OpenAILLMContext
+from pipecat.processors.audio.vad.silero import SileroVAD
+from pipecat.processors.filters.stt_mute_filter import (
+    STTMuteConfig,
+    STTMuteFilter,
+    STTMuteStrategy,
+)
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.processors.user_idle_processor import UserIdleProcessor
+from pipecat.serializers.exotel import ExotelFrameSerializer
+from pipecat.serializers.plivo import PlivoFrameSerializer
+from pipecat.services.azure import AzureSTTService, AzureTTSService
+from pipecat.services.cartesia import CartesiaHttpTTSService, CartesiaTTSService
 from pipecat.services.deepgram import DeepgramSTTService, DeepgramTTSService
-from deepgram import LiveOptions
+from pipecat.services.elevenlabs import ElevenLabsTTSService
+from pipecat.services.groq import GroqLLMService
+from pipecat.services.openai import OpenAILLMService
+from pipecat.transcriptions.language import Language
 from pipecat.transports.network.fastapi_websocket import (
-    FastAPIWebsocketTransport,
     FastAPIWebsocketParams,
+    FastAPIWebsocketTransport,
 )
 from pipecat.vad.silero import SileroVADAnalyzer
-from pipecat.serializers.plivo import PlivoFrameSerializer
-from pipecat.serializers.exotel import ExotelFrameSerializer
-from pipecat.processors.user_idle_processor import UserIdleProcessor
-from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
-from pipecat.audio.filters.noisereduce_filter import NoisereduceFilter
-from loguru import logger
-from openai.types.chat import ChatCompletionToolParam
-from dotenv import load_dotenv
-from pipecat.processors.filters.stt_mute_filter import STTMuteConfig, STTMuteFilter, STTMuteStrategy
-from transcript_service import store_transcript
-from pipecat.processors.audio.vad.silero import SileroVAD
-from pipecat.audio.vad.vad_analyzer import VADParams
-from helpers import get_vad_params
-from starlette.websockets import WebSocketState, WebSocket
 
+# Initialize Environment Variables
 load_dotenv(override=True)
+
 
 logger.remove(0)
 logger.add(sys.stderr, level="DEBUG")
