@@ -1,0 +1,67 @@
+#
+# Copyright (c) 2024, Daily
+#
+# SPDX-License-Identifier: BSD 2-Clause License
+#
+
+import base64
+import json
+
+from pydantic import BaseModel
+
+from pipecat.audio.utils import ulaw_to_pcm, pcm_to_ulaw, resample_audio
+from pipecat.frames.frames import AudioRawFrame, Frame, InputAudioRawFrame, StartInterruptionFrame
+from pipecat.serializers.base_serializer import FrameSerializer, FrameSerializerType
+
+
+class ExotelFrameSerializer(FrameSerializer):
+    class InputParams(BaseModel):
+        exotel_sample_rate: int = 8000
+        sample_rate: int = 16000
+
+    def __init__(self, stream_sid: str, params: InputParams = InputParams()):
+        self._stream_sid = stream_sid
+        self._params = params
+
+    @property
+    def type(self) -> FrameSerializerType:
+        return FrameSerializerType.TEXT
+
+    def serialize(self, frame: Frame) -> str | bytes | None:
+        if isinstance(frame, AudioRawFrame):
+            data = frame.audio
+
+            serialized_data = resample_audio(
+                data, frame.sample_rate, self._params.exotel_sample_rate
+            )
+            payload = base64.b64encode(serialized_data).decode("utf-8")
+            answer = {
+                "event": "media",
+                "stream_sid": self._stream_sid,
+                "media": {"payload": payload},
+            }
+
+            return json.dumps(answer)
+
+        if isinstance(frame, StartInterruptionFrame):
+            answer = {"event": "clear", "stream_sid": self._stream_sid}
+            return json.dumps(answer)
+
+    def deserialize(self, data: str | bytes) -> Frame | None:
+        message = json.loads(data)
+
+        if message["event"] != "media":
+            return None
+        else:
+            payload_base64 = message["media"]["payload"]
+            deserialized_data = base64.b64decode(payload_base64)
+            # Exotel sends 8kHz, 16-bit mono PCM
+            # Resample to 16kHz for downstream
+            deserialized_data = resample_audio(
+                deserialized_data, self._params.exotel_sample_rate, self._params.sample_rate
+            )  # Assuming 16000 is the desired downstream sample rate
+
+            audio_frame = InputAudioRawFrame(
+                audio=deserialized_data, num_channels=1, sample_rate=self._params.sample_rate
+            )
+            return audio_frame
