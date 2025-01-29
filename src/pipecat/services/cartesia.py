@@ -12,6 +12,7 @@ from typing import AsyncGenerator, List, Optional, Union
 from loguru import logger
 from pydantic import BaseModel
 
+
 from pipecat.frames.frames import (
     BotStoppedSpeakingFrame,
     CancelFrame,
@@ -270,6 +271,7 @@ class CartesiaTTSService(WordTTSService, WebsocketService):
                 logger.error(f"{self} error: {msg}")
                 await self.push_frame(TTSStoppedFrame())
                 await self.stop_all_metrics()
+
                 await self.push_error(ErrorFrame(f"{self} error: {msg['error']}"))
             else:
                 logger.error(f"{self} error, unknown message type: {msg}")

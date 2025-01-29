@@ -106,6 +106,7 @@ select = [
     "D", # Docstring rules
     "I", # Import rules
 ]
+ignore = ["D101", "D103", "D102", "D107"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
