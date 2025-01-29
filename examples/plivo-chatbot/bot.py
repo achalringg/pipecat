@@ -414,7 +414,7 @@ async def run_bot(
             channels=1,
             interim_results=True,
             smart_format=False,
-            numerals=True,
+            numerals=False,
             punctuate=True,
             profanity_filter=True,
             vad_events=False,
