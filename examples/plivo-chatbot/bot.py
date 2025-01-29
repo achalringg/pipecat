@@ -145,7 +145,7 @@ async def end_call(
         if provider == "plivo":
             async with aiohttp.ClientSession() as session:
                 plivo_url, headers = create_plivo_auth_headers(call_id, stream_id)
-                logger.debug("Making call to Plivo URL to end call:", plivo_url)
+                logger.debug(f"Making call to Plivo URL to end call:{plivo_url}")
                 async with session.delete(plivo_url, headers=headers) as response:
                     if response.status == 204:
                         logger.info("Successfully informed Plivo to end the call.")
