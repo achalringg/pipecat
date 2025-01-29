@@ -44,10 +44,11 @@ except ModuleNotFoundError as e:
 
 ElevenLabsOutputFormat = Literal["pcm_16000", "pcm_22050", "pcm_24000", "pcm_44100"]
 
+# Models that support language codes
+# eleven_multilingual_v2 doesn't support language codes, so it's excluded
 ELEVENLABS_MULTILINGUAL_MODELS = {
-    "eleven_turbo_v2_5",
-    "eleven_multilingual_v2",
     "eleven_flash_v2_5",
+    "eleven_turbo_v2_5",
 }
 
 
@@ -303,20 +304,16 @@ class ElevenLabsTTSService(WordTTSService, WebsocketService):
     async def _connect(self):
         await self._connect_websocket()
 
-        self._receive_task = self.get_event_loop().create_task(
-            self._receive_task_handler(self.push_error)
-        )
-        self._keepalive_task = self.get_event_loop().create_task(self._keepalive_task_handler())
+        self._receive_task = self.create_task(self._receive_task_handler(self.push_error))
+        self._keepalive_task = self.create_task(self._keepalive_task_handler())
 
     async def _disconnect(self):
         if self._receive_task:
-            self._receive_task.cancel()
-            await self._receive_task
+            await self.cancel_task(self._receive_task)
             self._receive_task = None
 
         if self._keepalive_task:
-            self._keepalive_task.cancel()
-            await self._keepalive_task
+            await self.cancel_task(self._keepalive_task)
             self._keepalive_task = None
 
         await self._disconnect_websocket()
@@ -387,13 +384,8 @@ class ElevenLabsTTSService(WordTTSService, WebsocketService):
 
     async def _keepalive_task_handler(self):
         while True:
-            try:
-                await asyncio.sleep(10)
-                await self._send_text("")
-            except asyncio.CancelledError:
-                break
-            except Exception as e:
-                logger.error(f"{self} exception: {e}")
+            await asyncio.sleep(10)
+            await self._send_text("")
 
     async def _send_text(self, text: str):
         if self._websocket:
@@ -531,13 +523,13 @@ class ElevenLabsHttpTTSService(TTSService):
 
         url = f"{self._base_url}/v1/text-to-speech/{self._voice_id}/stream"
 
-        payload = {
+        payload: Dict[str, Union[str, Dict[str, Union[float, bool]]]] = {
             "text": text,
             "model_id": self._model_name,
         }
 
         if self._voice_settings:
-            payload["voice_settings"] = json.dumps(self._voice_settings)
+            payload["voice_settings"] = self._voice_settings
 
         if self._settings["language"]:
             payload["language_code"] = self._settings["language"]
