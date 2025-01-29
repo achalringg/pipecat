@@ -125,7 +125,7 @@ async def cleanup_connection(callback_call_id, context_aggregator, task, task_re
     )
     logger.info("Stored transcript")
     # await task.queue_frames([EndFrame()])
-    task.queue_frame(CancelFrame())
+    await task.queue_frame(CancelFrame())
     for t in task_references:
         logger.debug("Cancelling task")
         t.cancel()
