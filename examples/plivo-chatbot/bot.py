@@ -401,6 +401,11 @@ async def run_bot(
                 )
 
     if stt_provider == "deepgram":
+        keywords = []
+        if language.startswith("hi"):
+            keywords.extend(["हाँ:1.5", "हाँ जी:1.5"])
+        elif language.startswith("en"):
+            keywords.extend(["ha:1.5", "haan:1.5"])
         live_options = LiveOptions(
             model="nova-2-phonecall" if language.startswith("en") else "nova-2",
             language=language,
@@ -409,9 +414,11 @@ async def run_bot(
             channels=1,
             interim_results=True,
             smart_format=False,
+            numerals=True,
             punctuate=True,
             profanity_filter=True,
             vad_events=False,
+            keywords=keywords,
         )
         stt = DeepgramSTTService(
             api_key=os.getenv("DEEPGRAM_API_KEY"),
