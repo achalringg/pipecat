@@ -16,7 +16,6 @@ def resample_audio(audio: bytes, original_rate: int, target_rate: int) -> bytes:
         return audio
     audio_data = np.frombuffer(audio, dtype=np.int16)
     resampled_audio = soxr.resample(audio_data, original_rate, target_rate)
-    print("Resampling")
     return resampled_audio.astype(np.int16).tobytes()
 
 
