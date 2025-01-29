@@ -59,6 +59,7 @@ from pipecat.services.azure import AzureSTTService, AzureTTSService
 from pipecat.services.cartesia import CartesiaHttpTTSService, CartesiaTTSService
 from pipecat.services.deepgram import DeepgramSTTService, DeepgramTTSService
 from pipecat.services.elevenlabs import ElevenLabsTTSService
+from pipecat.services.gladia import GladiaSTTService
 from pipecat.services.groq import GroqLLMService
 from pipecat.services.openai import OpenAILLMService
 from pipecat.transcriptions.language import Language
@@ -401,7 +402,7 @@ async def run_bot(
 
     if stt_provider == "deepgram":
         live_options = LiveOptions(
-            model="nova-2",
+            model="nova-2-phonecall" if language.startswith("en") else "nova-2",
             language=language,
             sample_rate=16000,
             encoding="linear16",
@@ -422,6 +423,9 @@ async def run_bot(
             region=os.getenv("AZURE_SPEECH_REGION"),
             multi_lingual=[Language(language), Language.EN_IN],
         )
+    elif stt_provider == "gladia":
+        params = GladiaSTTService.InputParams(language=Language(language))
+        stt = GladiaSTTService(api_key=os.getenv("GLADIA_API_KEY"), params=params)
 
     if tts_provider == "azure":
         input_params = AzureTTSService.InputParams(language=Language(language))
