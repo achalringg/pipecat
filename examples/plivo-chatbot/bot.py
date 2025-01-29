@@ -29,6 +29,7 @@ from pipecat.frames.frames import (
     BotSpeakingFrame,
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
+    CancelFrame,
     EndFrame,
     EndTaskFrame,
     Frame,
@@ -123,7 +124,8 @@ async def cleanup_connection(callback_call_id, context_aggregator, task, task_re
         context_aggregator.assistant().context.get_messages_for_persistent_storage(),
     )
     logger.info("Stored transcript")
-    await task.queue_frames([EndFrame()])
+    # await task.queue_frames([EndFrame()])
+    task.queue_frame(CancelFrame())
     for t in task_references:
         logger.debug("Cancelling task")
         t.cancel()

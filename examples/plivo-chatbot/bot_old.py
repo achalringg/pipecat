@@ -153,7 +153,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
                     "Authorization": f"Basic {base64_auth}",
                     "Content-Type": "application/json",
                 }
-                print("Making call to Plivo URL to end call:", plivo_url)
+                print(f"Making call to Plivo URL to end call: {plivo_url}")
                 async with session.delete(plivo_url, headers=headers) as response:
                     if response.status == 204:
                         logger.info("Successfully informed Plivo to end the call.")
@@ -299,7 +299,7 @@ async def run_bot(websocket_client, call_id, stream_id, call_config=None):
                     "Authorization": f"Basic {base64_auth}",
                     "Content-Type": "application/json",
                 }
-                print("Making call to Plivo URL to end call:", plivo_url)
+                print(f"Making call to Plivo URL to end call: {plivo_url}")
                 async with session.delete(plivo_url, headers=headers) as response:
                     if response.status == 204:
                         logger.info("Successfully informed Plivo to end the call.")
