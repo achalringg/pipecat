@@ -290,7 +290,8 @@ async def run_bot(
                 # Set the event
                 final_message_done_event.set()
             except asyncio.CancelledError:
-                pass
+                final_message_done_event.set()
+                raise
 
         # Start the monitoring task
         inactivity_task = asyncio.create_task(wait_for_bot_speaking_inactivity())
