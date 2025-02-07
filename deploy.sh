@@ -18,7 +18,13 @@ sudo docker build  -t plivo-chatbot -f examples/plivo-chatbot/Dockerfile .
 # else
 #     echo "No existing container found for plivo-chatbot."
 # fi
-sudo docker stop $(sudo docker ps -q)
+sudo docker stop -t 60 $(sudo docker ps -q)
+if [ -n "$container_id" ]; then
+    echo "deleting the current container (ID: $container_id)..."
+    sudo docker rm "$container_id"
+else
+    echo "No existing container found for plivo-chatbot."
+fi
 
 # Step 5: Run the Docker container with the specified settings
 echo "Starting a new container..."

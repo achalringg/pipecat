@@ -7,10 +7,10 @@
   tasks:
   - name: Change to dv-pipecat directory and execute deployment script
     shell: |
-      cd dv-pipecat
-      git pull
+      cd dv-pipecat || { echo "Directory missing"; exit 1; }
+      git fetch
       git checkout dv0.0.56
-      git pull
+      git pull --ff-only
       rm -rf dist/
       source venv/bin/activate && python -m build
       bash deploy.sh
