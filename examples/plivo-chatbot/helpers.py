@@ -1,6 +1,7 @@
-from pipecat.audio.vad.vad_analyzer import VADParams
-from loguru import logger
 from fastapi import HTTPException
+from loguru import logger
+from openai.types.chat import ChatCompletionToolParam
+from pipecat.audio.vad.vad_analyzer import VADParams
 
 
 def get_vad_params(advanced_vad):
@@ -32,3 +33,30 @@ def call_config_validator(call_config):
                 status_code=400,
                 detail="For 'te-IN' or 'gu-IN' language, 'stt_provider' must be 'azure'",
             )
+
+
+def convert_tools_for_llm_provider(tools, llm_provider):
+    """Convert tools to provider-specific format.
+
+    Args:
+        tools: List of tools in format [{"name": str, "description": str, "parameters": dict}]
+        llm_provider: One of "gemini" or "openai compatible like openai/groq"
+
+    Returns:
+        - For Google: List of {"function_declarations": [...]}
+        - For OpenAI: List of ChatCompletionToolParam objects
+    """
+    if llm_provider == "google":
+        return [{"function_declarations": [tool]} for tool in tools]
+    else:
+        return [
+            ChatCompletionToolParam(
+                type="function",
+                function={
+                    "name": tool["name"],
+                    "description": tool["description"],
+                    "parameters": tool["parameters"],
+                },
+            )
+            for tool in tools
+        ]

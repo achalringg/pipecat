@@ -110,9 +110,8 @@ class BaseInputTransport(FrameProcessor):
             await self.push_frame(StartInterruptionFrame())
         # All other system frames
         elif isinstance(frame, VADParamsUpdateFrame):
-            vad_analyzer = self.vad_analyzer()
-            if vad_analyzer:
-                vad_analyzer.set_params(frame.params)
+            if self.vad_analyzer:
+                self.vad_analyzer.set_params(frame.params)
         elif isinstance(frame, SystemFrame):
             await self.push_frame(frame, direction)
         # Control frames

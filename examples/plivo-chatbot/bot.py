@@ -16,7 +16,7 @@ from deepgram import LiveOptions
 from dotenv import load_dotenv
 
 # Local Application Imports
-from helpers import get_vad_params
+from helpers import convert_tools_for_llm_provider, get_vad_params
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
 from starlette.websockets import WebSocket, WebSocketState
@@ -127,7 +127,8 @@ async def cleanup_connection(callback_call_id, context_aggregator, task, task_re
     )
     logger.info("Stored transcript")
     # await task.queue_frames([EndFrame()])
-    await task.queue_frame(CancelFrame())
+    # await task.queue_frame(CancelFrame())
+    await task.cancel()
     for t in task_references:
         logger.debug("Cancelling task")
         t.cancel()
@@ -254,7 +255,7 @@ async def run_bot(
             vad_analyzer=SileroVADAnalyzer(),
             vad_audio_passthrough=True,
             serializer=get_telephony_serialiser(telephony_provider, stream_id),
-            audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
+            # audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
             # audio_in_filter=NoisereduceFilter(),
         ),
     )
@@ -371,40 +372,30 @@ async def run_bot(
     # Register the end_call function
     llm.register_function("end_call", end_call_function)
 
-    tools = [
-        ChatCompletionToolParam(
-            type="function",
-            function={
-                "name": "end_call",
-                "description": "End the current call when the conversation has reached a natural conclusion or user says bye or tells to cut the call or speak with you later as they are busy.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "final_message": {
-                            "type": "string",
-                            "description": "The final message to say to the user before ending the call. Should be a polite goodbye message appropriate for the conversation context. Keep is short and less than 15 words.",
-                        }
-                    },
-                    "required": ["final_message"],
+    base_tools = [
+        {
+            "name": "end_call",
+            "description": "End the current call when the conversation has reached a natural conclusion or user says bye or tells to cut the call or speak with you later as they are busy.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "final_message": {
+                        "type": "string",
+                        "description": "The final message to say to the user before ending the call. Should be a polite goodbye message appropriate for the conversation context. Keep is short and less than 15 words.",
+                    }
                 },
+                "required": ["final_message"],
             },
-        )
+        }
     ]
 
     if call_config and call_config.get("tools"):
         for tool in call_config.get("tools"):
-            if tool["name"] != "end_call":  # avoid re-registering end_call
+            if tool["name"] != "end_call":  # avoid duplicates
                 llm.register_function(tool["name"], generic_function_handler)
-                tools.append(
-                    ChatCompletionToolParam(
-                        type="function",
-                        function={
-                            "name": tool["name"],
-                            "description": tool["description"],
-                            "parameters": tool["parameters"],
-                        },
-                    )
-                )
+                base_tools.append(tool)
+    # Convert to provider-specific format
+    tools = convert_tools_for_llm_provider(base_tools, llm_provider)
 
     if stt_provider == "deepgram":
         keywords = []
@@ -415,7 +406,7 @@ async def run_bot(
         live_options = LiveOptions(
             model="nova-2-phonecall" if language.startswith("en") else "nova-2",
             language=language,
-            sample_rate=16000,
+            # sample_rate=16000,
             encoding="linear16",
             channels=1,
             interim_results=True,
@@ -457,7 +448,7 @@ async def run_bot(
             voice_id=tts_voice,
             params=input_params,
             model=tts_model,
-            output_format="pcm_16000",
+            sample_rate=16000,
         )
     elif tts_provider == "deepgram":
         tts = DeepgramTTSService(
@@ -473,7 +464,6 @@ async def run_bot(
                 voice_id=tts_voice,
                 params=input_params,
                 model=tts_model,
-                sample_rate=16000,
             )
         else:
             tts = CartesiaTTSService(
@@ -481,7 +471,6 @@ async def run_bot(
                 voice_id=tts_voice,
                 params=input_params,
                 model=tts_model,
-                sample_rate=16000,
             )
 
     messages = [
@@ -547,7 +536,13 @@ async def run_bot(
     pipeline = Pipeline(pipeline_steps)
 
     task = PipelineTask(
-        pipeline, params=PipelineParams(allow_interruptions=True, enable_metrics=True)
+        pipeline,
+        params=PipelineParams(
+            allow_interruptions=True,
+            enable_metrics=True,
+            audio_in_sample_rate=8000,
+            audio_out_sample_rate=8000,
+        ),
     )
 
     @transport.event_handler("on_client_connected")
