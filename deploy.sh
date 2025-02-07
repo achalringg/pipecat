@@ -12,12 +12,13 @@ echo "Building the Docker image..."
 sudo docker build  -t plivo-chatbot -f examples/plivo-chatbot/Dockerfile .
 
 # Step 4: Stop the running container if it exists
-if [ -n "$container_id" ]; then
-    echo "Stopping the current container (ID: $container_id)..."
-    sudo docker stop "$container_id"
-else
-    echo "No existing container found for plivo-chatbot."
-fi
+# if [ -n "$container_id" ]; then
+#     echo "Stopping the current container (ID: $container_id)..."
+#     sudo docker stop "$container_id"
+# else
+#     echo "No existing container found for plivo-chatbot."
+# fi
+sudo docker stop $(sudo docker ps -q)
 
 # Step 5: Run the Docker container with the specified settings
 echo "Starting a new container..."
