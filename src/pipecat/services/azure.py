@@ -670,16 +670,16 @@ class AzureSTTService(STTService):
     ):
         super().__init__(sample_rate=sample_rate, **kwargs)
 
-        speech_config = SpeechConfig(subscription=api_key, region=region)
+        self._speech_config = SpeechConfig(subscription=api_key, region=region)
 
-        stream_format = AudioStreamFormat(samples_per_second=sample_rate, channels=channels)
+        stream_format = AudioStreamFormat(samples_per_second=sample_rate, channels=1)
         self._audio_stream = PushAudioInputStream(stream_format)
 
         audio_config = AudioConfig(stream=self._audio_stream)
         # Configure auto-detection if multi_lingual is provided
         if multi_lingual:
             logger.debug("Multi-lingual mode enabled")
-            speech_config.set_property(
+            self._speech_config.set_property(
                 property_id=speechsdk.PropertyId.SpeechServiceConnection_LanguageIdMode,
                 value="Continuous",
             )
@@ -688,16 +688,15 @@ class AzureSTTService(STTService):
                 speechsdk.languageconfig.AutoDetectSourceLanguageConfig(languages=azure_languages)
             )
             self._speech_recognizer = SpeechRecognizer(
-                speech_config=speech_config,
+                speech_config=self._speech_config,
                 auto_detect_source_language_config=auto_detect_source_language_config,
                 audio_config=audio_config,
             )
         else:
-            speech_config.speech_recognition_language = language
+            self._speech_config.speech_recognition_language = language
             self._speech_recognizer = SpeechRecognizer(
-                speech_config=speech_config, audio_config=audio_config
+                speech_config=self._speech_config, audio_config=audio_config
             )
-        self._speech_recognizer.recognized.connect(self._on_handle_recognized)
 
     async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame, None]:
         await self.start_processing_metrics()
@@ -708,14 +707,14 @@ class AzureSTTService(STTService):
     async def start(self, frame: StartFrame):
         await super().start(frame)
 
-        stream_format = AudioStreamFormat(samples_per_second=self.sample_rate, channels=1)
-        self._audio_stream = PushAudioInputStream(stream_format)
+        # stream_format = AudioStreamFormat(samples_per_second=self.sample_rate, channels=1)
+        # self._audio_stream = PushAudioInputStream(stream_format)
 
-        audio_config = AudioConfig(stream=self._audio_stream)
+        # audio_config = AudioConfig(stream=self._audio_stream)
 
-        self._speech_recognizer = SpeechRecognizer(
-            speech_config=self._speech_config, audio_config=audio_config
-        )
+        # self._speech_recognizer = SpeechRecognizer(
+        #     speech_config=self._speech_config, audio_config=audio_config
+        # )
         self._speech_recognizer.recognized.connect(self._on_handle_recognized)
         self._speech_recognizer.start_continuous_recognition_async()
 
