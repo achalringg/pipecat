@@ -59,6 +59,8 @@ from pipecat.services.azure import AzureSTTService, AzureTTSService
 from pipecat.services.cartesia import CartesiaHttpTTSService, CartesiaTTSService
 from pipecat.services.deepgram import DeepgramSTTService, DeepgramTTSService
 from pipecat.services.elevenlabs import ElevenLabsTTSService
+from pipecat.services.gladia import GladiaSTTService
+from pipecat.services.google import GoogleLLMService
 from pipecat.services.groq import GroqLLMService
 from pipecat.services.openai import OpenAILLMService
 from pipecat.transcriptions.language import Language
@@ -144,7 +146,7 @@ async def end_call(
         if provider == "plivo":
             async with aiohttp.ClientSession() as session:
                 plivo_url, headers = create_plivo_auth_headers(call_id, stream_id)
-                logger.debug("Making call to Plivo URL to end call:", plivo_url)
+                logger.debug(f"Making call to Plivo URL to end call:{plivo_url}")
                 async with session.delete(plivo_url, headers=headers) as response:
                     if response.status == 204:
                         logger.info("Successfully informed Plivo to end the call.")
@@ -257,6 +259,8 @@ async def run_bot(
 
     if llm_provider == "groq":  # Condition to use GroqLLMService
         llm = GroqLLMService(api_key=os.getenv("GROQ_API_KEY"), model=llm_model)
+    elif llm_provider == "google":
+        llm = GoogleLLMService(api_key=os.getenv("GEMINI_API_KEY"), model=llm_model)
     else:  # Default to OpenAILLMService if llm_provider is not groq
         llm = OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"), model=llm_model)
 
@@ -289,7 +293,8 @@ async def run_bot(
                 # Set the event
                 final_message_done_event.set()
             except asyncio.CancelledError:
-                pass
+                final_message_done_event.set()
+                raise
 
         # Start the monitoring task
         inactivity_task = asyncio.create_task(wait_for_bot_speaking_inactivity())
@@ -400,17 +405,24 @@ async def run_bot(
                 )
 
     if stt_provider == "deepgram":
+        keywords = []
+        if language.startswith("hi"):
+            keywords.extend(["हाँ:1.5", "हाँ जी:1.5"])
+        elif language.startswith("en"):
+            keywords.extend(["ha:1.5", "haan:1.5"])
         live_options = LiveOptions(
-            model="nova-2",
+            model="nova-2-phonecall" if language.startswith("en") else "nova-2",
             language=language,
             sample_rate=16000,
             encoding="linear16",
             channels=1,
             interim_results=True,
-            smart_format=True,
+            smart_format=False,
+            numerals=False,
             punctuate=True,
             profanity_filter=True,
             vad_events=False,
+            keywords=keywords,
         )
         stt = DeepgramSTTService(
             api_key=os.getenv("DEEPGRAM_API_KEY"),
@@ -422,6 +434,9 @@ async def run_bot(
             region=os.getenv("AZURE_SPEECH_REGION"),
             multi_lingual=[Language(language), Language.EN_IN],
         )
+    elif stt_provider == "gladia":
+        params = GladiaSTTService.InputParams(language=Language(language))
+        stt = GladiaSTTService(api_key=os.getenv("GLADIA_API_KEY"), params=params)
 
     if tts_provider == "azure":
         input_params = AzureTTSService.InputParams(language=Language(language))

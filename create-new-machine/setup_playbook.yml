@@ -4,7 +4,7 @@
   vars:
     github_email: "kalicharanvemuru@gmail.com"
     repo_url: "git@github.com:Stonkr/dv-pipecat.git"
-    branch_name: "dv0.0.53"
+    branch_name: "dv0.0.53-stage"
     env_file_source: ".env.prod"
     target_user: "azureuser"
 
