@@ -1,0 +1,568 @@
+"""Plivo Chatbot Implementation.
+
+This module sets up and runs the Plivo chatbot using various services and processors
+from the Pipecat framework.
+"""
+
+# Standard Library Imports
+import asyncio
+import base64
+import os
+import sys
+
+# Third-Party Imports
+import aiohttp
+from deepgram import LiveOptions
+from dotenv import load_dotenv
+
+# Local Application Imports
+from helpers import get_vad_params
+from loguru import logger
+from openai.types.chat import ChatCompletionToolParam
+from starlette.websockets import WebSocket, WebSocketState
+from transcript_service import store_transcript
+
+# First-Party Imports
+from pipecat.audio.filters.noisereduce_filter import NoisereduceFilter
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.frames.frames import (
+    BotSpeakingFrame,
+    BotStartedSpeakingFrame,
+    BotStoppedSpeakingFrame,
+    CancelFrame,
+    EndFrame,
+    EndTaskFrame,
+    Frame,
+    LLMMessagesFrame,
+    TextFrame,
+    TTSSpeakFrame,
+    VADParamsUpdateFrame,
+)
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.runner import PipelineRunner
+from pipecat.pipeline.task import PipelineParams, PipelineTask
+from pipecat.processors.aggregators.llm_response import (
+    LLMAssistantResponseAggregator,
+    LLMUserResponseAggregator,
+)
+from pipecat.processors.aggregators.openai_llm_context import OpenAILLMContext
+from pipecat.processors.audio.vad.silero import SileroVAD
+from pipecat.processors.filters.stt_mute_filter import (
+    STTMuteConfig,
+    STTMuteFilter,
+    STTMuteStrategy,
+)
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.processors.user_idle_processor import UserIdleProcessor
+from pipecat.serializers.exotel import ExotelFrameSerializer
+from pipecat.serializers.plivo import PlivoFrameSerializer
+from pipecat.services.azure import AzureSTTService, AzureTTSService
+from pipecat.services.cartesia import CartesiaHttpTTSService, CartesiaTTSService
+from pipecat.services.deepgram import DeepgramSTTService, DeepgramTTSService
+from pipecat.services.elevenlabs import ElevenLabsTTSService
+from pipecat.services.gladia import GladiaSTTService
+from pipecat.services.google import GoogleLLMService
+from pipecat.services.groq import GroqLLMService
+from pipecat.services.openai import OpenAILLMService
+from pipecat.transcriptions.language import Language
+from pipecat.transports.network.fastapi_websocket import (
+    FastAPIWebsocketParams,
+    FastAPIWebsocketTransport,
+)
+from pipecat.vad.silero import SileroVADAnalyzer
+
+# Initialize Environment Variables
+load_dotenv(override=True)
+
+
+logger.remove(0)
+logger.add(sys.stderr, level="DEBUG")
+
+
+# Define TTSCompletionListener
+class TTSCompletionListener(FrameProcessor):
+    def __init__(self, tts_done_event, **kwargs):
+        super().__init__(**kwargs)
+        self.tts_done_event = tts_done_event
+        self.waiting_for_final_tts = False  # Initialize the flag
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await self.push_frame(frame, direction)
+        if self.waiting_for_final_tts and isinstance(frame, BotStoppedSpeakingFrame):
+            self.tts_done_event.set()
+            self.waiting_for_final_tts = False  # Reset the flag
+
+
+def create_plivo_auth_headers(call_id, stream_id):
+    auth_id = os.getenv("PLIVO_AUTH_ID")
+    auth_token = os.getenv("PLIVO_AUTH_TOKEN")
+
+    # Create the Basic Auth token
+    auth_string = f"{auth_id}:{auth_token}"
+    auth_bytes = auth_string.encode("ascii")
+    base64_bytes = base64.b64encode(auth_bytes)
+    base64_auth = base64_bytes.decode("ascii")
+    plivo_url = f"https://api.plivo.com/v1/Account/{auth_id}/Call/{call_id}/Stream/{stream_id}/"
+    headers = {
+        "Authorization": f"Basic {base64_auth}",
+        "Content-Type": "application/json",
+    }
+    return plivo_url, headers
+
+
+def get_telephony_serialiser(provider, stream_id):
+    if provider == "plivo":
+        return PlivoFrameSerializer(stream_id=stream_id)
+    elif provider == "exotel":
+        return ExotelFrameSerializer(stream_sid=stream_id)
+    elif provider == "custom":
+        return ExotelFrameSerializer(stream_sid=stream_id)
+
+
+async def cleanup_connection(callback_call_id, context_aggregator, task, task_references):
+    logger.info("Performing connection cleanup")
+    await store_transcript(
+        callback_call_id,
+        context_aggregator.assistant().context.get_messages_for_persistent_storage(),
+    )
+    logger.info("Stored transcript")
+    # await task.queue_frames([EndFrame()])
+    await task.queue_frame(CancelFrame())
+    for t in task_references:
+        logger.debug("Cancelling task")
+        t.cancel()
+    task_references.clear()
+
+
+async def end_call(
+    provider,
+    call_id,
+    stream_id,
+    websocket: WebSocket,
+    callback_call_id,
+    context_aggregator,
+    task,
+    task_references,
+):
+    try:
+        if provider == "plivo":
+            async with aiohttp.ClientSession() as session:
+                plivo_url, headers = create_plivo_auth_headers(call_id, stream_id)
+                logger.debug(f"Making call to Plivo URL to end call:{plivo_url}")
+                async with session.delete(plivo_url, headers=headers) as response:
+                    if response.status == 204:
+                        logger.info("Successfully informed Plivo to end the call.")
+                        return True
+                    else:
+                        logger.error(
+                            f"Failed to end the call with Plivo. Status: {response.status}"
+                        )
+                        return False
+        elif provider == "exotel":
+            if websocket.client_state != WebSocketState.DISCONNECTED:
+                await websocket.close()
+                await cleanup_connection(
+                    callback_call_id, context_aggregator, task, task_references
+                )
+            return True
+        elif provider == "custom":
+            if websocket.client_state != WebSocketState.DISCONNECTED:
+                await websocket.close()
+                await cleanup_connection(
+                    callback_call_id, context_aggregator, task, task_references
+                )
+            return True
+    except Exception as e:
+        logger.exception("End call failed")
+        return False
+
+
+# Define BotSpeakingFrameMonitor
+class BotSpeakingFrameMonitor(FrameProcessor):
+    def __init__(self, final_message_done_event, vad_params_idle, vad_params_speaking, **kwargs):
+        super().__init__(**kwargs)
+        self.final_message_done_event = final_message_done_event
+        self.waiting_for_final_message = False
+        self.last_frame_time = None
+        self.vad_params_idle = vad_params_idle
+        self.vad_params_speaking = vad_params_speaking
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        await self.push_frame(frame, direction)
+        if self.vad_params_speaking:
+            if isinstance(frame, BotStoppedSpeakingFrame):
+                await self.push_frame(
+                    VADParamsUpdateFrame(self.vad_params_idle), FrameDirection.UPSTREAM
+                )
+
+            elif isinstance(frame, BotStartedSpeakingFrame):
+                await self.push_frame(
+                    VADParamsUpdateFrame(self.vad_params_speaking), FrameDirection.UPSTREAM
+                )
+        if self.waiting_for_final_message and isinstance(frame, BotSpeakingFrame):
+            self.last_frame_time = asyncio.get_event_loop().time()
+
+
+async def run_bot(
+    websocket_client: WebSocket, call_id, stream_id, callback_call_id, call_config=None
+):
+    # Default configurations
+    llm_model = "gpt-4o-mini"
+    llm_provider = "openai"  # Added llm_provider to config Groq
+    tts_provider = "azure"
+    tts_voice = "en-US-SaraNeural"
+    intro_message = "Hi there!"
+    language = "en-IN"
+    prompt = "You are a helpful LLM in an audio call. Your goal is to demonstrate your capabilities in a succinct way. Your output will be converted to audio so don't include special characters in your answers. Respond to what the user said in a creative and helpful way. When you feel the conversation has reached a natural conclusion, you can use the end_call function to end the call."
+    stt_provider = "azure"
+    mute_during_intro = False
+    advanced_vad = True
+    telephony_provider = "plivo"
+    # Override defaults with call_config if provided
+    if call_config:
+        logger.debug("Overrriding values", call_config)
+        llm_model = call_config.get("llm_model", llm_model)
+        llm_provider = call_config.get(
+            "llm_provider", llm_provider
+        )  # Getting llm_provider from config
+        tts_provider = call_config.get("tts_provider", tts_provider)
+        tts_voice = call_config.get("voice", tts_voice)
+        intro_message = call_config.get("intro_message", intro_message)
+        prompt = call_config.get("prompt", prompt)
+        language = call_config.get("language", language)
+        stt_provider = call_config.get("stt_provider", stt_provider)
+        mute_during_intro = call_config.get("mute_during_intro", mute_during_intro)
+        if language.lower() == "hi-in":
+            language = "hi"
+        advanced_vad = call_config.get("advanced_vad", advanced_vad)
+        telephony_provider = call_config.get("telephony_provider", telephony_provider)
+
+    # Create the final_message_done_event for synchronization
+    final_message_done_event = asyncio.Event()
+    vad_params_speaking, vad_params_bot_silent = get_vad_params(advanced_vad)
+    bot_speaking_frame_monitor = BotSpeakingFrameMonitor(
+        final_message_done_event, vad_params_bot_silent, vad_params_speaking
+    )
+
+    transport = FastAPIWebsocketTransport(
+        websocket=websocket_client,
+        params=FastAPIWebsocketParams(
+            audio_out_enabled=True,
+            add_wav_header=False,
+            vad_enabled=True,
+            vad_analyzer=SileroVADAnalyzer(),
+            vad_audio_passthrough=True,
+            serializer=get_telephony_serialiser(telephony_provider, stream_id),
+            audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
+            # audio_in_filter=NoisereduceFilter(),
+        ),
+    )
+
+    if llm_provider == "groq":  # Condition to use GroqLLMService
+        llm = GroqLLMService(api_key=os.getenv("GROQ_API_KEY"), model=llm_model)
+    elif llm_provider == "google":
+        llm = GoogleLLMService(api_key=os.getenv("GEMINI_API_KEY"), model=llm_model)
+    else:  # Default to OpenAILLMService if llm_provider is not groq
+        llm = OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"), model=llm_model)
+
+    # In the run_bot function, before defining end_call_function
+    task_references = []
+
+    async def end_call_function(function_name, tool_call_id, args, llm, context, result_callback):
+        logger.debug("End call function called")
+
+        final_message = args["final_message"]
+        await llm.push_frame(TTSSpeakFrame(final_message))
+
+        # Set the flag to start monitoring
+        bot_speaking_frame_monitor.waiting_for_final_message = True
+        bot_speaking_frame_monitor.last_frame_time = asyncio.get_event_loop().time()
+
+        # Start monitoring for BotSpeakingFrame inactivity
+        async def wait_for_bot_speaking_inactivity():
+            try:
+                while True:
+                    await asyncio.sleep(0.2)
+                    if bot_speaking_frame_monitor.last_frame_time is None:
+                        continue
+                    elapsed = (
+                        asyncio.get_event_loop().time() - bot_speaking_frame_monitor.last_frame_time
+                    )
+                    if elapsed >= 1.5:
+                        # No BotSpeakingFrame received for 2 seconds
+                        break
+                # Set the event
+                final_message_done_event.set()
+            except asyncio.CancelledError:
+                final_message_done_event.set()
+                raise
+
+        # Start the monitoring task
+        inactivity_task = asyncio.create_task(wait_for_bot_speaking_inactivity())
+        task_references.append(inactivity_task)
+
+        # Wait for the event
+        logger.debug("Waiting for final message audio to finish...")
+        await final_message_done_event.wait()
+        logger.debug("Final message audio has been sent.")
+
+        # Reset the flag
+        bot_speaking_frame_monitor.waiting_for_final_message = False
+
+        success = await end_call(
+            telephony_provider,
+            call_id,
+            stream_id,
+            websocket_client,
+            callback_call_id,
+            context_aggregator,
+            task,
+            task_references,
+        )
+
+    async def generic_function_handler(
+        function_name, tool_call_id, args, llm, context, result_callback
+    ):
+        logger.debug(f"Generic function handler called for function: {function_name}")
+        tool_config = None
+        if call_config and call_config.get("tools"):
+            for tool in call_config.get("tools"):
+                if tool["name"] == function_name:
+                    tool_config = tool
+                    break
+        if not tool_config:
+            await result_callback(
+                {"status": "error", "message": f"Tool '{function_name}' not found in call config."}
+            )
+            return
+
+        if "http" in tool_config:
+            http_config = tool_config["http"]
+            url = http_config.get("url")
+            method = http_config.get("method", "POST")
+            headers = http_config.get("headers", {})
+
+            try:
+                async with aiohttp.ClientSession() as session:
+                    if method.upper() == "GET":
+                        async with session.request(
+                            method, url, headers=headers, params=args
+                        ) as response:
+                            response_json = await response.json()
+                            await result_callback({"status": "success", "data": response_json})
+                    else:
+                        async with session.request(
+                            method, url, headers=headers, json=args
+                        ) as response:
+                            response_json = await response.json()
+                            await result_callback({"status": "success", "data": response_json})
+            except Exception as e:
+                logger.error(f"Error executing HTTP request for function '{function_name}': {e}")
+                await result_callback({"status": "error", "message": str(e)})
+        else:
+            await result_callback(
+                {
+                    "status": "error",
+                    "message": f"No HTTP configuration found for tool '{function_name}'.",
+                }
+            )
+
+    # Register the end_call function
+    llm.register_function("end_call", end_call_function)
+
+    tools = [
+        ChatCompletionToolParam(
+            type="function",
+            function={
+                "name": "end_call",
+                "description": "End the current call when the conversation has reached a natural conclusion or user says bye or tells to cut the call or speak with you later as they are busy.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "final_message": {
+                            "type": "string",
+                            "description": "The final message to say to the user before ending the call. Should be a polite goodbye message appropriate for the conversation context. Keep is short and less than 15 words.",
+                        }
+                    },
+                    "required": ["final_message"],
+                },
+            },
+        )
+    ]
+
+    if call_config and call_config.get("tools"):
+        for tool in call_config.get("tools"):
+            if tool["name"] != "end_call":  # avoid re-registering end_call
+                llm.register_function(tool["name"], generic_function_handler)
+                tools.append(
+                    ChatCompletionToolParam(
+                        type="function",
+                        function={
+                            "name": tool["name"],
+                            "description": tool["description"],
+                            "parameters": tool["parameters"],
+                        },
+                    )
+                )
+
+    if stt_provider == "deepgram":
+        keywords = []
+        if language.startswith("hi"):
+            keywords.extend(["हाँ:1.5", "हाँ जी:1.5"])
+        elif language.startswith("en"):
+            keywords.extend(["ha:1.5", "haan:1.5"])
+        live_options = LiveOptions(
+            model="nova-2-phonecall" if language.startswith("en") else "nova-2",
+            language=language,
+            sample_rate=16000,
+            encoding="linear16",
+            channels=1,
+            interim_results=True,
+            smart_format=False,
+            numerals=False,
+            punctuate=True,
+            profanity_filter=True,
+            vad_events=False,
+            keywords=keywords,
+        )
+        stt = DeepgramSTTService(
+            api_key=os.getenv("DEEPGRAM_API_KEY"),
+            live_options=live_options,
+        )
+    elif stt_provider == "azure":
+        stt = AzureSTTService(
+            api_key=os.getenv("AZURE_SPEECH_API_KEY"),
+            region=os.getenv("AZURE_SPEECH_REGION"),
+            multi_lingual=[Language(language), Language.EN_IN],
+        )
+    elif stt_provider == "gladia":
+        params = GladiaSTTService.InputParams(language=Language(language))
+        stt = GladiaSTTService(api_key=os.getenv("GLADIA_API_KEY"), params=params)
+
+    if tts_provider == "azure":
+        input_params = AzureTTSService.InputParams(language=Language(language))
+        tts = AzureTTSService(
+            api_key=os.getenv("AZURE_SPEECH_API_KEY"),
+            region=os.getenv("AZURE_SPEECH_REGION"),
+            voice=tts_voice,
+            params=input_params,
+        )
+    elif tts_provider == "elevenlabs":
+        # eleven_turbo_v2_5 / eleven_multilingual_v2
+        tts_model = call_config.get("tts_model", "eleven_turbo_v2_5")
+        input_params = ElevenLabsTTSService.InputParams(language=Language(language))
+        tts = ElevenLabsTTSService(
+            api_key=os.getenv("ELEVENLABS_API_KEY", ""),
+            voice_id=tts_voice,
+            params=input_params,
+            model=tts_model,
+            output_format="pcm_16000",
+        )
+    elif tts_provider == "deepgram":
+        tts = DeepgramTTSService(
+            api_key=os.getenv("DEEPGRAM_API_KEY"),
+            voice=tts_voice,
+        )
+    else:
+        input_params = CartesiaTTSService.InputParams(language=Language(language))
+        tts_model = call_config.get("tts_model", "sonic-english")
+        if language == "hi":
+            tts = CartesiaHttpTTSService(
+                api_key=os.getenv("CARTESIA_API_KEY"),
+                voice_id=tts_voice,
+                params=input_params,
+                model=tts_model,
+                sample_rate=16000,
+            )
+        else:
+            tts = CartesiaTTSService(
+                api_key=os.getenv("CARTESIA_API_KEY"),
+                voice_id=tts_voice,
+                params=input_params,
+                model=tts_model,
+                sample_rate=16000,
+            )
+
+    messages = [
+        {
+            "role": "system",
+            "content": prompt,
+        },
+        {"role": "assistant", "content": intro_message},
+    ]
+
+    # tma_in = LLMUserResponseAggregator(messages)
+    # tma_out = LLMAssistantResponseAggregator(messages)
+
+    async def user_idle_callback(user_idle: UserIdleProcessor):
+        logger.debug("User idle; ending call")
+        success = await end_call(
+            telephony_provider,
+            call_id,
+            stream_id,
+            websocket_client,
+            callback_call_id,
+            context_aggregator,
+            task,
+            task_references,
+        )
+        try:
+            if not success:
+                await user_idle.cleanup()
+        except Exception as e:
+            logger.error(f"Exception while cleaning useridle processor: {e}")
+
+    user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=10.0)
+
+    context = OpenAILLMContext(messages, tools)
+    # Add call_id and stream_id to context for end_call function
+    context.call_id = call_id
+    context.stream_id = stream_id
+    context_aggregator = llm.create_context_aggregator(context)
+
+    pipeline_steps = [
+        transport.input(),  # Websocket input from client
+    ]
+
+    if mute_during_intro:
+        # Mute during first speech only
+        stt_mute_filter_config = STTMuteConfig(strategies={STTMuteStrategy.FIRST_SPEECH})
+        stt_mute_filter = STTMuteFilter(stt_service=stt, config=stt_mute_filter_config)
+        pipeline_steps.append(stt_mute_filter)  # Add stt_mute_filter if mute_during_intro is True
+
+    pipeline_steps.extend(
+        [
+            stt,  # Speech-To-Text
+            user_idle,
+            context_aggregator.user(),
+            llm,  # LLM
+            tts,  # Text-To-Speech
+            bot_speaking_frame_monitor,  # Add BotSpeakingFrameMonitor here
+            transport.output(),  # Websocket output to client
+            context_aggregator.assistant(),
+        ]
+    )
+
+    pipeline = Pipeline(pipeline_steps)
+
+    task = PipelineTask(
+        pipeline, params=PipelineParams(allow_interruptions=True, enable_metrics=True)
+    )
+
+    @transport.event_handler("on_client_connected")
+    async def on_client_connected(transport, client):
+        logger.info("New client connection")
+        # Kick off the conversation.
+        await tts.say(intro_message)
+        # messages.append({"role": "system", "content": "Please introduce yourself to the user."})
+        # await task.queue_frames([LLMMessagesFrame(messages)])
+
+    @transport.event_handler("on_client_disconnected")
+    async def on_client_disconnected(transport, client):
+        logger.info("Client disconnected")
+        await cleanup_connection(callback_call_id, context_aggregator, task, task_references)
+
+    runner = PipelineRunner(handle_sigint=False)
+
+    await runner.run(task)
