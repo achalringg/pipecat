@@ -60,6 +60,7 @@ from pipecat.services.cartesia import CartesiaHttpTTSService, CartesiaTTSService
 from pipecat.services.deepgram import DeepgramSTTService, DeepgramTTSService
 from pipecat.services.elevenlabs import ElevenLabsTTSService
 from pipecat.services.gladia import GladiaSTTService
+from pipecat.services.google import GoogleLLMService
 from pipecat.services.groq import GroqLLMService
 from pipecat.services.openai import OpenAILLMService
 from pipecat.transcriptions.language import Language
@@ -258,6 +259,8 @@ async def run_bot(
 
     if llm_provider == "groq":  # Condition to use GroqLLMService
         llm = GroqLLMService(api_key=os.getenv("GROQ_API_KEY"), model=llm_model)
+    elif llm_provider == "google":
+        llm = GoogleLLMService(api_key=os.getenv("GEMINI_API_KEY"), model=llm_model)
     else:  # Default to OpenAILLMService if llm_provider is not groq
         llm = OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"), model=llm_model)
 
