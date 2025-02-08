@@ -220,6 +220,8 @@ async def run_bot(
     mute_during_intro = False
     advanced_vad = True
     telephony_provider = "plivo"
+    idle_timeout_warning = 5
+    idle_timeout_end = 10
     # Override defaults with call_config if provided
     if call_config:
         logger.debug("Overrriding values", call_config)
@@ -234,6 +236,8 @@ async def run_bot(
         language = call_config.get("language", language)
         stt_provider = call_config.get("stt_provider", stt_provider)
         mute_during_intro = call_config.get("mute_during_intro", mute_during_intro)
+        idle_timeout_warning = call_config.get("idle_timeout_warning", idle_timeout_warning)
+        idle_timeout_end = call_config.get("idle_timeout_end", idle_timeout_end)
         if language.lower() == "hi-in":
             language = "hi"
         advanced_vad = call_config.get("advanced_vad", advanced_vad)
@@ -502,7 +506,7 @@ async def run_bot(
         except Exception as e:
             logger.error(f"Exception while cleaning useridle processor: {e}")
 
-    user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=10.0)
+    user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=idle_timeout_end)
 
     context = OpenAILLMContext(messages, tools)
     # Add call_id and stream_id to context for end_call function
