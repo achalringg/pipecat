@@ -9,6 +9,7 @@ import asyncio
 import base64
 import os
 import sys
+from typing import Union
 
 # Third-Party Imports
 import aiohttp
@@ -53,6 +54,7 @@ from pipecat.processors.filters.stt_mute_filter import (
     STTMuteStrategy,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.processors.two_stage_user_idle_processor import TwoStageUserIdleProcessor
 from pipecat.processors.user_idle_processor import UserIdleProcessor
 from pipecat.serializers.exotel import ExotelFrameSerializer
 from pipecat.serializers.plivo import PlivoFrameSerializer
@@ -461,7 +463,7 @@ async def run_bot(
         )
     else:
         input_params = CartesiaTTSService.InputParams(language=Language(language))
-        tts_model = call_config.get("tts_model", "sonic-english")
+        tts_model = call_config.get("tts_model", "sonic")
         if language == "hi":
             tts = CartesiaHttpTTSService(
                 api_key=os.getenv("CARTESIA_API_KEY"),
@@ -485,10 +487,30 @@ async def run_bot(
         {"role": "assistant", "content": intro_message},
     ]
 
-    # tma_in = LLMUserResponseAggregator(messages)
-    # tma_out = LLMAssistantResponseAggregator(messages)
+    async def warning_callback(idle_processor: TwoStageUserIdleProcessor):
+        logger.debug("Idle warning: asking the user if they are present.")
+        # await tts.say("I couldn't catch that. Are you still there?")
+        if idle_processor.last_speaker == "user":
+            context.add_messages(
+                [
+                    {
+                        "role": "system",
+                        "content": "Politely and briefly ask them to repeat as you couldn't hear. Eg: English: Sorry can you please reapeat?; Hindi: माफ़ कीजिए, क्या आप कृपया दुबारा बोल सकते हैं?",
+                    }
+                ]
+            )
+        else:
+            context.add_messages(
+                [
+                    {
+                        "role": "system",
+                        "content": "The user has been quiet. Politely and briefly ask if they're still there.",
+                    }
+                ]
+            )
+        await user_idle.push_frame(LLMMessagesFrame(context.messages))
 
-    async def user_idle_callback(user_idle: UserIdleProcessor):
+    async def end_callback(idle_processor: Union[UserIdleProcessor, TwoStageUserIdleProcessor]):
         logger.debug("User idle; ending call")
         success = await end_call(
             telephony_provider,
@@ -500,13 +522,21 @@ async def run_bot(
             task,
             task_references,
         )
-        try:
-            if not success:
-                await user_idle.cleanup()
-        except Exception as e:
-            logger.error(f"Exception while cleaning useridle processor: {e}")
+        # try:
+        #     if not success:
+        #         await user_idle.cleanup()
+        # except Exception as e:
+        #     logger.error(f"Exception while cleaning useridle processor: {e}")
 
-    user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=idle_timeout_end)
+    if idle_timeout_warning == 0 or idle_timeout_warning == idle_timeout_end:
+        user_idle = UserIdleProcessor(callback=end_callback, timeout=idle_timeout_end)
+    else:
+        user_idle = TwoStageUserIdleProcessor(
+            warning_timeout=idle_timeout_warning,
+            end_timeout=idle_timeout_end,
+            warning_callback=warning_callback,
+            end_callback=end_callback,
+        )
 
     context = OpenAILLMContext(messages, tools)
     # Add call_id and stream_id to context for end_call function
