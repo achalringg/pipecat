@@ -1,100 +1,165 @@
 #
-# Copyright (c) 2024, Daily
+# Copyright (c) 2024–2025, Daily
 #
 # SPDX-License-Identifier: BSD 2-Clause License
 #
 
-import wave
-from io import BytesIO
+import time
+from typing import Optional
 
+from pipecat.audio.utils import create_default_resampler, interleave_stereo_audio, mix_audio
 from pipecat.frames.frames import (
     AudioRawFrame,
+    CancelFrame,
+    EndFrame,
     Frame,
     InputAudioRawFrame,
     OutputAudioRawFrame,
+    StartFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 
 class AudioBufferProcessor(FrameProcessor):
-    def __init__(self, **kwargs):
-        """
-        Initialize the AudioBufferProcessor.
+    """This processor buffers audio raw frames (input and output). The mixed
+    audio can be obtained by calling `get_audio()` (if `buffer_size` is 0) or by
+    registering an "on_audio_data" event handler. The event handler will be
+    called every time `buffer_size` is reached.
 
-        This constructor sets up the initial state for audio processing:
-        - audio_buffer: A bytearray to store incoming audio data.
-        - num_channels: The number of audio channels (initialized as None).
-        - sample_rate: The sample rate of the audio (initialized as None).
+    You can provide the desired output `sample_rate` and incoming audio frames
+    will resampled to match it. Also, you can provide the number of channels, 1
+    for mono and 2 for stereo. With mono audio user and bot audio will be mixed,
+    in the case of stereo the left channel will be used for the user's audio and
+    the right channel for the bot.
 
-        The num_channels and sample_rate are set to None initially and will be
-        populated when the first audio frame is processed.
-        """
+    """
+
+    def __init__(
+        self,
+        *,
+        sample_rate: Optional[int] = None,
+        num_channels: int = 1,
+        buffer_size: int = 0,
+        **kwargs,
+    ):
         super().__init__(**kwargs)
+        self._init_sample_rate = sample_rate
+        self._sample_rate = 0
+        self._num_channels = num_channels
+        self._buffer_size = buffer_size
+
         self._user_audio_buffer = bytearray()
-        self._assistant_audio_buffer = bytearray()
-        self._num_channels = None
-        self._sample_rate = None
+        self._bot_audio_buffer = bytearray()
 
-    def _buffer_has_audio(self, buffer: bytearray):
-        return buffer is not None and len(buffer) > 0
+        self._last_user_frame_at = 0
+        self._last_bot_frame_at = 0
 
-    def has_audio(self):
-        return (
-            self._buffer_has_audio(self._user_audio_buffer)
-            and self._buffer_has_audio(self._assistant_audio_buffer)
-            and self._sample_rate is not None
+        self._recording = False
+
+        self._resampler = create_default_resampler()
+
+        self._register_event_handler("on_audio_data")
+
+    @property
+    def sample_rate(self) -> int:
+        return self._sample_rate
+
+    @property
+    def num_channels(self) -> int:
+        return self._num_channels
+
+    def has_audio(self) -> bool:
+        return self._buffer_has_audio(self._user_audio_buffer) and self._buffer_has_audio(
+            self._bot_audio_buffer
         )
 
-    def reset_audio_buffer(self):
-        self._user_audio_buffer = bytearray()
-        self._assistant_audio_buffer = bytearray()
+    def merge_audio_buffers(self) -> bytes:
+        if self._num_channels == 1:
+            return mix_audio(bytes(self._user_audio_buffer), bytes(self._bot_audio_buffer))
+        elif self._num_channels == 2:
+            return interleave_stereo_audio(
+                bytes(self._user_audio_buffer), bytes(self._bot_audio_buffer)
+            )
+        else:
+            return b""
 
-    def merge_audio_buffers(self):
-        with BytesIO() as buffer:
-            with wave.open(buffer, "wb") as wf:
-                wf.setnchannels(2)
-                wf.setsampwidth(2)
-                wf.setframerate(self._sample_rate)
-                # Interleave the two audio streams
-                max_length = max(len(self._user_audio_buffer), len(self._assistant_audio_buffer))
-                interleaved = bytearray(max_length * 2)
+    async def start_recording(self):
+        self._recording = True
+        self._reset_recording()
 
-                for i in range(0, max_length, 2):
-                    if i < len(self._user_audio_buffer):
-                        interleaved[i * 2] = self._user_audio_buffer[i]
-                        interleaved[i * 2 + 1] = self._user_audio_buffer[i + 1]
-                    else:
-                        interleaved[i * 2] = 0
-                        interleaved[i * 2 + 1] = 0
-
-                    if i < len(self._assistant_audio_buffer):
-                        interleaved[i * 2 + 2] = self._assistant_audio_buffer[i]
-                        interleaved[i * 2 + 3] = self._assistant_audio_buffer[i + 1]
-                    else:
-                        interleaved[i * 2 + 2] = 0
-                        interleaved[i * 2 + 3] = 0
-
-                wf.writeframes(interleaved)
-            return buffer.getvalue()
+    async def stop_recording(self):
+        await self._call_on_audio_data_handler()
+        self._recording = False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
-        if isinstance(frame, AudioRawFrame) and self._sample_rate is None:
-            self._sample_rate = frame.sample_rate
 
-        # include all audio from the user
-        if isinstance(frame, InputAudioRawFrame):
-            self._user_audio_buffer.extend(frame.audio)
-            # Sync the assistant's buffer to the user's buffer by adding silence if needed
-            if len(self._user_audio_buffer) > len(self._assistant_audio_buffer):
-                silence_length = len(self._user_audio_buffer) - len(self._assistant_audio_buffer)
-                silence = b"\x00" * silence_length
-                self._assistant_audio_buffer.extend(silence)
+        # Update output sample rate if necessary.
+        if isinstance(frame, StartFrame):
+            self._update_sample_rate(frame)
 
-        # if the assistant is speaking, include all audio from the assistant,
-        if isinstance(frame, OutputAudioRawFrame):
-            self._assistant_audio_buffer.extend(frame.audio)
+        if self._recording and isinstance(frame, InputAudioRawFrame):
+            # Add silence if we need to.
+            silence = self._compute_silence(self._last_user_frame_at)
+            self._user_audio_buffer.extend(silence)
+            # Add user audio.
+            resampled = await self._resample_audio(frame)
+            self._user_audio_buffer.extend(resampled)
+            # Save time of frame so we can compute silence.
+            self._last_user_frame_at = time.time()
+        elif self._recording and isinstance(frame, OutputAudioRawFrame):
+            # Add silence if we need to.
+            silence = self._compute_silence(self._last_bot_frame_at)
+            self._bot_audio_buffer.extend(silence)
+            # Add bot audio.
+            resampled = await self._resample_audio(frame)
+            self._bot_audio_buffer.extend(resampled)
+            # Save time of frame so we can compute silence.
+            self._last_bot_frame_at = time.time()
 
-        # do not push the user's audio frame, doing so will result in echo
-        if not isinstance(frame, InputAudioRawFrame):
-            await self.push_frame(frame, direction)
+        if self._buffer_size > 0 and len(self._user_audio_buffer) > self._buffer_size:
+            await self._call_on_audio_data_handler()
+
+        if isinstance(frame, (CancelFrame, EndFrame)):
+            await self.stop_recording()
+
+        await self.push_frame(frame, direction)
+
+    def _update_sample_rate(self, frame: StartFrame):
+        self._sample_rate = self._init_sample_rate or frame.audio_out_sample_rate
+
+    async def _call_on_audio_data_handler(self):
+        if not self.has_audio() or not self._recording:
+            return
+
+        merged_audio = self.merge_audio_buffers()
+        await self._call_event_handler(
+            "on_audio_data", merged_audio, self._sample_rate, self._num_channels
+        )
+        self._reset_audio_buffers()
+
+    def _buffer_has_audio(self, buffer: bytearray) -> bool:
+        return buffer is not None and len(buffer) > 0
+
+    def _reset_recording(self):
+        self._reset_audio_buffers()
+        self._last_user_frame_at = time.time()
+        self._last_bot_frame_at = time.time()
+
+    def _reset_audio_buffers(self):
+        self._user_audio_buffer = bytearray()
+        self._bot_audio_buffer = bytearray()
+
+    async def _resample_audio(self, frame: AudioRawFrame) -> bytes:
+        return await self._resampler.resample(frame.audio, frame.sample_rate, self._sample_rate)
+
+    def _compute_silence(self, from_time: float) -> bytes:
+        quiet_time = time.time() - from_time
+        # We should get audio frames very frequently. We pick 100ms because
+        # that's big enough, but it could be even a bit slower since we usually
+        # do 20ms audio frames.
+        if from_time == 0 or quiet_time < 0.1:
+            return b""
+        num_bytes = int(quiet_time * self._sample_rate) * 2
+        silence = b"\x00" * num_bytes
+        return silence

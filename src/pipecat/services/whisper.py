@@ -1,5 +1,5 @@
 #
-# Copyright (c) 2024, Daily
+# Copyright (c) 2024–2025, Daily
 #
 # SPDX-License-Identifier: BSD 2-Clause License
 #
@@ -7,17 +7,15 @@
 """This module implements Whisper transcription with a locally-downloaded model."""
 
 import asyncio
-
 from enum import Enum
-from typing import AsyncGenerator
+from typing import AsyncGenerator, Optional
 
 import numpy as np
+from loguru import logger
 
 from pipecat.frames.frames import ErrorFrame, Frame, TranscriptionFrame
 from pipecat.services.ai_services import SegmentedSTTService
 from pipecat.utils.time import time_now_iso8601
-
-from loguru import logger
 
 try:
     from faster_whisper import WhisperModel
@@ -55,7 +53,7 @@ class WhisperSTTService(SegmentedSTTService):
         self._compute_type = compute_type
         self.set_model_name(model if isinstance(model, str) else model.value)
         self._no_speech_prob = no_speech_prob
-        self._model: WhisperModel | None = None
+        self._model: Optional[WhisperModel] = None
         self._load()
 
     def can_generate_metrics(self) -> bool:
@@ -63,7 +61,8 @@ class WhisperSTTService(SegmentedSTTService):
 
     def _load(self):
         """Loads the Whisper model. Note that if this is the first time
-        this model is being run, it will take time to download."""
+        this model is being run, it will take time to download.
+        """
         logger.debug("Loading Whisper model...")
         self._model = WhisperModel(
             self.model_name, device=self._device, compute_type=self._compute_type
