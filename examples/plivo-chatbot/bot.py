@@ -487,6 +487,7 @@ async def run_bot(
         {"role": "assistant", "content": intro_message},
     ]
 
+    # TODO: Handle Google LLM context as the current message format is of OpenAILLMContext
     async def warning_callback(idle_processor: TwoStageUserIdleProcessor):
         logger.debug("Idle warning: asking the user if they are present.")
         # await tts.say("I couldn't catch that. Are you still there?")
