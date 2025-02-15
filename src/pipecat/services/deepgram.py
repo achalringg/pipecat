@@ -231,6 +231,7 @@ class DeepgramSTTService(STTService):
         if result.channel.alternatives[0].languages:
             language = result.channel.alternatives[0].languages[0]
             language = Language(language)
+            logger.debug(f"Language:{language}")
         if len(transcript) > 0:
             await self.stop_ttfb_metrics()
             if is_final:
