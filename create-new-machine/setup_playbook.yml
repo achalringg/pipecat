@@ -6,6 +6,7 @@
     repo_url: "git@github.com:Stonkr/dv-pipecat.git"
     branch_name: "dv0.0.56"
     env_file_source: ".env.prod"
+    gcp_creds_file_source: "creds.json"
     target_user: "azureuser"
 
   tasks:
@@ -83,6 +84,11 @@
     copy:
       src: "{{ env_file_source }}"
       dest: ~/dv-pipecat/examples/plivo-chatbot/.env
+      remote_src: no
+  - name: Copy creds.json file
+    copy:
+      src: "{{ gcp_creds_file_source }}"
+      dest: ~/dv-pipecat/examples/plivo-chatbot/creds.json
       remote_src: no
 
   - name: Build and deploy
