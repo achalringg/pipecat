@@ -63,7 +63,7 @@ from pipecat.services.cartesia import CartesiaHttpTTSService, CartesiaTTSService
 from pipecat.services.deepgram import DeepgramSTTService, DeepgramTTSService
 from pipecat.services.elevenlabs import ElevenLabsTTSService
 from pipecat.services.gladia import GladiaSTTService
-from pipecat.services.google import GoogleLLMService
+from pipecat.services.google import GoogleLLMService, GoogleSTTService, GoogleTTSService
 from pipecat.services.groq import GroqLLMService
 from pipecat.services.openai import OpenAILLMService
 from pipecat.transcriptions.language import Language
@@ -123,11 +123,9 @@ def get_telephony_serialiser(provider, stream_id):
 
 async def cleanup_connection(callback_call_id, context_aggregator, task, task_references):
     logger.info("Performing connection cleanup")
-    await store_transcript(
-        callback_call_id,
-        context_aggregator.assistant().context.get_messages_for_persistent_storage(),
-    )
-    logger.info("Stored transcript")
+    history = context_aggregator.assistant().context.get_messages_for_persistent_storage()
+    await store_transcript(callback_call_id, history)
+    logger.debug("Stored transcript")
     # await task.queue_frames([EndFrame()])
     # await task.queue_frame(CancelFrame())
     await task.cancel()
@@ -135,6 +133,7 @@ async def cleanup_connection(callback_call_id, context_aggregator, task, task_re
         logger.debug("Cancelling task")
         t.cancel()
     task_references.clear()
+    logger.debug(f"History for {callback_call_id}: {history}")
 
 
 async def end_call(
@@ -427,11 +426,24 @@ async def run_bot(
             api_key=os.getenv("DEEPGRAM_API_KEY"),
             live_options=live_options,
         )
+    elif stt_provider == "google":
+        logger.debug("Google STT initilaising")
+        languages = list({Language(language)})
+        # list of languages you want to support; adjust if needed
+        stt = GoogleSTTService(
+            params=GoogleSTTService.InputParams(
+                languages=languages, enable_automatic_punctuation=False, model="latest_short"
+            ),
+            credentials_path="creds.json",  # your service account JSON file,
+            location="us",
+        )
+        logger.debug("Google STT initiaised")
     elif stt_provider == "azure":
         stt = AzureSTTService(
             api_key=os.getenv("AZURE_SPEECH_API_KEY"),
             region=os.getenv("AZURE_SPEECH_REGION"),
-            multi_lingual=[Language(language), Language.EN_IN],
+            language=Language(language),
+            # multi_lingual=[Language(language), Language.EN_IN],
         )
     elif stt_provider == "gladia":
         params = GladiaSTTService.InputParams(language=Language(language))
@@ -455,6 +467,11 @@ async def run_bot(
             params=input_params,
             model=tts_model,
             sample_rate=16000,
+        )
+    elif tts_provider == "google":
+        input_params = GoogleTTSService.InputParams(language=Language(language))
+        tts = GoogleTTSService(
+            credentials_path="creds.json", voice_id=tts_voice, params=input_params
         )
     elif tts_provider == "deepgram":
         tts = DeepgramTTSService(
@@ -551,7 +568,9 @@ async def run_bot(
 
     if mute_during_intro:
         # Mute during first speech only
-        stt_mute_filter_config = STTMuteConfig(strategies={STTMuteStrategy.FIRST_SPEECH})
+        stt_mute_filter_config = STTMuteConfig(
+            strategies={STTMuteStrategy.MUTE_UNTIL_FIRST_BOT_COMPLETE}
+        )
         stt_mute_filter = STTMuteFilter(stt_service=stt, config=stt_mute_filter_config)
         pipeline_steps.append(stt_mute_filter)  # Add stt_mute_filter if mute_during_intro is True
 
