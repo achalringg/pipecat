@@ -46,7 +46,10 @@ from pipecat.processors.aggregators.llm_response import (
     LLMAssistantResponseAggregator,
     LLMUserResponseAggregator,
 )
-from pipecat.processors.aggregators.openai_llm_context import OpenAILLMContext
+from pipecat.processors.aggregators.openai_llm_context import (
+    OpenAILLMContext,
+    OpenAILLMContextFrame,
+)
 from pipecat.processors.audio.vad.silero import SileroVAD
 from pipecat.processors.filters.stt_mute_filter import (
     STTMuteConfig,
@@ -63,7 +66,12 @@ from pipecat.services.cartesia import CartesiaHttpTTSService, CartesiaTTSService
 from pipecat.services.deepgram import DeepgramSTTService, DeepgramTTSService
 from pipecat.services.elevenlabs import ElevenLabsTTSService
 from pipecat.services.gladia import GladiaSTTService
-from pipecat.services.google import GoogleLLMService, GoogleSTTService, GoogleTTSService
+from pipecat.services.google import (
+    GoogleLLMContext,
+    GoogleLLMService,
+    GoogleSTTService,
+    GoogleTTSService,
+)
 from pipecat.services.groq import GroqLLMService
 from pipecat.services.openai import OpenAILLMService
 from pipecat.transcriptions.language import Language
@@ -504,29 +512,31 @@ async def run_bot(
         {"role": "assistant", "content": intro_message},
     ]
 
-    # TODO: Handle Google LLM context as the current message format is of OpenAILLMContext
     async def warning_callback(idle_processor: TwoStageUserIdleProcessor):
         logger.debug("Idle warning: asking the user if they are present.")
         # await tts.say("I couldn't catch that. Are you still there?")
         if idle_processor.last_speaker == "user":
-            context.add_messages(
-                [
-                    {
-                        "role": "system",
-                        "content": "Politely and briefly ask them to repeat as you couldn't hear. Eg: English: Sorry can you please reapeat?; Hindi: माफ़ कीजिए, क्या आप कृपया दुबारा बोल सकते हैं?",
-                    }
-                ]
-            )
+            message = {
+                "role": "system",
+                "content": "Politely and briefly ask them to repeat as you couldn't hear. Eg: English: Sorry can you please reapeat?; Hindi: माफ़ कीजिए, क्या आप कृपया दुबारा बोल सकते हैं?",
+            }
+
         else:
-            context.add_messages(
-                [
-                    {
-                        "role": "system",
-                        "content": "The user has been quiet. Politely and briefly ask if they're still there.",
-                    }
-                ]
-            )
-        await user_idle.push_frame(LLMMessagesFrame(context.messages))
+            message = {
+                "role": "system",
+                "content": "The user has been quiet. Politely and briefly ask if they're still there.",
+            }
+        context.add_message(message)
+        if llm_provider == "google":
+            await llm.queue_frame(OpenAILLMContextFrame(context), FrameDirection.DOWNSTREAM)
+
+            # await user_idle.push_frame(
+            #     LLMMessagesFrame(
+            #         GoogleLLMContext.from_standard_message(message=m) for m in context.messages
+            #     )
+            # )
+        else:
+            await user_idle.push_frame(LLMMessagesFrame(context.messages))
 
     async def end_callback(idle_processor: Union[UserIdleProcessor, TwoStageUserIdleProcessor]):
         logger.debug("User idle; ending call")
