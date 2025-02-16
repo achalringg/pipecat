@@ -12,7 +12,15 @@ extensions=("py" "js" "ts" "jsx" "tsx" "rs" "ex" "exs" "go" "java" "c" "cpp" "h"
 # Check if we're in a git repository
 if git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
     # Use git ls-files to get all tracked files and untracked files not ignored by .gitignore
-    files=$(git ls-files --cached --others --exclude-standard -- src)
+    files=$(git ls-files --cached --others --exclude-standard -- \
+        'src/pipecat' \
+        ':!src/pipecat/processors/frameworks' \
+        ':!src/pipecat/services/**' \
+        'src/pipecat/services/google' \
+        'src/pipecat/services/ai_service.py' \
+        'src/pipecat/services/elevenlabs.py' \
+        'src/pipecat/services/deepgram.py' \
+        'src/pipecat/services/openai.py')
 else
     # If not in a git repository, fall back to find
     files=$(find . -type f)

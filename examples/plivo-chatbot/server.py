@@ -1,20 +1,21 @@
-import uvicorn
-import os
-from fastapi import FastAPI, WebSocket, Request, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
-from starlette.responses import HTMLResponse, PlainTextResponse, JSONResponse
-import plivo
-from bot import run_bot
-import urllib.parse
-import aiohttp
-from urllib.parse import parse_qs
-import aioboto3
 import json
-from botocore.exceptions import ClientError
-from transcript_service import get_transcript_text, get_transcript_url
+import os
 import traceback
+import urllib.parse
+from urllib.parse import parse_qs
+
+import aioboto3
+import aiohttp
+import plivo
 import redis.asyncio as redis
+import uvicorn
+from bot import run_bot
+from botocore.exceptions import ClientError
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
+from fastapi.middleware.cors import CORSMiddleware
 from helpers import call_config_validator
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from transcript_service import get_transcript_text, get_transcript_url
 
 # Add after the existing imports
 session = aioboto3.Session(
@@ -231,8 +232,7 @@ async def websocket_endpoint(
 async def plivo_hangup_callback(
     request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
 ):
-    """
-    Sample request.body()
+    """Sample request.body()
     Request body: b'ALegRequestUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&ALegUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&AnswerTime=2024-09-26+14%3A05%3A18&BillDuration=120&BillRate=0.005&CallStatus=completed&CallUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&Direction=outbound&Duration=66&EndTime=2024-09-26+14%3A06%3A23&Event=Hangup&From=917658035735900&HangupCause=NORMAL_CLEARING&HangupCauseCode=4000&HangupCauseName=Normal+Hangup&HangupSource=Callee&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-09-26+08%3A35%3A10.910772&StartTime=2024-09-26+14%3A05%3A08&To=91773345553974342&TotalCost=0.01000'
     """
     # add any post call hangup processing
@@ -520,8 +520,7 @@ async def exotel_websocket_endpoint(
 async def exotel_hangup_callback(
     request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
 ):
-    """
-    CallSid - an alpha-numeric unique identifier
+    """CallSid - an alpha-numeric unique identifier
     Status - one of: completed, failed, busy, no-answer
     RecordingUrl - link to the call recording (if it exists)
     DateUpdated - time when the call state was updated last
