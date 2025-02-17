@@ -22,13 +22,13 @@ def get_vad_params(advanced_vad):
 
 
 def call_config_validator(call_config):
-    if call_config.get("language") in ["te-IN", "gu-IN"]:
-        if call_config.get("tts_provider") != "azure":
+    if call_config.get("language") in ["te-IN", "gu-IN", "kn-IN"]:
+        if call_config.get("tts_provider") not in ["azure", "google"]:
             raise HTTPException(
                 status_code=400,
                 detail="For 'te-IN' or 'gu-IN' language, 'tts_provider' must be 'azure'",
             )
-        if call_config.get("stt_provider") != "azure":
+        if call_config.get("stt_provider") not in ["azure", "google"]:
             raise HTTPException(
                 status_code=400,
                 detail="For 'te-IN' or 'gu-IN' language, 'stt_provider' must be 'azure'",

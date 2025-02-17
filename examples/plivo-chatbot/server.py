@@ -130,20 +130,14 @@ async def make_call(request: Request):
         plivo_client = plivo.RestClient(os.getenv("PLIVO_AUTH_ID"), os.getenv("PLIVO_AUTH_TOKEN"))
         update_call_status_url = call_details.get("update_call_status_url")
         call_id = call_details.get("call_id")
-
+        max_call_length = call_details.get("call_config").get("max_call_length", 240)
         if update_call_status_url:
             encoded_update_call_status_url = urllib.parse.quote(update_call_status_url)
             encoded_call_id = urllib.parse.quote(call_id)
             await set_call_config(call_id, call_details.get("call_config"))
-            answer_url = f"{ngrok_url}/start_call?update_call_status_url={
-                encoded_update_call_status_url
-            }&callback_call_id={encoded_call_id}"
-            hangup_url = f"{ngrok_url}/plivo_hangup_callback?update_call_status_url={
-                encoded_update_call_status_url
-            }&callback_call_id={encoded_call_id}"
-            ring_url = f"{ngrok_url}/ring_call?update_call_status_url={
-                encoded_update_call_status_url
-            }&callback_call_id={encoded_call_id}"
+            answer_url = f"{ngrok_url}/start_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}&max_call_length={max_call_length}"
+            hangup_url = f"{ngrok_url}/plivo_hangup_callback?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
+            ring_url = f"{ngrok_url}/ring_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
         else:
             answer_url = f"{ngrok_url}/start_call"
             hangup_url = f"{ngrok_url}/plivo_hangup_callback"
@@ -174,7 +168,10 @@ async def make_call(request: Request):
 
 @app.post("/start_call")
 async def start_call(
-    request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
+    request: Request,
+    update_call_status_url: str = Query(None),
+    callback_call_id: str = Query(None),
+    max_call_length: int = Query(None),
 ):
     request_body = await request.body()
     # print(f"Request body: {request_body}")
@@ -182,13 +179,19 @@ async def start_call(
     Request body: b'ALegRequestUUID=38cb006a-e25d-4455-9862-27550dbea7e9&ALegUUID=38cb006a-e25d-4455-9862-27550dbea7e9&BillRate=0.005&CallStatus=in-progress&CallUUID=38cb006a-e25d-4455-9862-27550dbea7e9&CountryCode=IN&Direction=outbound&Event=StartApp&From=918035735900&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=38cb006a-e25d-4455-9862-27550dbea7e9&RouteType=Domestic_Anchored&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-25+14%3A13%3A37.779297&To=919494865411'
     """
     wss_ngrok_url = ngrok_url.replace("https:", "wss:") + "/ws"
-
+    if not max_call_length:
+        # Note this case would arise only if the user passes 0 in the  max_call_length in the call_config.
+        max_call_length = 240
     if update_call_status_url:
         encoded_update_call_status_url = urllib.parse.quote(update_call_status_url)
         encoded_call_id = urllib.parse.quote(callback_call_id)
         wss_ngrok_url += f"?callback_call_id={encoded_call_id}"
     print(f"encoded wss_ngrok_url: {wss_ngrok_url}")
-    formated_xml = open("templates/streams.xml").read().format(ngrok_url=wss_ngrok_url)
+    formated_xml = (
+        open("templates/streams.xml")
+        .read()
+        .format(ngrok_url=wss_ngrok_url, max_call_length=max_call_length)
+    )
     # get_call_config_url.format(callback_call_id)
     return HTMLResponse(formated_xml, media_type="application/xml")
 
@@ -282,8 +285,7 @@ async def websocket_endpoint(
 async def plivo_hangup_callback(
     request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
 ):
-    """
-    Sample request.body()
+    """Sample request.body()
     Request body: b'ALegRequestUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&ALegUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&AnswerTime=2024-09-26+14%3A05%3A18&BillDuration=120&BillRate=0.005&CallStatus=completed&CallUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&Direction=outbound&Duration=66&EndTime=2024-09-26+14%3A06%3A23&Event=Hangup&From=917658035735900&HangupCause=NORMAL_CLEARING&HangupCauseCode=4000&HangupCauseName=Normal+Hangup&HangupSource=Callee&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-09-26+08%3A35%3A10.910772&StartTime=2024-09-26+14%3A05%3A08&To=91773345553974342&TotalCost=0.01000'
     """
     # add any post call hangup processing
@@ -579,8 +581,7 @@ async def exotel_websocket_endpoint(
 async def exotel_hangup_callback(
     request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
 ):
-    """
-    CallSid - an alpha-numeric unique identifier
+    """CallSid - an alpha-numeric unique identifier
     Status - one of: completed, failed, busy, no-answer
     RecordingUrl - link to the call recording (if it exists)
     DateUpdated - time when the call state was updated last

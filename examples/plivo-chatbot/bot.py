@@ -10,6 +10,7 @@ import base64
 import os
 import sys
 import time
+from typing import Union
 
 # Third-Party Imports
 import aiohttp
@@ -49,7 +50,10 @@ from pipecat.processors.aggregators.llm_response import (
     LLMAssistantResponseAggregator,
     LLMUserResponseAggregator,
 )
-from pipecat.processors.aggregators.openai_llm_context import OpenAILLMContext
+from pipecat.processors.aggregators.openai_llm_context import (
+    OpenAILLMContext,
+    OpenAILLMContextFrame,
+)
 from pipecat.processors.audio.vad.silero import SileroVAD
 from pipecat.processors.filters.stt_mute_filter import (
     STTMuteConfig,
@@ -57,6 +61,7 @@ from pipecat.processors.filters.stt_mute_filter import (
     STTMuteStrategy,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.processors.two_stage_user_idle_processor import TwoStageUserIdleProcessor
 from pipecat.processors.user_idle_processor import UserIdleProcessor
 from pipecat.serializers.exotel import ExotelFrameSerializer
 from pipecat.serializers.plivo import PlivoFrameSerializer
@@ -65,7 +70,12 @@ from pipecat.services.cartesia import CartesiaHttpTTSService, CartesiaTTSService
 from pipecat.services.deepgram import DeepgramSTTService, DeepgramTTSService
 from pipecat.services.elevenlabs import ElevenLabsTTSService
 from pipecat.services.gladia import GladiaSTTService
-from pipecat.services.google import GoogleLLMService
+from pipecat.services.google import (
+    GoogleLLMContext,
+    GoogleLLMService,
+    GoogleSTTService,
+    GoogleTTSService,
+)
 from pipecat.services.groq import GroqLLMService
 from pipecat.services.openai import OpenAILLMService
 from pipecat.transcriptions.language import Language
@@ -125,11 +135,9 @@ def get_telephony_serialiser(provider, stream_id):
 
 async def cleanup_connection(callback_call_id, context_aggregator, task, task_references):
     logger.info("Performing connection cleanup")
-    await store_transcript(
-        callback_call_id,
-        context_aggregator.assistant().context.get_messages_for_persistent_storage(),
-    )
-    logger.info("Stored transcript")
+    history = context_aggregator.assistant().context.get_messages_for_persistent_storage()
+    await store_transcript(callback_call_id, history)
+    logger.debug("Stored transcript")
     # await task.queue_frames([EndFrame()])
     # await task.queue_frame(CancelFrame())
     await task.cancel()
@@ -137,6 +145,7 @@ async def cleanup_connection(callback_call_id, context_aggregator, task, task_re
         logger.debug("Cancelling task")
         t.cancel()
     task_references.clear()
+    logger.debug(f"History for {callback_call_id}: {history}")
 
 
 async def end_call(
@@ -226,6 +235,8 @@ async def run_bot(
     telephony_provider = "plivo"
     collection_name = os.getenv("WEAVIATE_COLLECTION_NAME")
     kb_name_to_id_map = {}
+    idle_timeout_warning = 5
+    idle_timeout_end = 10
     # Override defaults with call_config if provided
     if call_config:
         logger.debug("Overrriding values", call_config)
@@ -247,6 +258,8 @@ async def run_bot(
         language = call_config.get("language", language)
         stt_provider = call_config.get("stt_provider", stt_provider)
         mute_during_intro = call_config.get("mute_during_intro", mute_during_intro)
+        idle_timeout_warning = call_config.get("idle_timeout_warning", idle_timeout_warning)
+        idle_timeout_end = call_config.get("idle_timeout_end", idle_timeout_end)
         if language.lower() == "hi-in":
             language = "hi"
         advanced_vad = call_config.get("advanced_vad", advanced_vad)
@@ -465,11 +478,24 @@ async def run_bot(
             api_key=os.getenv("DEEPGRAM_API_KEY"),
             live_options=live_options,
         )
+    elif stt_provider == "google":
+        logger.debug("Google STT initilaising")
+        languages = list({Language(language)})
+        # list of languages you want to support; adjust if needed
+        stt = GoogleSTTService(
+            params=GoogleSTTService.InputParams(
+                languages=languages, enable_automatic_punctuation=False, model="latest_short"
+            ),
+            credentials_path="creds.json",  # your service account JSON file,
+            location="us",
+        )
+        logger.debug("Google STT initiaised")
     elif stt_provider == "azure":
         stt = AzureSTTService(
             api_key=os.getenv("AZURE_SPEECH_API_KEY"),
             region=os.getenv("AZURE_SPEECH_REGION"),
-            multi_lingual=[Language(language), Language.EN_IN],
+            language=Language(language),
+            # multi_lingual=[Language(language), Language.EN_IN],
         )
     elif stt_provider == "gladia":
         params = GladiaSTTService.InputParams(language=Language(language))
@@ -494,6 +520,11 @@ async def run_bot(
             model=tts_model,
             sample_rate=16000,
         )
+    elif tts_provider == "google":
+        input_params = GoogleTTSService.InputParams(language=Language(language))
+        tts = GoogleTTSService(
+            credentials_path="creds.json", voice_id=tts_voice, params=input_params
+        )
     elif tts_provider == "deepgram":
         tts = DeepgramTTSService(
             api_key=os.getenv("DEEPGRAM_API_KEY"),
@@ -501,7 +532,7 @@ async def run_bot(
         )
     else:
         input_params = CartesiaTTSService.InputParams(language=Language(language))
-        tts_model = call_config.get("tts_model", "sonic-english")
+        tts_model = call_config.get("tts_model", "sonic")
         if language == "hi":
             tts = CartesiaHttpTTSService(
                 api_key=os.getenv("CARTESIA_API_KEY"),
@@ -525,10 +556,33 @@ async def run_bot(
         {"role": "assistant", "content": intro_message},
     ]
 
-    # tma_in = LLMUserResponseAggregator(messages)
-    # tma_out = LLMAssistantResponseAggregator(messages)
+    async def warning_callback(idle_processor: TwoStageUserIdleProcessor):
+        logger.debug("Idle warning: asking the user if they are present.")
+        # await tts.say("I couldn't catch that. Are you still there?")
+        if idle_processor.last_speaker == "user":
+            message = {
+                "role": "system",
+                "content": "Politely and briefly ask them to repeat as you couldn't hear. Eg: English: Sorry can you please reapeat?; Hindi: माफ़ कीजिए, क्या आप कृपया दुबारा बोल सकते हैं?",
+            }
 
-    async def user_idle_callback(user_idle: UserIdleProcessor):
+        else:
+            message = {
+                "role": "system",
+                "content": "The user has been quiet. Politely and briefly ask if they're still there.",
+            }
+        context.add_message(message)
+        if llm_provider == "google":
+            await llm.queue_frame(OpenAILLMContextFrame(context), FrameDirection.DOWNSTREAM)
+
+            # await user_idle.push_frame(
+            #     LLMMessagesFrame(
+            #         GoogleLLMContext.from_standard_message(message=m) for m in context.messages
+            #     )
+            # )
+        else:
+            await user_idle.push_frame(LLMMessagesFrame(context.messages))
+
+    async def end_callback(idle_processor: Union[UserIdleProcessor, TwoStageUserIdleProcessor]):
         logger.debug("User idle; ending call")
         success = await end_call(
             telephony_provider,
@@ -540,13 +594,21 @@ async def run_bot(
             task,
             task_references,
         )
-        try:
-            if not success:
-                await user_idle.cleanup()
-        except Exception as e:
-            logger.error(f"Exception while cleaning useridle processor: {e}")
+        # try:
+        #     if not success:
+        #         await user_idle.cleanup()
+        # except Exception as e:
+        #     logger.error(f"Exception while cleaning useridle processor: {e}")
 
-    user_idle = UserIdleProcessor(callback=user_idle_callback, timeout=10.0)
+    if idle_timeout_warning == 0 or idle_timeout_warning == idle_timeout_end:
+        user_idle = UserIdleProcessor(callback=end_callback, timeout=idle_timeout_end)
+    else:
+        user_idle = TwoStageUserIdleProcessor(
+            warning_timeout=idle_timeout_warning,
+            end_timeout=idle_timeout_end,
+            warning_callback=warning_callback,
+            end_callback=end_callback,
+        )
 
     context = OpenAILLMContext(messages, tools)
     # Add call_id and stream_id to context for end_call function
@@ -560,7 +622,9 @@ async def run_bot(
 
     if mute_during_intro:
         # Mute during first speech only
-        stt_mute_filter_config = STTMuteConfig(strategies={STTMuteStrategy.FIRST_SPEECH})
+        stt_mute_filter_config = STTMuteConfig(
+            strategies={STTMuteStrategy.MUTE_UNTIL_FIRST_BOT_COMPLETE}
+        )
         stt_mute_filter = STTMuteFilter(stt_service=stt, config=stt_mute_filter_config)
         # Add stt_mute_filter if mute_during_intro is True
         pipeline_steps.append(stt_mute_filter)
