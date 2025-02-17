@@ -1,20 +1,23 @@
-import uvicorn
-import os
-from fastapi import FastAPI, WebSocket, Request, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
-from starlette.responses import HTMLResponse, PlainTextResponse, JSONResponse
-import plivo
-from bot import run_bot
-import urllib.parse
-import aiohttp
-from urllib.parse import parse_qs
-import aioboto3
 import json
-from botocore.exceptions import ClientError
-from transcript_service import get_transcript_text, get_transcript_url
+import os
 import traceback
+import urllib.parse
+from contextlib import asynccontextmanager
+from urllib.parse import parse_qs
+
+import aioboto3
+import aiohttp
+import plivo
 import redis.asyncio as redis
+import uvicorn
+from bot import run_bot
+from botocore.exceptions import ClientError
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
+from fastapi.middleware.cors import CORSMiddleware
 from helpers import call_config_validator
+from rag.weaviate_script import weaviate_client
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from transcript_service import get_transcript_text, get_transcript_url
 
 # Add after the existing imports
 session = aioboto3.Session(
@@ -29,7 +32,15 @@ redis_pool = redis.ConnectionPool.from_url(REDIS_URL, decode_responses=True)
 redis_client = redis.Redis.from_pool(redis_pool)
 print("Redis connection pool initialized")
 
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await weaviate_client.connect()
+    yield
+    await weaviate_client.close()
+
+
+app = FastAPI(lifespan=lifespan)
 ngrok_url = os.getenv("NGROK_URL")
 print("ngrok_url:", ngrok_url)
 app.add_middleware(
@@ -42,6 +53,45 @@ app.add_middleware(
 
 websocket_connections = {}
 redis_prefix = "pc_"
+
+
+@app.get("/data")
+def handle_schema():
+    from rag.helpers import agent
+
+    return agent("prahlad से इंस्टामार्ट के नजदीकी जोन कौन से हैं?")
+
+    import weaviate.classes as wvc
+
+    # FOR sheet
+    # query = "which is the best zone for me?"
+    # field_descriptions = """
+    # **Field Information:**
+    # - City: Where deliveries occur (e.g., Ahmedabad)
+    # - Zone: Specific delivery area within city (e.g., Prahlad Nagar)
+    # - Fleet: Service type (Instamart/Food)
+    # - day21_orders: Orders needed to qualify for bonus
+    # - day21_bonus: Bonus amount for completing 21-day orders
+    # - total_bonus: Bonus amount that the user will receive
+    # - bag_price: Upfront equipment cost
+    # - nearest_zone: Nearby alternative zones
+    # - nearest_zone_bonus: Bonus amounts in nearby zones
+    # """
+
+    # formatting_instructions = f"""
+    # DIRECTIVES:
+    # 1. Report exact bonus numbers from day21_bonus/total_bonus if available
+    # 2. Compare with nearest_zone_bonus when higher
+    # 3. Only say 'no info' if ALL bonus fields = 0 \n
+    # '{query}'
+
+    # {field_descriptions}
+    # """
+
+    # # FOR faq
+    # # query = "How can i maximize my earnings?"
+    # # formatting_instructions = f"Keep the answer short and concise to the query - {query}"
+    # return weaviate_client.collections.get(collection_name2).generate.near_text(query=query, limit=10, grouped_task=formatting_instructions, )
 
 
 def get_redis_key(call_id: str) -> str:
@@ -80,13 +130,20 @@ async def make_call(request: Request):
         plivo_client = plivo.RestClient(os.getenv("PLIVO_AUTH_ID"), os.getenv("PLIVO_AUTH_TOKEN"))
         update_call_status_url = call_details.get("update_call_status_url")
         call_id = call_details.get("call_id")
+
         if update_call_status_url:
             encoded_update_call_status_url = urllib.parse.quote(update_call_status_url)
             encoded_call_id = urllib.parse.quote(call_id)
             await set_call_config(call_id, call_details.get("call_config"))
-            answer_url = f"{ngrok_url}/start_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
-            hangup_url = f"{ngrok_url}/plivo_hangup_callback?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
-            ring_url = f"{ngrok_url}/ring_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
+            answer_url = f"{ngrok_url}/start_call?update_call_status_url={
+                encoded_update_call_status_url
+            }&callback_call_id={encoded_call_id}"
+            hangup_url = f"{ngrok_url}/plivo_hangup_callback?update_call_status_url={
+                encoded_update_call_status_url
+            }&callback_call_id={encoded_call_id}"
+            ring_url = f"{ngrok_url}/ring_call?update_call_status_url={
+                encoded_update_call_status_url
+            }&callback_call_id={encoded_call_id}"
         else:
             answer_url = f"{ngrok_url}/start_call"
             hangup_url = f"{ngrok_url}/plivo_hangup_callback"
@@ -167,7 +224,9 @@ async def ring_call(
                 ) as response:
                     response_text = await response.text()
                     print(
-                        f"Ringing callback Response status: {response.status}, Response body: {response_text}"
+                        f"Ringing callback Response status: {response.status}, Response body: {
+                            response_text
+                        }"
                     )
     except Exception as e:
         print("Exception occurred in updating status call back in ring_call")
@@ -200,6 +259,7 @@ async def websocket_endpoint(
         print(f"Stream ID: {stream_id}")
 
         call_id = start_event.get("start").get("callId")
+        print("call_id is here", callback_call_id)
         if not call_id:
             raise ValueError("Call ID not found in connection data")
 
@@ -209,6 +269,7 @@ async def websocket_endpoint(
         await run_bot(websocket, call_id, stream_id, callback_call_id, call_config)
 
     except Exception as e:
+        print(traceback.print_exc())
         print(f"Error in WebSocket connection: {str(e)}", flush=True)
         await websocket.close()
     finally:
@@ -242,7 +303,9 @@ async def plivo_hangup_callback(
             await delete_call_config(callback_call_id)
             transcript = get_transcript_url(callback_call_id)
             print(
-                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_uuid}"
+                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {
+                    call_status
+                }, {call_uuid}"
             )
             async with aiohttp.ClientSession() as session:
                 async with session.patch(
@@ -259,7 +322,9 @@ async def plivo_hangup_callback(
                     print("Got response for plivo_hangup_callback to backend")
                     response_text = await response.text()
                     print(
-                        f"Hangup callback Response status: {response.status}, Response body: {response_text}"
+                        f"Hangup callback Response status: {response.status}, Response body: {
+                            response_text
+                        }"
                     )
     except Exception as e:
         print("Error in hangup callback", flush=True)
@@ -383,10 +448,13 @@ async def make_call(request: Request):
         exotel_sid = os.getenv("EXOTEL_SID")
         exotel_api_key = os.getenv("EXOTEL_API_KEY")
         exotel_api_token = os.getenv("EXOTEL_API_TOKEN")
-        exotel_region = os.getenv("EXOTEL_REGION", "api.exotel.com")  # Default to Singapore region
+        # Default to Singapore region
+        exotel_region = os.getenv("EXOTEL_REGION", "api.exotel.com")
         app_id = os.getenv("APP_ID")
         # Construct the Exotel API URL
-        exotel_api_url = f"https://{exotel_api_key}:{exotel_api_token}@{exotel_region}/v1/Accounts/{exotel_sid}/Calls/connect.json"
+        exotel_api_url = f"https://{exotel_api_key}:{exotel_api_token}@{exotel_region}/v1/Accounts/{
+            exotel_sid
+        }/Calls/connect.json"
         exotel_flow_url = f"http://my.exotel.com/{exotel_sid}/exoml/start_voice/{app_id}"
         # Prepare the payload for the Exotel API
         call_id = call_details.get("call_id")
@@ -397,7 +465,8 @@ async def make_call(request: Request):
 
         payload = {
             "From": call_details.get("recipient_phone_number"),
-            "CallerId": call_details.get("from"),  # Assuming you have a caller_id field
+            # Assuming you have a caller_id field
+            "CallerId": call_details.get("from"),
             "Url": exotel_flow_url,  # Assuming you have a field for the Exotel flow URL
             "TimeLimit": time_limit,  # Optional
             "StatusCallback": f"{ngrok_url}/exotel/callback?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}",
@@ -530,7 +599,9 @@ async def exotel_hangup_callback(
             await delete_call_config(callback_call_id)
             transcript = get_transcript_url(callback_call_id)
             print(
-                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_sid}"
+                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {
+                    call_status
+                }, {call_sid}"
             )
             async with aiohttp.ClientSession() as session:
                 async with session.patch(
@@ -546,7 +617,9 @@ async def exotel_hangup_callback(
                     print("Got response for exotel_hangup_callback to backend")
                     response_text = await response.text()
                     print(
-                        f"Hangup callback Response status: {response.status}, Response body: {response_text}"
+                        f"Hangup callback Response status: {response.status}, Response body: {
+                            response_text
+                        }"
                     )
     except Exception as e:
         print("Error in hangup callback", flush=True)

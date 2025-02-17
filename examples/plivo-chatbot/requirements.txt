@@ -8,3 +8,4 @@ aioboto3
 aiofiles~=24.1.0
 redis==5.2.1
 python-multipart==0.0.20
+weaviate-client
