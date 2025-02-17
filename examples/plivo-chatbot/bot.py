@@ -9,6 +9,7 @@ import asyncio
 import base64
 import os
 import sys
+import time
 from typing import Union
 
 # Third-Party Imports
@@ -20,8 +21,11 @@ from dotenv import load_dotenv
 from helpers import convert_tools_for_llm_provider, get_vad_params
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
+from rag.helpers import rag_tool
+from rag.weaviate_script import weaviate_client
 from starlette.websockets import WebSocket, WebSocketState
 from transcript_service import store_transcript
+from weaviate.classes.query import Filter
 
 # First-Party Imports
 from pipecat.audio.filters.noisereduce_filter import NoisereduceFilter
@@ -229,6 +233,8 @@ async def run_bot(
     mute_during_intro = False
     advanced_vad = True
     telephony_provider = "plivo"
+    collection_name = os.getenv("WEAVIATE_COLLECTION_NAME")
+    kb_name_to_id_map = {}
     idle_timeout_warning = 5
     idle_timeout_end = 10
     # Override defaults with call_config if provided
@@ -241,7 +247,14 @@ async def run_bot(
         tts_provider = call_config.get("tts_provider", tts_provider)
         tts_voice = call_config.get("voice", tts_voice)
         intro_message = call_config.get("intro_message", intro_message)
+
+        kb_name_to_id_map = call_config.get("kb_name_to_id_map", kb_name_to_id_map)
+        collection_name = call_config.get("collection_name", collection_name)
         prompt = call_config.get("prompt", prompt)
+
+        if call_config.get("use_rag", False):
+            prompt += "\nTo retrieve information using the knowledgebase invoke the function query_knowledge_base with user query and the name of the knowledgebase."
+
         language = call_config.get("language", language)
         stt_provider = call_config.get("stt_provider", stt_provider)
         mute_during_intro = call_config.get("mute_during_intro", mute_during_intro)
@@ -402,11 +415,42 @@ async def run_bot(
         }
     ]
 
+    async def query_knowledge_base(
+        function_name, tool_call_id, arguments, llm, context, result_callback
+    ):
+        """Query the knowledge base for the answer to the question."""
+        print(f"Querying knowledge base for question: {arguments['question']}")
+        question = arguments["question"]
+        formatting_instructions = """
+        Format the result in a concise answer the number of words should be less than 30-40 because this will be used in a telephony conversation. Always return numbers in a form of words eg. 14,000 -> fourteen thousand, Rs. should be -> rupees.
+        """
+
+        kb_id = kb_name_to_id_map[arguments["rag_file_name"]]
+        start = time.perf_counter()
+
+        answer = (
+            await weaviate_client.collections.get(collection_name).generate.near_text(
+                query=question,
+                limit=10,
+                grouped_task=formatting_instructions,
+                filters=Filter.by_property("knowledge_base_id").equal(kb_id),
+            )
+        ).generated
+
+        end = time.perf_counter()
+        print(f"Time taken: {end - start:.2f} seconds")
+        await result_callback(answer)
+
+    # make this dynamic later on
+    base_tools.append(rag_tool)
+    llm.register_function("query_knowledge_base", query_knowledge_base)
+
     if call_config and call_config.get("tools"):
         for tool in call_config.get("tools"):
             if tool["name"] != "end_call":  # avoid duplicates
                 llm.register_function(tool["name"], generic_function_handler)
                 base_tools.append(tool)
+
     # Convert to provider-specific format
     tools = convert_tools_for_llm_provider(base_tools, llm_provider)
 
@@ -582,7 +626,8 @@ async def run_bot(
             strategies={STTMuteStrategy.MUTE_UNTIL_FIRST_BOT_COMPLETE}
         )
         stt_mute_filter = STTMuteFilter(stt_service=stt, config=stt_mute_filter_config)
-        pipeline_steps.append(stt_mute_filter)  # Add stt_mute_filter if mute_during_intro is True
+        # Add stt_mute_filter if mute_during_intro is True
+        pipeline_steps.append(stt_mute_filter)
 
     pipeline_steps.extend(
         [
