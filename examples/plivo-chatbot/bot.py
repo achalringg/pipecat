@@ -430,8 +430,9 @@ async def run_bot(
         kb_id = kb_name_to_id_map[arguments["rag_file_name"]]
         start = time.perf_counter()
 
+        collection = weaviate_client.collections.get(collection_name)
         answer = (
-            await weaviate_client.collections.get(collection_name).generate.near_text(
+            await collection.generate.near_text(
                 query=question,
                 limit=4,
                 grouped_task=formatting_instructions,
