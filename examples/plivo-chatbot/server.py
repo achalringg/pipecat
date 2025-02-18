@@ -33,14 +33,14 @@ redis_client = redis.Redis.from_pool(redis_pool)
 print("Redis connection pool initialized")
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    await weaviate_client.connect()
-    yield
-    await weaviate_client.close()
+# @asynccontextmanager
+# async def lifespan(app: FastAPI):
+#     await weaviate_client.connect()
+#     yield
+#     await weaviate_client.close()
 
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI()
 ngrok_url = os.getenv("NGROK_URL")
 print("ngrok_url:", ngrok_url)
 app.add_middleware(
@@ -170,7 +170,6 @@ async def make_call(request: Request):
 async def start_call(
     request: Request,
 ):
-
     request_body = await request.body()
 
     query_params = dict(request.query_params)
@@ -199,9 +198,7 @@ async def start_call(
 
 
 @app.post("/ring_call")
-async def ring_call(
-    request: Request
-):
+async def ring_call(request: Request):
     request_body = await request.body()
     update_call_status_url: str = request.query_params.get("update_call_status_url", None)
     callback_call_id: str = request.query_params.get("callback_call_id", None)

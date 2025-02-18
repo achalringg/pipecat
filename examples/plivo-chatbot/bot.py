@@ -221,6 +221,8 @@ class BotSpeakingFrameMonitor(FrameProcessor):
 async def run_bot(
     websocket_client: WebSocket, call_id, stream_id, callback_call_id, call_config=None
 ):
+    # connect to weaviate
+    await weaviate_client.connect()
     # Default configurations
     llm_model = "gpt-4o-mini"
     llm_provider = "openai"  # Added llm_provider to config Groq
@@ -668,6 +670,8 @@ async def run_bot(
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
         logger.info("Client disconnected")
+        # close weaviate connection
+        await weaviate_client.close()
         await cleanup_connection(callback_call_id, context_aggregator, task, task_references)
 
     runner = PipelineRunner(handle_sigint=False)
