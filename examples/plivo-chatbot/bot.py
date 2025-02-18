@@ -422,8 +422,9 @@ async def run_bot(
         print(f"Querying knowledge base for question: {arguments['question']}")
         question = arguments["question"]
         formatting_instructions = """
-        Format the result in a concise answer the number of words should be less than 30-40 because this will be used in a telephony conversation. Always return numbers in a form of words eg. 14,000 -> fourteen thousand, Rs. should be -> rupees.
+        Format the result in a concise answer the number of words should be less than 50 words. Answer only to the query which user asked and don't add anything from your side. query-> 
         """
+        formatting_instructions += question
 
         kb_id = kb_name_to_id_map[arguments["rag_file_name"]]
         start = time.perf_counter()
@@ -431,7 +432,7 @@ async def run_bot(
         answer = (
             await weaviate_client.collections.get(collection_name).generate.near_text(
                 query=question,
-                limit=10,
+                limit=4,
                 grouped_task=formatting_instructions,
                 filters=Filter.by_property("knowledge_base_id").equal(kb_id),
             )
