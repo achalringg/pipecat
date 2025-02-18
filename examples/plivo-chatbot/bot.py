@@ -418,6 +418,7 @@ async def run_bot(
     async def query_knowledge_base(
         function_name, tool_call_id, arguments, llm, context, result_callback
     ):
+        await tts.say("Let me look it up!")
         """Query the knowledge base for the answer to the question."""
         print(f"Querying knowledge base for question: {arguments['question']}")
         question = arguments["question"]
