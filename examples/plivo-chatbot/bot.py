@@ -442,6 +442,11 @@ async def run_bot(
             )
         ).generated
 
+        # in case someone passes invalid knowledgebase
+        if answer == None:
+            logger.debug("kb_id not found on weaviate!")
+            answer = "I am sorry i couldn't find anything!"
+
         end = time.perf_counter()
         print(f"Time taken: {end - start:.2f} seconds")
         await result_callback(answer)
