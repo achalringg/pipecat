@@ -8,6 +8,7 @@ from the Pipecat framework.
 import asyncio
 import base64
 import os
+import random
 import sys
 import time
 from typing import Union
@@ -221,6 +222,8 @@ class BotSpeakingFrameMonitor(FrameProcessor):
 async def run_bot(
     websocket_client: WebSocket, call_id, stream_id, callback_call_id, call_config=None
 ):
+    # connect to weaviate
+    await weaviate_client.connect()
     # Default configurations
     llm_model = "gpt-4o-mini"
     llm_provider = "openai"  # Added llm_provider to config Groq
@@ -237,9 +240,16 @@ async def run_bot(
     kb_name_to_id_map = {}
     idle_timeout_warning = 5
     idle_timeout_end = 10
+    pre_query_phrases = [
+        "Let me check this for you",
+        "Give me a second to look this up",
+        "Hang on, I'm checking for that!",
+        "Give me a moment to find that information!",
+    ]
     # Override defaults with call_config if provided
     if call_config:
         logger.debug("Overrriding values", call_config)
+        pre_query_phrases = call_config.get("pre_query_response_phrases", pre_query_phrases)
         llm_model = call_config.get("llm_model", llm_model)
         llm_provider = call_config.get(
             "llm_provider", llm_provider
@@ -418,7 +428,8 @@ async def run_bot(
     async def query_knowledge_base(
         function_name, tool_call_id, arguments, llm, context, result_callback
     ):
-        await tts.say("Let me look it up!")
+        phrase = random.choice(pre_query_phrases)
+        await tts.say(phrase)
         """Query the knowledge base for the answer to the question."""
         print(f"Querying knowledge base for question: {arguments['question']}")
         question = arguments["question"]
@@ -430,14 +441,20 @@ async def run_bot(
         kb_id = kb_name_to_id_map[arguments["rag_file_name"]]
         start = time.perf_counter()
 
+        collection = weaviate_client.collections.get(collection_name)
         answer = (
-            await weaviate_client.collections.get(collection_name).generate.near_text(
+            await collection.generate.near_text(
                 query=question,
                 limit=4,
                 grouped_task=formatting_instructions,
                 filters=Filter.by_property("knowledge_base_id").equal(kb_id),
             )
         ).generated
+
+        # in case someone passes invalid knowledgebase
+        if answer == None:
+            logger.debug("kb_id not found on weaviate!")
+            answer = "I am sorry i couldn't find anything!"
 
         end = time.perf_counter()
         print(f"Time taken: {end - start:.2f} seconds")
@@ -667,6 +684,8 @@ async def run_bot(
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
         logger.info("Client disconnected")
+        # close weaviate connection
+        await weaviate_client.close()
         await cleanup_connection(callback_call_id, context_aggregator, task, task_references)
 
     runner = PipelineRunner(handle_sigint=False)
