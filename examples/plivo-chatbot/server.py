@@ -15,7 +15,7 @@ from botocore.exceptions import ClientError
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from helpers import call_config_validator
-from rag.weaviate_script import weaviate_client
+from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from transcript_service import get_transcript_text, get_transcript_url
 
@@ -33,14 +33,16 @@ redis_client = redis.Redis.from_pool(redis_pool)
 print("Redis connection pool initialized")
 
 
-# @asynccontextmanager
-# async def lifespan(app: FastAPI):
-#     await weaviate_client.connect()
-#     yield
-#     await weaviate_client.close()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Initialize connection
+    await weaviate_client_manager.connect()
+    yield
+    # Cleanup connection
+    await weaviate_client_manager.close()
 
 
-app = FastAPI()
+app = FastAPI(lifespan=lifespan)
 ngrok_url = os.getenv("NGROK_URL")
 print("ngrok_url:", ngrok_url)
 app.add_middleware(
@@ -260,9 +262,7 @@ async def ring_call(request: Request):
                 ) as response:
                     response_text = await response.text()
                     print(
-                        f"Ringing callback Response status: {response.status}, Response body: {
-                            response_text
-                        }"
+                        f"Ringing callback Response status: {response.status}, Response body: {response_text}"
                     )
     except Exception as e:
         print("Exception occurred in updating status call back in ring_call")
@@ -338,9 +338,7 @@ async def plivo_hangup_callback(
             await delete_call_config(callback_call_id)
             transcript = get_transcript_url(callback_call_id)
             print(
-                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {
-                    call_status
-                }, {call_uuid}"
+                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_uuid}"
             )
             async with aiohttp.ClientSession() as session:
                 async with session.patch(
@@ -357,9 +355,7 @@ async def plivo_hangup_callback(
                     print("Got response for plivo_hangup_callback to backend")
                     response_text = await response.text()
                     print(
-                        f"Hangup callback Response status: {response.status}, Response body: {
-                            response_text
-                        }"
+                        f"Hangup callback Response status: {response.status}, Response body: {response_text}"
                     )
     except Exception as e:
         print("Error in hangup callback", flush=True)
@@ -487,9 +483,7 @@ async def make_call(request: Request):
         exotel_region = os.getenv("EXOTEL_REGION", "api.exotel.com")
         app_id = os.getenv("APP_ID")
         # Construct the Exotel API URL
-        exotel_api_url = f"https://{exotel_api_key}:{exotel_api_token}@{exotel_region}/v1/Accounts/{
-            exotel_sid
-        }/Calls/connect.json"
+        exotel_api_url = f"https://{exotel_api_key}:{exotel_api_token}@{exotel_region}/v1/Accounts/{exotel_sid}/Calls/connect.json"
         exotel_flow_url = f"http://my.exotel.com/{exotel_sid}/exoml/start_voice/{app_id}"
         # Prepare the payload for the Exotel API
         call_id = call_details.get("call_id")
@@ -633,9 +627,7 @@ async def exotel_hangup_callback(
             await delete_call_config(callback_call_id)
             transcript = get_transcript_url(callback_call_id)
             print(
-                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {
-                    call_status
-                }, {call_sid}"
+                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_sid}"
             )
             async with aiohttp.ClientSession() as session:
                 async with session.patch(
@@ -651,9 +643,7 @@ async def exotel_hangup_callback(
                     print("Got response for exotel_hangup_callback to backend")
                     response_text = await response.text()
                     print(
-                        f"Hangup callback Response status: {response.status}, Response body: {
-                            response_text
-                        }"
+                        f"Hangup callback Response status: {response.status}, Response body: {response_text}"
                     )
     except Exception as e:
         print("Error in hangup callback", flush=True)
