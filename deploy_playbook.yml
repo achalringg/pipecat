@@ -9,7 +9,7 @@
     shell: |
       cd dv-pipecat || { echo "Directory missing"; exit 1; }
       git fetch
-      git checkout dv0.0.56
+      git checkout dv-main
       git pull --ff-only
       rm -rf dist/
       source venv/bin/activate && python -m build

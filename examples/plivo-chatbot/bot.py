@@ -15,11 +15,12 @@ from typing import Union
 
 # Third-Party Imports
 import aiohttp
+import sentry_sdk
 from deepgram import LiveOptions
 from dotenv import load_dotenv
 
 # Local Application Imports
-from helpers import convert_tools_for_llm_provider, get_vad_params
+from helpers import convert_tools_for_llm_provider, get_hostname, get_vad_params
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
 from rag.helpers import rag_tool
@@ -62,6 +63,7 @@ from pipecat.processors.filters.stt_mute_filter import (
     STTMuteStrategy,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.processors.metrics.sentry import SentryMetrics
 from pipecat.processors.two_stage_user_idle_processor import TwoStageUserIdleProcessor
 from pipecat.processors.user_idle_processor import UserIdleProcessor
 from pipecat.serializers.exotel import ExotelFrameSerializer
@@ -89,6 +91,12 @@ from pipecat.vad.silero import SileroVADAnalyzer
 # Initialize Environment Variables
 load_dotenv(override=True)
 
+sentry_sdk.init(
+    dsn=os.getenv("SENTRY_DSN"),
+    server_name=get_hostname(),
+    environment=os.getenv("ENVIRONMENT"),
+    sample_rate=0.5,
+)
 
 logger.remove(0)
 logger.add(sys.stderr, level="DEBUG")
@@ -297,11 +305,23 @@ async def run_bot(
     )
 
     if llm_provider == "groq":  # Condition to use GroqLLMService
-        llm = GroqLLMService(api_key=os.getenv("GROQ_API_KEY"), model=llm_model)
+        llm = GroqLLMService(
+            api_key=os.getenv("GROQ_API_KEY"),
+            model=llm_model,
+            metrics=SentryMetrics(),
+        )
     elif llm_provider == "google":
-        llm = GoogleLLMService(api_key=os.getenv("GEMINI_API_KEY"), model=llm_model)
+        llm = GoogleLLMService(
+            api_key=os.getenv("GEMINI_API_KEY"),
+            model=llm_model,
+            metrics=SentryMetrics(),
+        )
     else:  # Default to OpenAILLMService if llm_provider is not groq
-        llm = OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"), model=llm_model)
+        llm = OpenAILLMService(
+            api_key=os.getenv("OPENAI_API_KEY"),
+            model=llm_model,
+            metrics=SentryMetrics(),
+        )
 
     # In the run_bot function, before defining end_call_function
     task_references = []
@@ -496,6 +516,7 @@ async def run_bot(
         stt = DeepgramSTTService(
             api_key=os.getenv("DEEPGRAM_API_KEY"),
             live_options=live_options,
+            metrics=SentryMetrics(),
         )
     elif stt_provider == "google":
         logger.debug("Google STT initilaising")
@@ -507,6 +528,7 @@ async def run_bot(
             ),
             credentials_path="creds.json",  # your service account JSON file,
             location="us",
+            metrics=SentryMetrics(),
         )
         logger.debug("Google STT initiaised")
     elif stt_provider == "azure":
@@ -514,11 +536,16 @@ async def run_bot(
             api_key=os.getenv("AZURE_SPEECH_API_KEY"),
             region=os.getenv("AZURE_SPEECH_REGION"),
             language=Language(language),
+            metrics=SentryMetrics(),
             # multi_lingual=[Language(language), Language.EN_IN],
         )
     elif stt_provider == "gladia":
         params = GladiaSTTService.InputParams(language=Language(language))
-        stt = GladiaSTTService(api_key=os.getenv("GLADIA_API_KEY"), params=params)
+        stt = GladiaSTTService(
+            api_key=os.getenv("GLADIA_API_KEY"),
+            params=params,
+            metrics=SentryMetrics(),
+        )
 
     if tts_provider == "azure":
         input_params = AzureTTSService.InputParams(language=Language(language))
@@ -527,6 +554,7 @@ async def run_bot(
             region=os.getenv("AZURE_SPEECH_REGION"),
             voice=tts_voice,
             params=input_params,
+            metrics=SentryMetrics(),
         )
     elif tts_provider == "elevenlabs":
         # eleven_turbo_v2_5 / eleven_multilingual_v2
@@ -538,16 +566,21 @@ async def run_bot(
             params=input_params,
             model=tts_model,
             sample_rate=16000,
+            metrics=SentryMetrics(),
         )
     elif tts_provider == "google":
         input_params = GoogleTTSService.InputParams(language=Language(language))
         tts = GoogleTTSService(
-            credentials_path="creds.json", voice_id=tts_voice, params=input_params
+            credentials_path="creds.json",
+            voice_id=tts_voice,
+            params=input_params,
+            metrics=SentryMetrics(),
         )
     elif tts_provider == "deepgram":
         tts = DeepgramTTSService(
             api_key=os.getenv("DEEPGRAM_API_KEY"),
             voice=tts_voice,
+            metrics=SentryMetrics(),
         )
     else:
         input_params = CartesiaTTSService.InputParams(language=Language(language))
@@ -558,6 +591,7 @@ async def run_bot(
                 voice_id=tts_voice,
                 params=input_params,
                 model=tts_model,
+                metrics=SentryMetrics(),
             )
         else:
             tts = CartesiaTTSService(
@@ -565,6 +599,7 @@ async def run_bot(
                 voice_id=tts_voice,
                 params=input_params,
                 model=tts_model,
+                metrics=SentryMetrics(),
             )
 
     messages = [

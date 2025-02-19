@@ -1,6 +1,9 @@
+import socket
+
 from fastapi import HTTPException
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
+
 from pipecat.audio.vad.vad_analyzer import VADParams
 
 
@@ -60,3 +63,10 @@ def convert_tools_for_llm_provider(tools, llm_provider):
             )
             for tool in tools
         ]
+
+
+import socket  # Still needed for error handling
+
+
+def get_hostname():
+    return socket.gethostname()

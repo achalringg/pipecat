@@ -42,6 +42,7 @@ try:
         SpeechRecognizer,
         SpeechSynthesisOutputFormat,
         SpeechSynthesizer,
+        PhraseListGrammar,
     )
     from azure.cognitiveservices.speech.audio import (
         AudioStreamFormat,
@@ -695,6 +696,7 @@ class AzureSTTService(STTService):
         self._speech_recognizer = SpeechRecognizer(
             speech_config=self._speech_config, audio_config=audio_config
         )
+        # phrase_list_grammar = .PhraseListGrammar.from_recognizer(self._speech_recognizer)
         self._speech_recognizer.recognized.connect(self._on_handle_recognized)
         self._speech_recognizer.start_continuous_recognition_async()
 
