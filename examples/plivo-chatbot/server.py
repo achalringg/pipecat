@@ -121,6 +121,38 @@ async def delete_call_config(call_id: str):
         print(f"Error deleting call config for call_id {call_id}: {e}")
 
 
+@app.post("/inbound_call")
+async def make_inbound_call(request: Request):
+    try:
+        request_body = await request.body()
+        body_str = request_body.decode("utf-8")
+        parsed_params = parse_qs(body_str)
+        from_number = parsed_params.get("From", [None])[0]
+        to_number = parsed_params.get("To", [None])[0]
+
+        url = f"{os.getenv('PLIVO_AUTH_ID')}/calling/inbound"
+
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                url,
+                json={
+                    "from_number": from_number,
+                    "to_number": to_number,
+                },
+            ) as response:
+                response_data = await response.json()
+                print(
+                    f"Ringing callback Response status: {response.status}, Response body: {response_data}"
+                )
+
+    except HTTPException as e:
+        print(f"Exception occurred in make_inbound_call: {e}")
+        raise e  # Re-raise the HTTPException to send the same status code and message
+    except Exception as e:
+        print(f"Exception occurred in make_inbound_call: {e}")
+        raise HTTPException(status_code=500, detail="Internal Server Error")
+
+
 @app.post("/call")
 async def make_call(request: Request):
     try:
