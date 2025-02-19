@@ -42,7 +42,7 @@ async def lifespan(app: FastAPI):
     await weaviate_client_manager.close()
 
 
-app = FastAPI()
+app = FastAPI(lifespan=lifespan)
 ngrok_url = os.getenv("NGROK_URL")
 print("ngrok_url:", ngrok_url)
 app.add_middleware(
