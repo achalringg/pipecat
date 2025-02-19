@@ -23,7 +23,7 @@ from helpers import convert_tools_for_llm_provider, get_vad_params
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
 from rag.helpers import rag_tool
-from rag.weaviate_script import weaviate_client
+from rag.weaviate_client import weaviate_client_manager
 from starlette.websockets import WebSocket, WebSocketState
 from transcript_service import store_transcript
 from weaviate.classes.query import Filter
@@ -264,7 +264,7 @@ async def run_bot(
         if call_config.get("use_rag", False):
             prompt += "\nTo retrieve information using the knowledgebase invoke the function query_knowledge_base with user query and the name of the knowledgebase."
             # connect to weaviate
-            await weaviate_client.connect()
+            # await weaviate_client_manager.get_client().connect()
 
         language = call_config.get("language", language)
         stt_provider = call_config.get("stt_provider", stt_provider)
@@ -445,7 +445,7 @@ async def run_bot(
         kb_id = kb_name_to_id_map[arguments["rag_file_name"]]
         start = time.perf_counter()
 
-        collection = weaviate_client.collections.get(collection_name)
+        collection = weaviate_client_manager.get_client().collections.get(collection_name)
         answer = (
             await collection.generate.near_text(
                 query=question,
@@ -695,8 +695,8 @@ async def run_bot(
     async def on_client_disconnected(transport, client):
         logger.info("Client disconnected")
         # close weaviate connection
-        if call_config.get("use_rag", False):
-            await weaviate_client.close()
+        # if call_config.get("use_rag", False):
+        #     await weaviate_client.close()
         await cleanup_connection(callback_call_id, context_aggregator, task, task_references)
 
     runner = PipelineRunner(handle_sigint=False)

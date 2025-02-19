@@ -15,6 +15,7 @@ from botocore.exceptions import ClientError
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from helpers import call_config_validator
+from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from transcript_service import get_transcript_text, get_transcript_url
 
@@ -32,14 +33,16 @@ redis_client = redis.Redis.from_pool(redis_pool)
 print("Redis connection pool initialized")
 
 
-# @asynccontextmanager
-# async def lifespan(app: FastAPI):
-#     await weaviate_client.connect()
-#     yield
-#     await weaviate_client.close()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Initialize connection
+    await weaviate_client_manager.connect()
+    yield
+    # Cleanup connection
+    await weaviate_client_manager.close()
 
 
-app = FastAPI()
+app = FastAPI(lifespan=lifespan)
 ngrok_url = os.getenv("NGROK_URL")
 print("ngrok_url:", ngrok_url)
 app.add_middleware(
