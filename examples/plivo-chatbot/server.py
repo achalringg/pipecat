@@ -127,6 +127,7 @@ async def delete_call_config(call_id: str):
 async def make_call(request: Request):
     try:
         call_details = await request.json()
+        print(f"make_call request body:{call_details}")
         call_config_validator(call_details.get("call_config"))
         plivo_client = plivo.RestClient(os.getenv("PLIVO_AUTH_ID"), os.getenv("PLIVO_AUTH_TOKEN"))
         update_call_status_url = call_details.get("update_call_status_url")
@@ -190,11 +191,8 @@ async def start_call(
     encoded_call_id = urllib.parse.quote(callback_call_id)
     wss_ngrok_url += f"?callback_call_id={encoded_call_id}"
     print(f"encoded wss_ngrok_url: {wss_ngrok_url}")
-    formated_xml = (
-        open("templates/streams.xml")
-        .read()
-        .format(ngrok_url=wss_ngrok_url, max_call_length=max_call_length)
-    )
+    with open("templates/streams.xml") as f:
+        formated_xml = f.read().format(ngrok_url=wss_ngrok_url, max_call_length=max_call_length)
     # get_call_config_url.format(callback_call_id)
     return HTMLResponse(formated_xml, media_type="application/xml")
 
