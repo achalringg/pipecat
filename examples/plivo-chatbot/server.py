@@ -33,16 +33,16 @@ redis_client = redis.Redis.from_pool(redis_pool)
 print("Redis connection pool initialized")
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Initialize connection
-    await weaviate_client_manager.connect()
-    yield
-    # Cleanup connection
-    await weaviate_client_manager.close()
+# @asynccontextmanager
+# async def lifespan(app: FastAPI):
+#     # Initialize connection
+#     await weaviate_client_manager.connect()
+#     yield
+#     # Cleanup connection
+#     await weaviate_client_manager.close()
 
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI()
 ngrok_url = os.getenv("NGROK_URL")
 print("ngrok_url:", ngrok_url)
 app.add_middleware(
