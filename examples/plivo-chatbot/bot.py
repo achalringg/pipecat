@@ -24,7 +24,7 @@ from helpers import convert_tools_for_llm_provider, get_hostname, get_vad_params
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
 from rag.helpers import rag_tool
-from rag.weaviate_script import weaviate_client
+from rag.weaviate_script import get_weaviate_client
 from starlette.websockets import WebSocket, WebSocketState
 from transcript_service import store_transcript
 from weaviate.classes.query import Filter
@@ -230,8 +230,6 @@ class BotSpeakingFrameMonitor(FrameProcessor):
 async def run_bot(
     websocket_client: WebSocket, call_id, stream_id, callback_call_id, call_config=None
 ):
-    # connect to weaviate
-    await weaviate_client.connect()
     # Default configurations
     llm_model = "gpt-4o-mini"
     llm_provider = "openai"  # Added llm_provider to config Groq
@@ -242,6 +240,7 @@ async def run_bot(
     prompt = "You are a helpful LLM in an audio call. Your goal is to demonstrate your capabilities in a succinct way. Your output will be converted to audio so don't include special characters in your answers. Respond to what the user said in a creative and helpful way. When you feel the conversation has reached a natural conclusion, you can use the end_call function to end the call."
     stt_provider = "azure"
     mute_during_intro = False
+    mute_while_bot_speaking = False
     advanced_vad = True
     telephony_provider = "plivo"
     collection_name = os.getenv("WEAVIATE_COLLECTION_NAME")
@@ -272,10 +271,16 @@ async def run_bot(
 
         if call_config.get("use_rag", False):
             prompt += "\nTo retrieve information using the knowledgebase invoke the function query_knowledge_base with user query and the name of the knowledgebase."
+            # connect to weaviate
+            weaviate_client = get_weaviate_client()
+            await weaviate_client.connect()
 
         language = call_config.get("language", language)
         stt_provider = call_config.get("stt_provider", stt_provider)
         mute_during_intro = call_config.get("mute_during_intro", mute_during_intro)
+        mute_while_bot_speaking = call_config.get(
+            "mute_while_bot_speaking", mute_while_bot_speaking
+        )
         idle_timeout_warning = call_config.get("idle_timeout_warning", idle_timeout_warning)
         idle_timeout_end = call_config.get("idle_timeout_end", idle_timeout_end)
         if language.lower() == "hi-in":
@@ -674,11 +679,17 @@ async def run_bot(
         transport.input(),  # Websocket input from client
     ]
 
-    if mute_during_intro:
+    if mute_during_intro or mute_while_bot_speaking:
         # Mute during first speech only
-        stt_mute_filter_config = STTMuteConfig(
-            strategies={STTMuteStrategy.MUTE_UNTIL_FIRST_BOT_COMPLETE}
-        )
+        mute_strategy = set()
+        if mute_during_intro:
+            mute_strategy.add(STTMuteStrategy.MUTE_UNTIL_FIRST_BOT_COMPLETE)
+        if mute_while_bot_speaking:
+            mute_strategy.add(STTMuteStrategy.ALWAYS)
+        stt_mute_filter_config = STTMuteConfig(strategies=mute_strategy)
+        # stt_mute_filter_config = STTMuteConfig(
+        #     strategies={STTMuteStrategy.MUTE_UNTIL_FIRST_BOT_COMPLETE}
+        # )
         stt_mute_filter = STTMuteFilter(stt_service=stt, config=stt_mute_filter_config)
         # Add stt_mute_filter if mute_during_intro is True
         pipeline_steps.append(stt_mute_filter)
@@ -720,7 +731,8 @@ async def run_bot(
     async def on_client_disconnected(transport, client):
         logger.info("Client disconnected")
         # close weaviate connection
-        await weaviate_client.close()
+        if call_config.get("use_rag", False):
+            await weaviate_client.close()
         await cleanup_connection(callback_call_id, context_aggregator, task, task_references)
 
     runner = PipelineRunner(handle_sigint=False)

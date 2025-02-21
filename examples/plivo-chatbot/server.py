@@ -15,7 +15,7 @@ from botocore.exceptions import ClientError
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from helpers import call_config_validator
-from rag.weaviate_script import weaviate_client
+from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from transcript_service import get_transcript_text, get_transcript_url
 
@@ -35,9 +35,11 @@ print("Redis connection pool initialized")
 
 # @asynccontextmanager
 # async def lifespan(app: FastAPI):
-#     await weaviate_client.connect()
+#     # Initialize connection
+#     await weaviate_client_manager.connect()
 #     yield
-#     await weaviate_client.close()
+#     # Cleanup connection
+#     await weaviate_client_manager.close()
 
 
 app = FastAPI()
@@ -121,10 +123,106 @@ async def delete_call_config(call_id: str):
         print(f"Error deleting call config for call_id {call_id}: {e}")
 
 
+@app.post("/inbound_plivo_hangup")
+async def inbound_plivo_hangup_callback(request: Request):
+    try:
+        request_body = await request.body()
+        body_str = request_body.decode("utf-8")
+        parsed_params = parse_qs(body_str)
+        call_sid = parsed_params.get("CallUUID", [None])[0]
+        url = f"{os.getenv('CALLING_BACKEND_URL')}/calling/inbound/status"
+
+        call_status = parsed_params.get("CallStatus", [None])[0]
+        call_sub_status = parsed_params.get("HangupCauseName", [None])[0]
+        if call_sub_status and "XML" in call_sub_status:
+            call_sub_status = "Normal Hangup"
+
+        # Delete call config using helper function
+        await delete_call_config(call_sid)
+        transcript = get_transcript_url(call_sid)
+        print(f"Status update payload: url {url}; callback_call_id {call_sid}, {call_status}")
+        async with aiohttp.ClientSession() as session:
+            async with session.patch(
+                url,
+                json={
+                    "call_sid": call_sid,
+                    "status": call_status,
+                    "sub_status": call_sub_status,
+                    "call_provider": "plivo",
+                    "transcript": transcript,
+                },
+            ) as response:
+                print("Got response for plivo_hangup_callback to backend")
+                response_text = await response.text()
+                print(
+                    f"Hangup callback Response status: {response.status}, Response body: {response_text}"
+                )
+        print("")
+    except HTTPException as e:
+        print(f"Exception occurred in inbound_plivo_hangup_callback: {e}")
+        raise e  # Re-raise the HTTPException to send the same status code and message
+    except Exception as e:
+        print(f"Exception occurred in inbound_plivo_hangup_callback: {e}")
+        raise HTTPException(status_code=500, detail="Internal Server Error")
+
+
+@app.post("/inbound_call")
+async def make_plivo_inbound_call(request: Request):
+    try:
+        request_body = await request.body()
+        body_str = request_body.decode("utf-8")
+        parsed_params = parse_qs(body_str)
+        from_number = parsed_params.get("From", [None])[0]
+        to_number = parsed_params.get("To", [None])[0]
+        call_sid = parsed_params.get("CallUUID", [None])[0]
+
+        url = f"{os.getenv('CALLING_BACKEND_URL')}/calling/inbound"
+
+        print("data", from_number, to_number, call_sid)
+
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                url,
+                json={"from_number": from_number, "to_number": to_number, "call_sid": call_sid},
+            ) as response:
+                call_details = await response.json()
+                print(
+                    f"Ringing callback Response status: {response.status}, Response body: {call_details}"
+                )
+
+        call_config_validator(call_details.get("call_config"))
+        max_call_length = call_details.get("call_config").get("max_call_length", 240)
+        encoded_call_sid = urllib.parse.quote(call_sid)
+
+        # Using call_sid instead of call_id because the hangup url doesn't send call_id
+        await set_call_config(call_sid, call_details.get("call_config"))
+
+        wss_ngrok_url = ngrok_url.replace("https:", "wss:") + "/ws"
+        if not max_call_length:
+            # Note this case would arise only if the user passes 0 in the  max_call_length in the call_config.
+            max_call_length = 240
+
+        wss_ngrok_url += f"?callback_call_id={encoded_call_sid}"
+        print(f"encoded wss_ngrok_url: {wss_ngrok_url}")
+        with open("templates/streams.xml") as f:
+            formated_xml = f.read().format(ngrok_url=wss_ngrok_url, max_call_length=max_call_length)
+
+        # get_call_config_url.format(callback_call_id)
+        return HTMLResponse(formated_xml, media_type="application/xml")
+
+    except HTTPException as e:
+        print(f"Exception occurred in make_inbound_call: {e}")
+        raise e  # Re-raise the HTTPException to send the same status code and message
+    except Exception as e:
+        print(f"Exception occurred in make_inbound_call: {e}")
+        raise HTTPException(status_code=500, detail="Internal Server Error")
+
+
 @app.post("/call")
 async def make_call(request: Request):
     try:
         call_details = await request.json()
+        print(f"make_call request body:{call_details}")
         call_config_validator(call_details.get("call_config"))
         plivo_client = plivo.RestClient(os.getenv("PLIVO_AUTH_ID"), os.getenv("PLIVO_AUTH_TOKEN"))
         update_call_status_url = call_details.get("update_call_status_url")
@@ -188,11 +286,8 @@ async def start_call(
     encoded_call_id = urllib.parse.quote(callback_call_id)
     wss_ngrok_url += f"?callback_call_id={encoded_call_id}"
     print(f"encoded wss_ngrok_url: {wss_ngrok_url}")
-    formated_xml = (
-        open("templates/streams.xml")
-        .read()
-        .format(ngrok_url=wss_ngrok_url, max_call_length=max_call_length)
-    )
+    with open("templates/streams.xml") as f:
+        formated_xml = f.read().format(ngrok_url=wss_ngrok_url, max_call_length=max_call_length)
     # get_call_config_url.format(callback_call_id)
     return HTMLResponse(formated_xml, media_type="application/xml")
 
@@ -228,9 +323,7 @@ async def ring_call(request: Request):
                 ) as response:
                     response_text = await response.text()
                     print(
-                        f"Ringing callback Response status: {response.status}, Response body: {
-                            response_text
-                        }"
+                        f"Ringing callback Response status: {response.status}, Response body: {response_text}"
                     )
     except Exception as e:
         print("Exception occurred in updating status call back in ring_call")
@@ -306,9 +399,7 @@ async def plivo_hangup_callback(
             await delete_call_config(callback_call_id)
             transcript = get_transcript_url(callback_call_id)
             print(
-                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {
-                    call_status
-                }, {call_uuid}"
+                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_uuid}"
             )
             async with aiohttp.ClientSession() as session:
                 async with session.patch(
@@ -325,9 +416,7 @@ async def plivo_hangup_callback(
                     print("Got response for plivo_hangup_callback to backend")
                     response_text = await response.text()
                     print(
-                        f"Hangup callback Response status: {response.status}, Response body: {
-                            response_text
-                        }"
+                        f"Hangup callback Response status: {response.status}, Response body: {response_text}"
                     )
     except Exception as e:
         print("Error in hangup callback", flush=True)
@@ -455,9 +544,7 @@ async def make_call(request: Request):
         exotel_region = os.getenv("EXOTEL_REGION", "api.exotel.com")
         app_id = os.getenv("APP_ID")
         # Construct the Exotel API URL
-        exotel_api_url = f"https://{exotel_api_key}:{exotel_api_token}@{exotel_region}/v1/Accounts/{
-            exotel_sid
-        }/Calls/connect.json"
+        exotel_api_url = f"https://{exotel_api_key}:{exotel_api_token}@{exotel_region}/v1/Accounts/{exotel_sid}/Calls/connect.json"
         exotel_flow_url = f"http://my.exotel.com/{exotel_sid}/exoml/start_voice/{app_id}"
         # Prepare the payload for the Exotel API
         call_id = call_details.get("call_id")
@@ -601,9 +688,7 @@ async def exotel_hangup_callback(
             await delete_call_config(callback_call_id)
             transcript = get_transcript_url(callback_call_id)
             print(
-                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {
-                    call_status
-                }, {call_sid}"
+                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_sid}"
             )
             async with aiohttp.ClientSession() as session:
                 async with session.patch(
@@ -619,9 +704,7 @@ async def exotel_hangup_callback(
                     print("Got response for exotel_hangup_callback to backend")
                     response_text = await response.text()
                     print(
-                        f"Hangup callback Response status: {response.status}, Response body: {
-                            response_text
-                        }"
+                        f"Hangup callback Response status: {response.status}, Response body: {response_text}"
                     )
     except Exception as e:
         print("Error in hangup callback", flush=True)
