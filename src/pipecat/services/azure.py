@@ -19,12 +19,14 @@ from pipecat.frames.frames import (
     ErrorFrame,
     Frame,
     StartFrame,
+    StartInterruptionFrame,
     TranscriptionFrame,
     TTSAudioRawFrame,
     TTSStartedFrame,
     TTSStoppedFrame,
     URLImageRawFrame,
 )
+from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.ai_services import ImageGenService, STTService, TTSService
 from pipecat.services.openai import (
     OpenAILLMService,
@@ -36,6 +38,7 @@ from pipecat.utils.time import time_now_iso8601
 try:
     from azure.cognitiveservices.speech import (
         CancellationReason,
+        PhraseListGrammar,
         ResultReason,
         ServicePropertyChannel,
         SpeechConfig,
@@ -532,6 +535,7 @@ class AzureTTSService(AzureBaseTTSService):
         self._speech_config = None
         self._speech_synthesizer = None
         self._audio_queue = asyncio.Queue()
+        self._clear_audio = False
 
     async def start(self, frame: StartFrame):
         await super().start(frame)
@@ -573,6 +577,27 @@ class AzureTTSService(AzureBaseTTSService):
         logger.error(f"Speech synthesis canceled: {evt.result.cancellation_details.reason}")
         self._audio_queue.put_nowait(None)
 
+    async def clear_azure_audio(self):
+        """Flushes the current audio synthesis, stopping any ongoing generation and clearing buffered audio."""
+        logger.debug("Flushing audio")
+        self._clear_audio = True
+        if self._speech_synthesizer is not None:
+            self._speech_synthesizer.stop_speaking_async()
+        # Clear the audio queue to discard any pending chunks
+        while not self._audio_queue.empty():
+            try:
+                self._audio_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+        # Ensure the current TTS loop exits by sending a termination signal
+        self._audio_queue.put_nowait(None)
+        self._clear_audio = False
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, StartInterruptionFrame):
+            await self.clear_azure_audio()
+
     async def run_tts(self, text: str) -> AsyncGenerator[Frame, None]:
         logger.debug(f"Generating TTS: [{text}]")
 
@@ -593,6 +618,8 @@ class AzureTTSService(AzureBaseTTSService):
 
                 # Stream audio chunks as they arrive
                 while True:
+                    if self._clear_audio:
+                        break
                     chunk = await self._audio_queue.get()
                     if chunk is None:  # End of stream
                         break
@@ -695,6 +722,7 @@ class AzureSTTService(STTService):
         self._speech_recognizer = SpeechRecognizer(
             speech_config=self._speech_config, audio_config=audio_config
         )
+        # phrase_list_grammar = .PhraseListGrammar.from_recognizer(self._speech_recognizer)
         self._speech_recognizer.recognized.connect(self._on_handle_recognized)
         self._speech_recognizer.start_continuous_recognition_async()
 

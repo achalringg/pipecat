@@ -279,6 +279,7 @@ class ElevenLabsTTSService(WordTTSService, WebsocketService):
         await self._disconnect()
 
     async def flush_audio(self):
+        logger.debug("Flushing audio")
         if self._websocket:
             msg = {"text": " ", "flush": True}
             await self._websocket.send(json.dumps(msg))
