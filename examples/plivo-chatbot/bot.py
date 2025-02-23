@@ -11,15 +11,15 @@ import os
 import random
 import sys
 import time
-from typing import Union
+from typing import List, Union
 
 # Third-Party Imports
 import aiohttp
+import google.ai.generativelanguage as glm
+import sentry_sdk
 from deepgram import LiveOptions
 from dotenv import load_dotenv
-
-# Local Application Imports
-from helpers import convert_tools_for_llm_provider, get_vad_params
+from helpers import convert_tools_for_llm_provider, get_hostname, get_vad_params
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
 from rag.helpers import rag_tool
@@ -41,6 +41,8 @@ from pipecat.frames.frames import (
     Frame,
     LLMMessagesFrame,
     TextFrame,
+    TranscriptionMessage,
+    TranscriptionUpdateFrame,
     TTSSpeakFrame,
     VADParamsUpdateFrame,
 )
@@ -62,6 +64,10 @@ from pipecat.processors.filters.stt_mute_filter import (
     STTMuteStrategy,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.processors.metrics.sentry import SentryMetrics
+
+# Local Application Imports
+from pipecat.processors.transcript_processor import TranscriptProcessor
 from pipecat.processors.two_stage_user_idle_processor import TwoStageUserIdleProcessor
 from pipecat.processors.user_idle_processor import UserIdleProcessor
 from pipecat.serializers.exotel import ExotelFrameSerializer
@@ -86,9 +92,45 @@ from pipecat.transports.network.fastapi_websocket import (
 )
 from pipecat.vad.silero import SileroVADAnalyzer
 
+
+class TranscriptHandler:
+    """Handles real-time transcript processing and output.
+
+    Maintains a list of conversation messages and outputs them to a log
+    as they are received. Each message includes its timestamp and role.
+
+    Attributes:
+        messages: List of all processed transcript messages
+    """
+
+    def __init__(self):
+        """Initialize handler with log output."""
+        self.messages: List[TranscriptionMessage] = []
+
+    async def on_transcript_update(
+        self, processor: TranscriptProcessor, frame: TranscriptionUpdateFrame
+    ):
+        """Handle new transcript messages.
+
+        Args:
+            processor: The TranscriptProcessor that emitted the update
+            frame: TranscriptionUpdateFrame containing new messages
+        """
+        logger.debug(f"Received transcript update with {len(frame.messages)} new messages")
+
+        for msg in frame.messages:
+            self.messages.append(msg)
+
+
 # Initialize Environment Variables
 load_dotenv(override=True)
 
+# sentry_sdk.init(
+#     dsn=os.getenv("SENTRY_DSN"),
+#     server_name=get_hostname(),
+#     environment=os.getenv("ENVIRONMENT"),
+#     sample_rate=0.5,
+# )
 
 logger.remove(0)
 logger.add(sys.stderr, level="DEBUG")
@@ -134,12 +176,13 @@ def get_telephony_serialiser(provider, stream_id):
         return ExotelFrameSerializer(stream_sid=stream_id)
 
 
-async def cleanup_connection(callback_call_id, context_aggregator, task, task_references):
+async def cleanup_connection(
+    callback_call_id, transcript_handler: TranscriptHandler, task, task_references
+):
     logger.info("Performing connection cleanup")
-    history = context_aggregator.assistant().context.get_messages_for_persistent_storage()
+    history = [{"role": msg.role, "content": msg.content} for msg in transcript_handler.messages]
     await store_transcript(callback_call_id, history)
     logger.debug("Stored transcript")
-    # await task.queue_frames([EndFrame()])
     # await task.queue_frame(CancelFrame())
     await task.cancel()
     for t in task_references:
@@ -287,6 +330,10 @@ async def run_bot(
         final_message_done_event, vad_params_bot_silent, vad_params_speaking
     )
 
+    # Create transcript processor and handler
+    transcript = TranscriptProcessor()
+    transcript_handler = TranscriptHandler()
+
     transport = FastAPIWebsocketTransport(
         websocket=websocket_client,
         params=FastAPIWebsocketParams(
@@ -302,11 +349,21 @@ async def run_bot(
     )
 
     if llm_provider == "groq":  # Condition to use GroqLLMService
-        llm = GroqLLMService(api_key=os.getenv("GROQ_API_KEY"), model=llm_model)
+        llm = GroqLLMService(
+            api_key=os.getenv("GROQ_API_KEY"),
+            model=llm_model,
+            metrics=SentryMetrics(),
+        )
     elif llm_provider == "google":
-        llm = GoogleLLMService(api_key=os.getenv("GEMINI_API_KEY"), model=llm_model)
+        llm = GoogleLLMService(
+            api_key=os.getenv("GEMINI_API_KEY"), model=llm_model, system_instruction=prompt
+        )
     else:  # Default to OpenAILLMService if llm_provider is not groq
-        llm = OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"), model=llm_model)
+        llm = OpenAILLMService(
+            api_key=os.getenv("OPENAI_API_KEY"),
+            model=llm_model,
+            # metrics=SentryMetrics(),
+        )
 
     # In the run_bot function, before defining end_call_function
     task_references = []
@@ -319,7 +376,7 @@ async def run_bot(
 
         # Set the flag to start monitoring
         bot_speaking_frame_monitor.waiting_for_final_message = True
-        bot_speaking_frame_monitor.last_frame_time = asyncio.get_event_loop().time()
+        bot_speaking_frame_monitor.last_frame_time = None
 
         # Start monitoring for BotSpeakingFrame inactivity
         async def wait_for_bot_speaking_inactivity():
@@ -501,6 +558,7 @@ async def run_bot(
         stt = DeepgramSTTService(
             api_key=os.getenv("DEEPGRAM_API_KEY"),
             live_options=live_options,
+            # metrics=SentryMetrics(),
         )
     elif stt_provider == "google":
         logger.debug("Google STT initilaising")
@@ -512,6 +570,7 @@ async def run_bot(
             ),
             credentials_path="creds.json",  # your service account JSON file,
             location="us",
+            # metrics=SentryMetrics(),
         )
         logger.debug("Google STT initiaised")
     elif stt_provider == "azure":
@@ -519,11 +578,16 @@ async def run_bot(
             api_key=os.getenv("AZURE_SPEECH_API_KEY"),
             region=os.getenv("AZURE_SPEECH_REGION"),
             language=Language(language),
+            # metrics=SentryMetrics(),
             # multi_lingual=[Language(language), Language.EN_IN],
         )
     elif stt_provider == "gladia":
         params = GladiaSTTService.InputParams(language=Language(language))
-        stt = GladiaSTTService(api_key=os.getenv("GLADIA_API_KEY"), params=params)
+        stt = GladiaSTTService(
+            api_key=os.getenv("GLADIA_API_KEY"),
+            params=params,
+            metrics=SentryMetrics(),
+        )
 
     if tts_provider == "azure":
         input_params = AzureTTSService.InputParams(language=Language(language))
@@ -532,6 +596,7 @@ async def run_bot(
             region=os.getenv("AZURE_SPEECH_REGION"),
             voice=tts_voice,
             params=input_params,
+            # metrics=SentryMetrics(),
         )
     elif tts_provider == "elevenlabs":
         # eleven_turbo_v2_5 / eleven_multilingual_v2
@@ -543,16 +608,21 @@ async def run_bot(
             params=input_params,
             model=tts_model,
             sample_rate=16000,
+            # metrics=SentryMetrics(),
         )
     elif tts_provider == "google":
         input_params = GoogleTTSService.InputParams(language=Language(language))
         tts = GoogleTTSService(
-            credentials_path="creds.json", voice_id=tts_voice, params=input_params
+            credentials_path="creds.json",
+            voice_id=tts_voice,
+            params=input_params,
+            metrics=SentryMetrics(),
         )
     elif tts_provider == "deepgram":
         tts = DeepgramTTSService(
             api_key=os.getenv("DEEPGRAM_API_KEY"),
             voice=tts_voice,
+            metrics=SentryMetrics(),
         )
     else:
         input_params = CartesiaTTSService.InputParams(language=Language(language))
@@ -563,6 +633,7 @@ async def run_bot(
                 voice_id=tts_voice,
                 params=input_params,
                 model=tts_model,
+                metrics=SentryMetrics(),
             )
         else:
             tts = CartesiaTTSService(
@@ -570,6 +641,7 @@ async def run_bot(
                 voice_id=tts_voice,
                 params=input_params,
                 model=tts_model,
+                metrics=SentryMetrics(),
             )
 
     messages = [
@@ -594,9 +666,12 @@ async def run_bot(
                 "role": "system",
                 "content": "The user has been quiet. Politely and briefly ask if they're still there.",
             }
-        context.add_message(message)
+
         if llm_provider == "google":
-            await llm.queue_frame(OpenAILLMContextFrame(context), FrameDirection.DOWNSTREAM)
+            google_message = glm.Content(role="user", parts=[glm.Part(text=message["content"])])
+            context.add_message(google_message)
+            # await llm.queue_frame(OpenAILLMContextFrame(context), FrameDirection.DOWNSTREAM)
+            await user_idle.push_frame(LLMMessagesFrame(context.messages))
 
             # await user_idle.push_frame(
             #     LLMMessagesFrame(
@@ -604,6 +679,7 @@ async def run_bot(
             #     )
             # )
         else:
+            context.add_message(message)
             await user_idle.push_frame(LLMMessagesFrame(context.messages))
 
     async def end_callback(idle_processor: Union[UserIdleProcessor, TwoStageUserIdleProcessor]):
@@ -634,7 +710,12 @@ async def run_bot(
             end_callback=end_callback,
         )
 
-    context = OpenAILLMContext(messages, tools)
+    if llm_provider == "google":
+        context = OpenAILLMContext(messages, tools)
+        context = GoogleLLMContext.upgrade_to_google(context)
+    else:
+        context = OpenAILLMContext(messages, tools)
+
     # Add call_id and stream_id to context for end_call function
     context.call_id = call_id
     context.stream_id = stream_id
@@ -662,12 +743,14 @@ async def run_bot(
     pipeline_steps.extend(
         [
             stt,  # Speech-To-Text
+            transcript.user(),
             user_idle,
             context_aggregator.user(),
             llm,  # LLM
             tts,  # Text-To-Speech
             bot_speaking_frame_monitor,  # Add BotSpeakingFrameMonitor here
             transport.output(),  # Websocket output to client
+            transcript.assistant(),
             context_aggregator.assistant(),
         ]
     )
@@ -692,13 +775,18 @@ async def run_bot(
         # messages.append({"role": "system", "content": "Please introduce yourself to the user."})
         # await task.queue_frames([LLMMessagesFrame(messages)])
 
+    # Register event handler for transcript updates
+    @transcript.event_handler("on_transcript_update")
+    async def on_transcript_update(processor, frame):
+        await transcript_handler.on_transcript_update(processor, frame)
+
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
         logger.info("Client disconnected")
         # close weaviate connection
         if call_config.get("use_rag", False):
             await weaviate_client.close()
-        await cleanup_connection(callback_call_id, context_aggregator, task, task_references)
+        await cleanup_connection(callback_call_id, transcript_handler, task, task_references)
 
     runner = PipelineRunner(handle_sigint=False)
 
