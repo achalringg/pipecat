@@ -65,8 +65,5 @@ def convert_tools_for_llm_provider(tools, llm_provider):
         ]
 
 
-import socket  # Still needed for error handling
-
-
 def get_hostname():
     return socket.gethostname()

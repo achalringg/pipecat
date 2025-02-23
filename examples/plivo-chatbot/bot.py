@@ -125,12 +125,12 @@ class TranscriptHandler:
 # Initialize Environment Variables
 load_dotenv(override=True)
 
-sentry_sdk.init(
-    dsn=os.getenv("SENTRY_DSN"),
-    server_name=get_hostname(),
-    environment=os.getenv("ENVIRONMENT"),
-    sample_rate=0.5,
-)
+# sentry_sdk.init(
+#     dsn=os.getenv("SENTRY_DSN"),
+#     server_name=get_hostname(),
+#     environment=os.getenv("ENVIRONMENT"),
+#     sample_rate=0.5,
+# )
 
 logger.remove(0)
 logger.add(sys.stderr, level="DEBUG")
@@ -362,7 +362,7 @@ async def run_bot(
         llm = OpenAILLMService(
             api_key=os.getenv("OPENAI_API_KEY"),
             model=llm_model,
-            metrics=SentryMetrics(),
+            # metrics=SentryMetrics(),
         )
 
     # In the run_bot function, before defining end_call_function
@@ -558,7 +558,7 @@ async def run_bot(
         stt = DeepgramSTTService(
             api_key=os.getenv("DEEPGRAM_API_KEY"),
             live_options=live_options,
-            metrics=SentryMetrics(),
+            # metrics=SentryMetrics(),
         )
     elif stt_provider == "google":
         logger.debug("Google STT initilaising")
@@ -570,7 +570,7 @@ async def run_bot(
             ),
             credentials_path="creds.json",  # your service account JSON file,
             location="us",
-            metrics=SentryMetrics(),
+            # metrics=SentryMetrics(),
         )
         logger.debug("Google STT initiaised")
     elif stt_provider == "azure":
@@ -578,7 +578,7 @@ async def run_bot(
             api_key=os.getenv("AZURE_SPEECH_API_KEY"),
             region=os.getenv("AZURE_SPEECH_REGION"),
             language=Language(language),
-            metrics=SentryMetrics(),
+            # metrics=SentryMetrics(),
             # multi_lingual=[Language(language), Language.EN_IN],
         )
     elif stt_provider == "gladia":
@@ -596,7 +596,7 @@ async def run_bot(
             region=os.getenv("AZURE_SPEECH_REGION"),
             voice=tts_voice,
             params=input_params,
-            metrics=SentryMetrics(),
+            # metrics=SentryMetrics(),
         )
     elif tts_provider == "elevenlabs":
         # eleven_turbo_v2_5 / eleven_multilingual_v2
@@ -608,7 +608,7 @@ async def run_bot(
             params=input_params,
             model=tts_model,
             sample_rate=16000,
-            metrics=SentryMetrics(),
+            # metrics=SentryMetrics(),
         )
     elif tts_provider == "google":
         input_params = GoogleTTSService.InputParams(language=Language(language))
