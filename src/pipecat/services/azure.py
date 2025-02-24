@@ -590,7 +590,7 @@ class AzureTTSService(AzureBaseTTSService):
             except asyncio.QueueEmpty:
                 break
         # Ensure the current TTS loop exits by sending a termination signal
-        self._audio_queue.put_nowait(None)
+        # self._audio_queue.put_nowait(None)
         self._clear_audio = False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
@@ -599,6 +599,7 @@ class AzureTTSService(AzureBaseTTSService):
             await self.clear_azure_audio()
 
     async def run_tts(self, text: str) -> AsyncGenerator[Frame, None]:
+        text = text.lstrip()
         logger.debug(f"Generating TTS: [{text}]")
 
         try:
@@ -630,7 +631,7 @@ class AzureTTSService(AzureBaseTTSService):
                         sample_rate=self.sample_rate,
                         num_channels=1,
                     )
-
+                logger.debug(f"Ending TTS:[{text}]")
                 yield TTSStoppedFrame()
 
             except Exception as e:

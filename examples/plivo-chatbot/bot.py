@@ -298,11 +298,12 @@ async def run_bot(
         )  # Getting llm_provider from config
         tts_provider = call_config.get("tts_provider", tts_provider)
         tts_voice = call_config.get("voice", tts_voice)
-        intro_message = call_config.get("intro_message", intro_message)
+        intro_message = call_config.get("intro_message") or intro_message
 
         kb_name_to_id_map = call_config.get("kb_name_to_id_map", kb_name_to_id_map)
         collection_name = call_config.get("collection_name", collection_name)
         prompt = call_config.get("prompt", prompt)
+        prompt += "\nNote: Today's date is : " + time.strftime("%d %B,%Y and day is %A.")
 
         if call_config.get("use_rag", False):
             prompt += "\nTo retrieve information using the knowledgebase invoke the function query_knowledge_base with user query and the name of the knowledgebase."
