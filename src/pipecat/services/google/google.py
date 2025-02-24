@@ -1785,13 +1785,18 @@ class GoogleSTTService(STTService):
         try:
             while True:
                 try:
+                    logger.debug(
+                        f"Starting new streaming session (restart counter: {self._restart_counter})"
+                    )
                     # Start bi-directional streaming
                     streaming_recognize = await self._client.streaming_recognize(
                         requests=self._request_generator()
                     )
 
                     # Process responses
+                    logger.debug("Beginning to process responses")
                     await self._process_responses(streaming_recognize)
+                    logger.debug("Finished processing responses")
 
                     # If we're here, check if we need to reconnect
                     if (int(time.time() * 1000) - self._stream_start_time) > self.STREAMING_LIMIT:
@@ -1823,7 +1828,13 @@ class GoogleSTTService(STTService):
     async def _process_responses(self, streaming_recognize):
         """Process streaming recognition responses."""
         try:
+            response_count = 0
             async for response in streaming_recognize:
+                response_count += 1
+                logger.debug(
+                    f"Processing response #{response_count}, results count: {len(response.results) if response.results else 0}"
+                )
+
                 # Check streaming limit
                 if (int(time.time() * 1000) - self._stream_start_time) > self.STREAMING_LIMIT:
                     logger.debug("Stream timeout reached in response processing")
