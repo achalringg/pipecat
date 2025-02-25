@@ -1,11 +1,12 @@
 # dv-pipecat-ai[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,noisereduce]
-fastapi
-uvicorn
-python-dotenv
-loguru
-plivo
-aioboto3
+noisereduce==3.0.3
+fastapi==0.115.8
+uvicorn==0.34.0
+python-dotenv==1.0.1
+loguru==0.7.3
+plivo==4.58.4
+aioboto3==7.0.0
 aiofiles~=24.1.0
 redis==5.2.1
 python-multipart==0.0.20
-weaviate-client
+weaviate-client==4.11.0b2
