@@ -787,14 +787,14 @@ async def run_bot(
     async def on_client_disconnected(transport, client):
         logger.info("Client disconnected")
 
-    # close weaviate connection
-    if call_config:
-        if call_config.get("use_rag", False):
-            await weaviate_client.close()
-    else:
-        logger.error(f"call_config is null: {callback_call_id}")
+        # close weaviate connection
+        if call_config:
+            if call_config.get("use_rag", False):
+                await weaviate_client.close()
+        else:
+            logger.error(f"call_config is null: {callback_call_id}")
 
-    await cleanup_connection(callback_call_id, transcript_handler, task, task_references)
+        await cleanup_connection(callback_call_id, transcript_handler, task, task_references)
 
     runner = PipelineRunner(handle_sigint=False)
 
