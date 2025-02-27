@@ -179,7 +179,7 @@ def get_telephony_serialiser(provider, stream_id):
 async def cleanup_connection(
     callback_call_id, transcript_handler: TranscriptHandler, task, task_references
 ):
-    logger.info("Performing connection cleanup")
+    logger.info(f"Performing connection cleanup for {callback_call_id}")
     history = [{"role": msg.role, "content": msg.content} for msg in transcript_handler.messages]
     await store_transcript(callback_call_id, history)
     logger.debug("Stored transcript")
@@ -591,7 +591,9 @@ async def run_bot(
         )
 
     if tts_provider == "azure":
-        input_params = AzureTTSService.InputParams(language=Language(language))
+        input_params = AzureTTSService.InputParams(language=Language(language), rate="1.25")
+        # if language == "te-IN":
+        #     input_params.rate = "1.25"
         tts = AzureTTSService(
             api_key=os.getenv("AZURE_SPEECH_API_KEY"),
             region=os.getenv("AZURE_SPEECH_REGION"),
@@ -612,12 +614,12 @@ async def run_bot(
             # metrics=SentryMetrics(),
         )
     elif tts_provider == "google":
-        input_params = GoogleTTSService.InputParams(language=Language(language))
+        input_params = GoogleTTSService.InputParams(language=Language(language), rate="1.25")
         tts = GoogleTTSService(
             credentials_path="creds.json",
             voice_id=tts_voice,
             params=input_params,
-            metrics=SentryMetrics(),
+            # metrics=SentryMetrics(),
         )
     elif tts_provider == "deepgram":
         tts = DeepgramTTSService(
@@ -784,10 +786,15 @@ async def run_bot(
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
         logger.info("Client disconnected")
-        # close weaviate connection
+
+    # close weaviate connection
+    if call_config:
         if call_config.get("use_rag", False):
             await weaviate_client.close()
-        await cleanup_connection(callback_call_id, transcript_handler, task, task_references)
+    else:
+        logger.error(f"call_config is null: {callback_call_id}")
+
+    await cleanup_connection(callback_call_id, transcript_handler, task, task_references)
 
     runner = PipelineRunner(handle_sigint=False)
 
