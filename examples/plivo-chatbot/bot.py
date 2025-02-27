@@ -179,7 +179,7 @@ def get_telephony_serialiser(provider, stream_id):
 async def cleanup_connection(
     callback_call_id, transcript_handler: TranscriptHandler, task, task_references
 ):
-    logger.info("Performing connection cleanup")
+    logger.info(f"Performing connection cleanup for {callback_call_id}")
     history = [{"role": msg.role, "content": msg.content} for msg in transcript_handler.messages]
     await store_transcript(callback_call_id, history)
     logger.debug("Stored transcript")
@@ -786,10 +786,15 @@ async def run_bot(
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
         logger.info("Client disconnected")
-        # close weaviate connection
+
+    # close weaviate connection
+    if call_config:
         if call_config.get("use_rag", False):
             await weaviate_client.close()
-        await cleanup_connection(callback_call_id, transcript_handler, task, task_references)
+    else:
+        logger.error(f"call_config is null: {callback_call_id}")
+
+    await cleanup_connection(callback_call_id, transcript_handler, task, task_references)
 
     runner = PipelineRunner(handle_sigint=False)
 
