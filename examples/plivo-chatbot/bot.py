@@ -39,18 +39,24 @@ from pipecat.frames.frames import (
     EndFrame,
     EndTaskFrame,
     Frame,
+    LLMFullResponseEndFrame,
+    LLMFullResponseStartFrame,
     LLMMessagesFrame,
+    LLMTextFrame,
     TextFrame,
+    TranscriptionFrame,
     TranscriptionMessage,
     TranscriptionUpdateFrame,
     TTSSpeakFrame,
     VADParamsUpdateFrame,
 )
+from pipecat.observers.base_observer import BaseObserver
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
 from pipecat.processors.aggregators.llm_response import (
     LLMAssistantResponseAggregator,
+    LLMUserContextAggregator,
     LLMUserResponseAggregator,
 )
 from pipecat.processors.aggregators.openai_llm_context import (
@@ -67,11 +73,12 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.processors.metrics.sentry import SentryMetrics
 
 # Local Application Imports
-from pipecat.processors.transcript_processor import TranscriptProcessor
+from pipecat.processors.transcript_processor import TranscriptProcessor, UserTranscriptProcessor
 from pipecat.processors.two_stage_user_idle_processor import TwoStageUserIdleProcessor
 from pipecat.processors.user_idle_processor import UserIdleProcessor
 from pipecat.serializers.exotel import ExotelFrameSerializer
 from pipecat.serializers.plivo import PlivoFrameSerializer
+from pipecat.services.ai_services import LLMService, STTService
 from pipecat.services.azure import AzureSTTService, AzureTTSService
 from pipecat.services.cartesia import CartesiaHttpTTSService, CartesiaTTSService
 from pipecat.services.deepgram import DeepgramSTTService, DeepgramTTSService
@@ -84,7 +91,7 @@ from pipecat.services.google import (
     GoogleTTSService,
 )
 from pipecat.services.groq import GroqLLMService
-from pipecat.services.openai import OpenAILLMService
+from pipecat.services.openai import BaseOpenAILLMService, OpenAILLMService
 from pipecat.transcriptions.language import Language
 from pipecat.transports.network.fastapi_websocket import (
     FastAPIWebsocketParams,

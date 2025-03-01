@@ -455,3 +455,55 @@ async def short_word_callback(user_idle: UserIdleProcessor):
         # await user_idle.push_frame(LLMMessagesFrame(messages),FrameDirection.DOWNSTREAM)
     user_idle = UserIdleProcessor(callback=short_word_callback, timeout=13.0)
     '''
+
+
+class LLMLogObserver(BaseObserver):
+    """Observer to log LLM activity to the console.
+
+    Logs all frame instances (only from/to LLM service) of:
+
+    - LLMFullResponseStartFrame
+    - LLMFullResponseEndFrame
+    - LLMTextFrame
+    - FunctionCallInProgressFrame
+    - LLMMessagesFrame
+    - OpenAILLMContextFrame
+
+    This allows you to track when the LLM starts responding, what it generates,
+    and when it finishes.
+
+    """
+
+    async def on_push_frame(
+        self,
+        src: FrameProcessor,
+        dst: FrameProcessor,
+        frame: Frame,
+        direction: FrameDirection,
+        timestamp: int,
+    ):
+        time_sec = timestamp / 1_000_000_000
+
+        # Only log start/end frames from OpenAILLMService
+        if isinstance(frame, (LLMFullResponseStartFrame, LLMFullResponseEndFrame)):
+            if isinstance(src, OpenAILLMService):
+                event = "START" if isinstance(frame, LLMFullResponseStartFrame) else "END"
+                logger.info(f"🧠 LLM {event} RESPONSE at {time_sec:.2f}s")
+        elif isinstance(frame, (TranscriptionFrame)):
+            if isinstance(src, (STTService, UserTranscriptProcessor, UserIdleProcessor)):
+                logger.info(f"TranscriptionFrame src {type(src).__name__} at {time_sec:.2f}s")
+            if isinstance(dst, LLMUserContextAggregator):
+                logger.info(f"TranscriptionFrame dst LLMUserContextAggregator at {time_sec:.2f}s")
+
+        elif isinstance(frame, (OpenAILLMContextFrame)):
+            if isinstance(src, LLMUserContextAggregator):
+                logger.info(
+                    f"OpenAILLMContextFrame src LLMUserContextAggregator at {time_sec:.2f}s"
+                )
+            if isinstance(dst, BaseOpenAILLMService):
+                logger.info(f"OpenAILLMContextFrame des BaseOpenAILLMService at {time_sec:.2f}s")
+        # # Log all LLMTextFrames
+        # elif isinstance(frame, LLMTextFrame):
+        #     logger.info(f"🧠 LLM GENERATING: {frame.text!r} at {time_sec:.2f}s")
+
+    ## Add observers=[LLMLogObserver()],

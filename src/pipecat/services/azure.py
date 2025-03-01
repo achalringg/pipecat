@@ -39,6 +39,7 @@ try:
     from azure.cognitiveservices.speech import (
         CancellationReason,
         PhraseListGrammar,
+        PropertyId,
         ResultReason,
         ServicePropertyChannel,
         SpeechConfig,
@@ -545,6 +546,7 @@ class AzureTTSService(AzureBaseTTSService):
             region=self._region,
             speech_recognition_language=self._settings["language"],
         )
+        # self._speech_config.set_property(PropertyId.Speech_SegmentationSilenceTimeoutMs, "300")
         self._speech_config.set_speech_synthesis_output_format(
             sample_rate_to_output_format(self.sample_rate)
         )

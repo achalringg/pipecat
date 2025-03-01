@@ -9,6 +9,8 @@ import time
 from abc import abstractmethod
 from typing import List
 
+from loguru import logger
+
 from pipecat.frames.frames import (
     CancelFrame,
     EmulateUserStartedSpeakingFrame,
@@ -338,6 +340,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         """
         if not self._user_speaking:
             diff_time = time.time() - self._last_user_speaking_time
+
             if diff_time > self._bot_interruption_timeout:
                 # If we reach this case we received a transcription but VAD was
                 # not able to detect voice (e.g. when you whisper a short
@@ -348,6 +351,9 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
 
                 # Reset time so we don't interrupt again right away.
                 self._last_user_speaking_time = time.time()
+            elif diff_time < self._aggregation_timeout:
+                logger.debug("Pushing aggregation")
+                await self.push_aggregation()
 
 
 class LLMAssistantContextAggregator(LLMContextResponseAggregator):
