@@ -497,7 +497,7 @@ async def run_bot(
         print(f"Querying knowledge base for question: {arguments['question']}")
         question = arguments["question"]
         formatting_instructions = """
-        Format the result in a concise answer the number of words should be less than 50 words. Answer only to the query which user asked and don't add anything from your side. query-> 
+        Format the result in a concise answer the number of words should be less than 50 words. Answer only to the query which user asked and don't add anything from your side. Also this will be used in a call conversation so change the numbers to words wherever relevant. query-> 
         """
         formatting_instructions += question
 
