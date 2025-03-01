@@ -17,6 +17,7 @@ from typing import List, Union
 import aiohttp
 import google.ai.generativelanguage as glm
 import sentry_sdk
+from backchannel import BackchannelProcessor
 from deepgram import LiveOptions
 from dotenv import load_dotenv
 from helpers import convert_tools_for_llm_provider, get_hostname, get_vad_params
@@ -746,13 +747,29 @@ async def run_bot(
         # stt_mute_filter_config = STTMuteConfig(
         #     strategies={STTMuteStrategy.MUTE_UNTIL_FIRST_BOT_COMPLETE}
         # )
-        stt_mute_filter = STTMuteFilter(stt_service=stt, config=stt_mute_filter_config)
+        stt_mute_filter = STTMuteFilter(config=stt_mute_filter_config)
         # Add stt_mute_filter if mute_during_intro is True
         pipeline_steps.append(stt_mute_filter)
 
     pipeline_steps.extend(
         [
             stt,  # Speech-To-Text
+        ]
+    )
+
+    if call_config.get("filler_config", {}).get("enable_filler_words", False):
+        backchannel_processor = BackchannelProcessor(
+            transport=transport.output(),
+            backchannel_base_dir="fillers",
+            voice=tts_voice,
+            words=call_config.get("filler_config", {}).get("filler_words", []),
+            language=language,
+            filler_frequency=call_config.get("filler_config", {}).get("filler_frequency", 0.2),
+        )
+        pipeline_steps.append(backchannel_processor)
+
+    pipeline_steps.extend(
+        [
             transcript.user(),
             user_idle,
             context_aggregator.user(),
