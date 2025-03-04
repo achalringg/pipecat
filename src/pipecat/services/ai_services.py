@@ -8,7 +8,7 @@ import asyncio
 import io
 import wave
 from abc import abstractmethod
-from typing import Any, AsyncGenerator, Dict, List, Mapping, Optional, Tuple
+from typing import Any, AsyncGenerator, Callable, Dict, List, Mapping, Optional, Tuple
 
 from loguru import logger
 
@@ -218,9 +218,11 @@ class TTSService(AIService):
         # TTS output sample rate
         sample_rate: Optional[int] = None,
         text_filter: Optional[BaseTextFilter] = None,
+        text_formatter: Optional[Callable[[str], str]] = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
+        self._text_formatter: Optional[Callable[[str], str]] = text_formatter
         self._aggregate_sentences: bool = aggregate_sentences
         self._push_text_frames: bool = push_text_frames
         self._push_stop_frames: bool = push_stop_frames
@@ -408,6 +410,10 @@ class TTSService(AIService):
         if self._text_filter:
             self._text_filter.reset_interruption()
             text = self._text_filter.filter(text)
+        logger.debug(f"Before formatting:{text}")
+        if self._text_formatter is not None:
+            text = self._text_formatter(text)
+            logger.debug(f"After formatting:{text}")
         await self.process_generator(self.run_tts(text))
         await self.stop_processing_metrics()
         if self._push_text_frames:
