@@ -495,6 +495,8 @@ async def run_bot(
                 for arg_key, arg_value in args.items():
                     url = url.replace(f"{{{{{arg_key}}}}}", str(arg_value))
 
+            logger.debug(f"Making API call: url: {url} headers: {headers} body:{request_data}")
+
             try:
                 async with aiohttp.ClientSession() as session:
                     if method.upper() == "GET":
