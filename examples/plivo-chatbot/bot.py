@@ -578,8 +578,9 @@ async def run_bot(
         await result_callback(answer)
 
     # make this dynamic later on
-    base_tools.append(rag_tool)
-    llm.register_function("query_knowledge_base", query_knowledge_base)
+    if call_config and call_config.get("use_rag", False):
+        base_tools.append(rag_tool)
+        llm.register_function("query_knowledge_base", query_knowledge_base)
 
     if call_config and call_config.get("tools"):
         for tool in call_config.get("tools"):
