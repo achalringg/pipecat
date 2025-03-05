@@ -439,8 +439,10 @@ async def run_bot(
         function_name, tool_call_id, args, llm, context, result_callback
     ):
         logger.debug(f"Generic function handler called for function: {function_name}")
-        phrase = random.choice(pre_query_phrases)
-        await tts.say(phrase)
+        # speak a filler word only 60% of the times
+        if random.random() < 0.6:
+            phrase = random.choice(pre_query_phrases)
+            await tts.say(phrase)
         tool_config = None
         if call_config and call_config.get("tools"):
             for tool in call_config.get("tools"):
