@@ -103,3 +103,6 @@ To start a call, simply make a call to your Twilio phone number. The webhook URL
 5. To use local: pip install --editable ".[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,google]" -> This should be run in the root dir
 6. cd examples/plivo-chatbot
 7. python server.py
+
+#To convert mp3 to pcm for fillers:
+ffmpeg -i examples/plivo-chatbot/fillers/en-IN-RehaanNeural/en_got_it.mp3 -acodec pcm_s16le -ar 8000 -ac 1 -f s16le examples/plivo-chatbot/fillers/en-IN-RehaanNeural/en_got_it.pcm

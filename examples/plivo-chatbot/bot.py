@@ -17,9 +17,16 @@ from typing import List, Union
 import aiohttp
 import google.ai.generativelanguage as glm
 import sentry_sdk
+from backchannel import BackchannelProcessor
 from deepgram import LiveOptions
 from dotenv import load_dotenv
-from helpers import convert_tools_for_llm_provider, get_hostname, get_vad_params
+from helpers import (
+    convert_tools_for_llm_provider,
+    format_tts_text,
+    get_hostname,
+    get_vad_params,
+    initialize_tts_service,
+)
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
 from rag.helpers import rag_tool
@@ -39,18 +46,24 @@ from pipecat.frames.frames import (
     EndFrame,
     EndTaskFrame,
     Frame,
+    LLMFullResponseEndFrame,
+    LLMFullResponseStartFrame,
     LLMMessagesFrame,
+    LLMTextFrame,
     TextFrame,
+    TranscriptionFrame,
     TranscriptionMessage,
     TranscriptionUpdateFrame,
     TTSSpeakFrame,
     VADParamsUpdateFrame,
 )
+from pipecat.observers.base_observer import BaseObserver
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
 from pipecat.processors.aggregators.llm_response import (
     LLMAssistantResponseAggregator,
+    LLMUserContextAggregator,
     LLMUserResponseAggregator,
 )
 from pipecat.processors.aggregators.openai_llm_context import (
@@ -67,11 +80,12 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.processors.metrics.sentry import SentryMetrics
 
 # Local Application Imports
-from pipecat.processors.transcript_processor import TranscriptProcessor
+from pipecat.processors.transcript_processor import TranscriptProcessor, UserTranscriptProcessor
 from pipecat.processors.two_stage_user_idle_processor import TwoStageUserIdleProcessor
 from pipecat.processors.user_idle_processor import UserIdleProcessor
 from pipecat.serializers.exotel import ExotelFrameSerializer
 from pipecat.serializers.plivo import PlivoFrameSerializer
+from pipecat.services.ai_services import LLMService, STTService
 from pipecat.services.azure import AzureSTTService, AzureTTSService
 from pipecat.services.cartesia import CartesiaHttpTTSService, CartesiaTTSService
 from pipecat.services.deepgram import DeepgramSTTService, DeepgramTTSService
@@ -84,7 +98,7 @@ from pipecat.services.google import (
     GoogleTTSService,
 )
 from pipecat.services.groq import GroqLLMService
-from pipecat.services.openai import OpenAILLMService
+from pipecat.services.openai import BaseOpenAILLMService, OpenAILLMService
 from pipecat.transcriptions.language import Language
 from pipecat.transports.network.fastapi_websocket import (
     FastAPIWebsocketParams,
@@ -425,6 +439,10 @@ async def run_bot(
         function_name, tool_call_id, args, llm, context, result_callback
     ):
         logger.debug(f"Generic function handler called for function: {function_name}")
+        # speak a filler word only 60% of the times
+        if random.random() < 0.6:
+            phrase = random.choice(pre_query_phrases)
+            await tts.say(phrase)
         tool_config = None
         if call_config and call_config.get("tools"):
             for tool in call_config.get("tools"):
@@ -442,18 +460,54 @@ async def run_bot(
             url = http_config.get("url")
             method = http_config.get("method", "POST")
             headers = http_config.get("headers", {})
+            body = http_config.get("body")
+
+            # Replace variables in headers
+            for header_key, header_value in headers.items():
+                if isinstance(header_value, str) and "{{" in header_value:
+                    for arg_key, arg_value in args.items():
+                        headers[header_key] = header_value.replace(
+                            f"{{{{{arg_key}}}}}", str(arg_value)
+                        )
+
+            # Prepare data for the request
+            request_data = {}
+            if body:
+                if isinstance(body, dict):
+                    # Replace variables in the body
+                    for body_key, body_value in body.items():
+                        if isinstance(body_value, str) and "{{" in body_value:
+                            for arg_key, arg_value in args.items():
+                                body[body_key] = body_value.replace(
+                                    f"{{{{{arg_key}}}}}", str(arg_value)
+                                )
+                    request_data = body
+                else:
+                    await result_callback(
+                        {
+                            "status": "error",
+                            "message": f"Body for tool '{function_name}' must be a dictionary.",
+                        }
+                    )
+                    return
+            else:
+                request_data = args
+
+            if "{{" in url:
+                for arg_key, arg_value in args.items():
+                    url = url.replace(f"{{{{{arg_key}}}}}", str(arg_value))
+
+            logger.debug(f"Making API call: url: {url} headers: {headers} body:{request_data}")
 
             try:
                 async with aiohttp.ClientSession() as session:
                     if method.upper() == "GET":
-                        async with session.request(
-                            method, url, headers=headers, params=args
-                        ) as response:
+                        async with session.request(method, url, headers=headers) as response:
                             response_json = await response.json()
                             await result_callback({"status": "success", "data": response_json})
                     else:
                         async with session.request(
-                            method, url, headers=headers, json=args
+                            method, url, headers=headers, json=request_data
                         ) as response:
                             response_json = await response.json()
                             await result_callback({"status": "success", "data": response_json})
@@ -497,7 +551,7 @@ async def run_bot(
         print(f"Querying knowledge base for question: {arguments['question']}")
         question = arguments["question"]
         formatting_instructions = """
-        Format the result in a concise answer the number of words should be less than 50 words. Answer only to the query which user asked and don't add anything from your side. query-> 
+        Format the result in a concise answer the number of words should be less than 50 words. Answer only to the query which user asked and don't add anything from your side. Also this will be used in a call conversation so change the numbers to words wherever relevant. query-> 
         """
         formatting_instructions += question
 
@@ -591,62 +645,21 @@ async def run_bot(
             metrics=SentryMetrics(),
         )
 
-    if tts_provider == "azure":
-        input_params = AzureTTSService.InputParams(language=Language(language), rate="1.25")
-        # if language == "te-IN":
-        #     input_params.rate = "1.25"
-        tts = AzureTTSService(
-            api_key=os.getenv("AZURE_SPEECH_API_KEY"),
-            region=os.getenv("AZURE_SPEECH_REGION"),
-            voice=tts_voice,
-            params=input_params,
-            # metrics=SentryMetrics(),
-        )
-    elif tts_provider == "elevenlabs":
-        # eleven_turbo_v2_5 / eleven_multilingual_v2
-        tts_model = call_config.get("tts_model", "eleven_turbo_v2_5")
-        input_params = ElevenLabsTTSService.InputParams(language=Language(language))
-        tts = ElevenLabsTTSService(
-            api_key=os.getenv("ELEVENLABS_API_KEY", ""),
-            voice_id=tts_voice,
-            params=input_params,
-            model=tts_model,
-            sample_rate=16000,
-            # metrics=SentryMetrics(),
-        )
-    elif tts_provider == "google":
-        input_params = GoogleTTSService.InputParams(language=Language(language), rate="1.25")
-        tts = GoogleTTSService(
-            credentials_path="creds.json",
-            voice_id=tts_voice,
-            params=input_params,
-            # metrics=SentryMetrics(),
-        )
-    elif tts_provider == "deepgram":
-        tts = DeepgramTTSService(
-            api_key=os.getenv("DEEPGRAM_API_KEY"),
-            voice=tts_voice,
-            metrics=SentryMetrics(),
-        )
-    else:
-        input_params = CartesiaTTSService.InputParams(language=Language(language))
-        tts_model = call_config.get("tts_model", "sonic")
-        if language == "hi":
-            tts = CartesiaHttpTTSService(
-                api_key=os.getenv("CARTESIA_API_KEY"),
-                voice_id=tts_voice,
-                params=input_params,
-                model=tts_model,
-                metrics=SentryMetrics(),
-            )
-        else:
-            tts = CartesiaTTSService(
-                api_key=os.getenv("CARTESIA_API_KEY"),
-                voice_id=tts_voice,
-                params=input_params,
-                model=tts_model,
-                metrics=SentryMetrics(),
-            )
+    tts = initialize_tts_service(
+        tts_provider=tts_provider,
+        language=language,
+        voice=tts_voice,
+        text_formatter=lambda text: format_tts_text(text, language),
+        azure_api_key=os.getenv("AZURE_SPEECH_API_KEY"),
+        azure_region=os.getenv("AZURE_SPEECH_REGION"),
+        elevenlabs_api_key=os.getenv("ELEVENLABS_API_KEY"),
+        google_credentials_path="creds.json",
+        deepgram_api_key=os.getenv("DEEPGRAM_API_KEY"),
+        cartesia_api_key=os.getenv("CARTESIA_API_KEY"),
+        tts_model=call_config.get(
+            "tts_model", "sonic" if tts_provider == "cartesia" else "eleven_turbo_v2_5"
+        ),
+    )
 
     messages = [
         {
@@ -740,13 +753,29 @@ async def run_bot(
         # stt_mute_filter_config = STTMuteConfig(
         #     strategies={STTMuteStrategy.MUTE_UNTIL_FIRST_BOT_COMPLETE}
         # )
-        stt_mute_filter = STTMuteFilter(stt_service=stt, config=stt_mute_filter_config)
+        stt_mute_filter = STTMuteFilter(config=stt_mute_filter_config)
         # Add stt_mute_filter if mute_during_intro is True
         pipeline_steps.append(stt_mute_filter)
 
     pipeline_steps.extend(
         [
             stt,  # Speech-To-Text
+        ]
+    )
+
+    if call_config.get("filler_config", {}).get("enable_filler_words", False):
+        backchannel_processor = BackchannelProcessor(
+            transport=transport.output(),
+            backchannel_base_dir="fillers",
+            voice=tts_voice,
+            words=call_config.get("filler_config", {}).get("filler_words", []),
+            language=language,
+            filler_frequency=call_config.get("filler_config", {}).get("filler_frequency", 0.2),
+        )
+        pipeline_steps.append(backchannel_processor)
+
+    pipeline_steps.extend(
+        [
             transcript.user(),
             user_idle,
             context_aggregator.user(),
