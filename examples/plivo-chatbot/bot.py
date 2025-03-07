@@ -191,19 +191,27 @@ def get_telephony_serialiser(provider, stream_id):
 
 
 async def cleanup_connection(
-    callback_call_id, transcript_handler: TranscriptHandler, task, task_references
+    callback_call_id,
+    context_aggregator,
+    transcript_handler: TranscriptHandler,
+    task,
+    task_references,
 ):
     logger.info(f"Performing connection cleanup for {callback_call_id}")
-    history = [{"role": msg.role, "content": msg.content} for msg in transcript_handler.messages]
+    if transcript_handler.messages:
+        history = [
+            {"role": msg.role, "content": msg.content} for msg in transcript_handler.messages
+        ]
+    else:
+        history = context_aggregator.assistant().context.get_messages_for_persistent_storage()
     await store_transcript(callback_call_id, history)
-    logger.debug("Stored transcript")
+    logger.debug(f"Stored transcript with length: {len(history)}")
     # await task.queue_frame(CancelFrame())
     await task.cancel()
     for t in task_references:
-        logger.debug("Cancelling task")
+        logger.debug("Cancelling new bot tasks")
         t.cancel()
     task_references.clear()
-    logger.debug(f"History for {callback_call_id}: {history}")
 
 
 async def end_call(
@@ -213,6 +221,7 @@ async def end_call(
     websocket: WebSocket,
     callback_call_id,
     context_aggregator,
+    transcript_handler,
     task,
     task_references,
 ):
@@ -234,14 +243,14 @@ async def end_call(
             if websocket.client_state != WebSocketState.DISCONNECTED:
                 await websocket.close()
                 await cleanup_connection(
-                    callback_call_id, context_aggregator, task, task_references
+                    callback_call_id, context_aggregator, transcript_handler, task, task_references
                 )
             return True
         elif provider == "custom":
             if websocket.client_state != WebSocketState.DISCONNECTED:
                 await websocket.close()
                 await cleanup_connection(
-                    callback_call_id, context_aggregator, task, task_references
+                    callback_call_id, context_aggregator, transcript_handler, task, task_references
                 )
             return True
     except Exception as e:
@@ -431,6 +440,7 @@ async def run_bot(
             websocket_client,
             callback_call_id,
             context_aggregator,
+            transcript_handler,
             task,
             task_references,
         )
@@ -708,6 +718,7 @@ async def run_bot(
             websocket_client,
             callback_call_id,
             context_aggregator,
+            transcript_handler,
             task,
             task_references,
         )
@@ -823,8 +834,9 @@ async def run_bot(
                 await weaviate_client.close()
         else:
             logger.error(f"call_config is null: {callback_call_id}")
-
-        await cleanup_connection(callback_call_id, transcript_handler, task, task_references)
+        await cleanup_connection(
+            callback_call_id, context_aggregator, transcript_handler, task, task_references
+        )
 
     runner = PipelineRunner(handle_sigint=False)
 

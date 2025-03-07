@@ -296,8 +296,9 @@ def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
 
     # Time handling
     text = re.sub(
-        r"(\d{1,2}):(\d{2})",
-        lambda m: f"{my_num2words(int(m.group(1)) % 12 or 12, lang)} {my_num2words(int(m.group(2)), lang)} {'PM' if int(m.group(1)) >= 12 else 'AM'}",
+        r"(\d{1,2}):(\d{2})(?:\s*([AaPp][Mm]))?",
+        lambda
+            m: f"{my_num2words(int(m.group(1)) % 12 or 12, lang)} {'' if int(m.group(2)) == 0 else my_num2words(int(m.group(2)), lang)} {m.group(3) or ('PM' if int(m.group(1)) >= 12 else 'AM')}",
         text,
     )
 
