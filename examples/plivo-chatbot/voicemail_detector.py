@@ -64,7 +64,7 @@ class VoicemailDetector(FrameProcessor):
                             messages=[
                                 {
                                     "role": "system",
-                                    "content": "The user could not hear any of the previous messages. So give a summary as to who are you and why did you call before hangingup.",
+                                    "content": "The user could not hear any of the previous messages. So, first give a summary as to who are you and why did you call and then, call the end_call tool with a final message: 'thank you'.",
                                 }
                             ]
                         ),
