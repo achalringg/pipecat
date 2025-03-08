@@ -584,15 +584,13 @@ class AzureTTSService(AzureBaseTTSService):
         logger.debug("Flushing audio")
         self._clear_audio = True
         if self._speech_synthesizer is not None:
-            self._speech_synthesizer.stop_speaking_async()
+            self._speech_synthesizer.stop_speaking_async().get()
         # Clear the audio queue to discard any pending chunks
         while not self._audio_queue.empty():
             try:
                 self._audio_queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
-        # Ensure the current TTS loop exits by sending a termination signal
-        # self._audio_queue.put_nowait(None)
         self._clear_audio = False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):

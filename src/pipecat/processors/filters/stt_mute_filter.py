@@ -176,6 +176,9 @@ class STTMuteFilter(FrameProcessor):
             if not self._first_speech_handled:
                 self._first_speech_handled = True
             should_mute = await self._should_mute()
+            logger.debug(f"BotStoppedSpeaking: should mute={should_mute}")
+        elif isinstance(frame, STTMuteFrame):
+            should_mute = frame.mute
 
         # Then push the original frame
         if isinstance(
