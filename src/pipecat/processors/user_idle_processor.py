@@ -8,8 +8,6 @@ import asyncio
 import inspect
 from typing import Awaitable, Callable, Union
 from loguru import logger
-
-
 from pipecat.frames.frames import (
     BotSpeakingFrame,
     CancelFrame,
@@ -89,7 +87,7 @@ class UserIdleProcessor(FrameProcessor):
             A wrapped callback that returns bool to indicate whether to continue monitoring.
         """
         sig = inspect.signature(callback)
-        param_count = len(sig.parameters)_
+        param_count = len(sig.parameters)
 
         async def wrapper(processor: "UserIdleProcessor", retry_count: int) -> bool:
             if param_count == 1:
