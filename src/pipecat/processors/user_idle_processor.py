@@ -89,7 +89,7 @@ class UserIdleProcessor(FrameProcessor):
             A wrapped callback that returns bool to indicate whether to continue monitoring.
         """
         sig = inspect.signature(callback)
-        param_count = len(sig.parameters)
+        param_count = len(sig.parameters)_
 
         async def wrapper(processor: "UserIdleProcessor", retry_count: int) -> bool:
             if param_count == 1:
@@ -104,7 +104,7 @@ class UserIdleProcessor(FrameProcessor):
 
     def _create_idle_task(self) -> None:
         """Creates the idle task if it hasn't been created yet."""
-        if self._idle_task is None:
+        if not self._idle_task:
             self._idle_task = self.create_task(self._idle_task_handler())
 
     @property
@@ -114,11 +114,8 @@ class UserIdleProcessor(FrameProcessor):
 
     async def _stop(self) -> None:
         """Stops and cleans up the idle monitoring task."""
-        logger.debug("Inside _stop")
-        if self._idle_task is not None:
-            logger.debug("About to stop task")
+        if self._idle_task:
             await self.cancel_task(self._idle_task)
-            logger.debug("Stopped the task")
             self._idle_task = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
