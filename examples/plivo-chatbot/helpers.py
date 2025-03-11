@@ -60,20 +60,20 @@ def convert_tools_for_llm_provider(tools, llm_provider):
         - For Google: List of {"function_declarations": [...]}
         - For OpenAI: List of ChatCompletionToolParam objects
     """
-    if llm_provider == "google":
-        return [{"function_declarations": [tool]} for tool in tools]
-    else:
-        return [
-            ChatCompletionToolParam(
-                type="function",
-                function={
-                    "name": tool["name"],
-                    "description": tool["description"],
-                    "parameters": tool["parameters"],
-                },
-            )
-            for tool in tools
-        ]
+    # if llm_provider == "google":
+    #     return [{"function_declarations": [tool]} for tool in tools]
+    # else:
+    return [
+        ChatCompletionToolParam(
+            type="function",
+            function={
+                "name": tool["name"],
+                "description": tool["description"],
+                "parameters": tool["parameters"],
+            },
+        )
+        for tool in tools
+    ]
 
 
 def get_hostname():
@@ -297,8 +297,7 @@ def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
     # Time handling
     text = re.sub(
         r"(\d{1,2}):(\d{2})(?:\s*([AaPp][Mm]))?",
-        lambda
-            m: f"{my_num2words(int(m.group(1)) % 12 or 12, lang)} {'' if int(m.group(2)) == 0 else my_num2words(int(m.group(2)), lang)} {m.group(3) or ('PM' if int(m.group(1)) >= 12 else 'AM')}",
+        lambda m: f"{my_num2words(int(m.group(1)) % 12 or 12, lang)} {'' if int(m.group(2)) == 0 else my_num2words(int(m.group(2)), lang)} {m.group(3) or ('PM' if int(m.group(1)) >= 12 else 'AM')}",
         text,
     )
 

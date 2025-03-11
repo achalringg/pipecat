@@ -95,6 +95,7 @@ from pipecat.services.elevenlabs import ElevenLabsTTSService
 from pipecat.services.gladia import GladiaSTTService
 from pipecat.services.google import (
     GoogleLLMContext,
+    GoogleLLMOpenAIBetaService,
     GoogleLLMService,
     GoogleSTTService,
     GoogleTTSService,
@@ -385,9 +386,7 @@ async def run_bot(
             metrics=SentryMetrics(),
         )
     elif llm_provider == "google":
-        llm = GoogleLLMService(
-            api_key=os.getenv("GEMINI_API_KEY"), model=llm_model, system_instruction=prompt
-        )
+        llm = GoogleLLMOpenAIBetaService(api_key=os.getenv("GEMINI_API_KEY"), model=llm_model)
     else:  # Default to OpenAILLMService if llm_provider is not groq
         llm = OpenAILLMService(
             api_key=os.getenv("OPENAI_API_KEY"),
@@ -700,20 +699,20 @@ async def run_bot(
                 "content": "The user has been quiet. Politely and briefly ask if they're still there.",
             }
 
-        if llm_provider == "google":
-            google_message = glm.Content(role="user", parts=[glm.Part(text=message["content"])])
-            context.add_message(google_message)
-            # await llm.queue_frame(OpenAILLMContextFrame(context), FrameDirection.DOWNSTREAM)
-            await user_idle.push_frame(LLMMessagesFrame(context.messages))
+        # if llm_provider == "google":
+        #     google_message = glm.Content(role="user", parts=[glm.Part(text=message["content"])])
+        #     context.add_message(google_message)
+        #     # await llm.queue_frame(OpenAILLMContextFrame(context), FrameDirection.DOWNSTREAM)
+        #     await user_idle.push_frame(LLMMessagesFrame(context.messages))
 
-            # await user_idle.push_frame(
-            #     LLMMessagesFrame(
-            #         GoogleLLMContext.from_standard_message(message=m) for m in context.messages
-            #     )
-            # )
-        else:
-            context.add_message(message)
-            await user_idle.push_frame(LLMMessagesFrame(context.messages))
+        #     # await user_idle.push_frame(
+        #     #     LLMMessagesFrame(
+        #     #         GoogleLLMContext.from_standard_message(message=m) for m in context.messages
+        #     #     )
+        #     # )
+        # else:
+        context.add_message(message)
+        await user_idle.push_frame(LLMMessagesFrame(context.messages))
 
     async def end_callback(
         idle_processor: Union[UserIdleProcessor, TwoStageUserIdleProcessor, None],
@@ -746,11 +745,11 @@ async def run_bot(
             end_callback=end_callback,
         )
 
-    if llm_provider == "google":
-        context = OpenAILLMContext(messages, tools)
-        context = GoogleLLMContext.upgrade_to_google(context)
-    else:
-        context = OpenAILLMContext(messages, tools)
+    # if llm_provider == "google":
+    #     context = OpenAILLMContext(messages, tools)
+    #     context = GoogleLLMContext.upgrade_to_google(context)
+    # else:
+    context = OpenAILLMContext(messages, tools)
 
     # Add call_id and stream_id to context for end_call function
     context.call_id = call_id
