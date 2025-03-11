@@ -7,6 +7,8 @@
 import asyncio
 import inspect
 from typing import Awaitable, Callable, Union
+from loguru import logger
+
 
 from pipecat.frames.frames import (
     BotSpeakingFrame,
@@ -87,7 +89,7 @@ class UserIdleProcessor(FrameProcessor):
             A wrapped callback that returns bool to indicate whether to continue monitoring.
         """
         sig = inspect.signature(callback)
-        param_count = len(sig.parameters)
+        param_count = len(sig.parameters)_
 
         async def wrapper(processor: "UserIdleProcessor", retry_count: int) -> bool:
             if param_count == 1:
@@ -127,8 +129,10 @@ class UserIdleProcessor(FrameProcessor):
 
         # Check for end frames before processing
         if isinstance(frame, (EndFrame, CancelFrame)):
+            logger.debug(f"Received frame:{frame.name}")
             await self.push_frame(frame, direction)  # Push the frame down the pipeline
             if self._idle_task:
+                logger.debug(f"Stopping idle task")
                 await self._stop()  # Stop the idle task, if it exists
             return
 
@@ -157,7 +161,9 @@ class UserIdleProcessor(FrameProcessor):
     async def cleanup(self) -> None:
         """Cleans up resources when processor is shutting down."""
         await super().cleanup()
+        logger.debug("Cleaning up")
         if self._idle_task:  # Only stop if task exists
+            logger.debug("Idle task exists")
             await self._stop()
 
     async def _idle_task_handler(self) -> None:

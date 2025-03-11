@@ -275,6 +275,7 @@ class ElevenLabsTTSService(InterruptibleWordTTSService):
         await self._disconnect()
 
     async def flush_audio(self):
+        logger.debug("Flushing audio")
         if self._websocket:
             msg = {"text": " ", "flush": True}
             await self._websocket.send(json.dumps(msg))
@@ -399,7 +400,9 @@ class ElevenLabsTTSService(InterruptibleWordTTSService):
 
         try:
             if not self._websocket:
+                logger.debug("No websocket:Connecting to ElevenLabs")
                 await self._connect()
+                logger.debug("Connected to ElevenLabs")
 
             try:
                 if not self._started:
@@ -407,7 +410,7 @@ class ElevenLabsTTSService(InterruptibleWordTTSService):
                     yield TTSStartedFrame()
                     self._started = True
                     self._cumulative_time = 0
-
+                logger.debug("Sending text to ElevenLabs")
                 await self._send_text(text)
                 await self.start_tts_usage_metrics(text)
             except Exception as e:

@@ -20,12 +20,14 @@ from pipecat.frames.frames import (
     ErrorFrame,
     Frame,
     StartFrame,
+    StartInterruptionFrame,
     TranscriptionFrame,
     TTSAudioRawFrame,
     TTSStartedFrame,
     TTSStoppedFrame,
     URLImageRawFrame,
 )
+from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.ai_services import ImageGenService, STTService, TTSService
 from pipecat.services.openai import (
     OpenAILLMService,
@@ -37,6 +39,8 @@ from pipecat.utils.time import time_now_iso8601
 try:
     from azure.cognitiveservices.speech import (
         CancellationReason,
+        PhraseListGrammar,
+        PropertyId,
         ResultReason,
         ServicePropertyChannel,
         SpeechConfig,
@@ -532,6 +536,7 @@ class AzureTTSService(AzureBaseTTSService):
         self._speech_config = None
         self._speech_synthesizer = None
         self._audio_queue = asyncio.Queue()
+        self._clear_audio = False
 
     async def start(self, frame: StartFrame):
         await super().start(frame)
@@ -545,6 +550,7 @@ class AzureTTSService(AzureBaseTTSService):
             region=self._region,
             speech_recognition_language=self._settings["language"],
         )
+        # self._speech_config.set_property(PropertyId.Speech_SegmentationSilenceTimeoutMs, "300")
         self._speech_config.set_speech_synthesis_output_format(
             sample_rate_to_output_format(self.sample_rate)
         )
@@ -577,7 +583,41 @@ class AzureTTSService(AzureBaseTTSService):
         logger.error(f"Speech synthesis canceled: {evt.result.cancellation_details.reason}")
         self._audio_queue.put_nowait(None)
 
+    async def clear_azure_audio(self):
+        """Flushes the current audio synthesis, stopping any ongoing generation and clearing buffered audio."""
+        logger.debug("Flushing audio")
+        self._clear_audio = True
+        if self._speech_synthesizer is not None:
+            # Get the ResultFuture
+            future = self._speech_synthesizer.stop_speaking_async()
+
+            # Create a coroutine that will run the blocking operation in an executor
+            async def wait_for_future_completion():
+                # Since ResultFuture.get() is blocking, we should run it in a separate thread
+                # to avoid blocking the event loop
+                loop = self.get_event_loop()
+                await loop.run_in_executor(None, future.get)
+                # Create a managed task
+
+            task = self.create_task(wait_for_future_completion())
+
+            # Wait for the task to complete
+            await self.wait_for_task(task)
+        # Clear the audio queue to discard any pending chunks
+        while not self._audio_queue.empty():
+            try:
+                self._audio_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+        self._clear_audio = False
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, StartInterruptionFrame):
+            await self.clear_azure_audio()
+
     async def run_tts(self, text: str) -> AsyncGenerator[Frame, None]:
+        text = text.lstrip()
         logger.debug(f"Generating TTS: [{text}]")
 
         try:
@@ -597,6 +637,8 @@ class AzureTTSService(AzureBaseTTSService):
 
                 # Stream audio chunks as they arrive
                 while True:
+                    if self._clear_audio:
+                        break
                     chunk = await self._audio_queue.get()
                     if chunk is None:  # End of stream
                         break
@@ -607,7 +649,7 @@ class AzureTTSService(AzureBaseTTSService):
                         sample_rate=self.sample_rate,
                         num_channels=1,
                     )
-
+                logger.debug(f"Ending TTS:[{text}]")
                 yield TTSStoppedFrame()
 
             except Exception as e:
@@ -710,6 +752,7 @@ class AzureSTTService(STTService):
         self._speech_recognizer = SpeechRecognizer(
             speech_config=self._speech_config, audio_config=audio_config
         )
+        # phrase_list_grammar = .PhraseListGrammar.from_recognizer(self._speech_recognizer)
         self._speech_recognizer.recognized.connect(self._on_handle_recognized)
         self._speech_recognizer.start_continuous_recognition_async()
 

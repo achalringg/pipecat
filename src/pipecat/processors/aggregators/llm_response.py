@@ -9,6 +9,8 @@ import time
 from abc import abstractmethod
 from typing import List
 
+from loguru import logger
+
 from pipecat.frames.frames import (
     CancelFrame,
     EmulateUserStartedSpeakingFrame,
@@ -309,6 +311,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         # Reset aggregation timer.
         self._aggregation_event.set()
 
+    # This is for the case where you get an interim transcription (with a valid text) but never end up getting the final transcription.I've never seen empty transcriptions. We actually check for that in the Deepgram STT service here https://github.com/pipecat-ai/pipecat/blob/main/src/pipecat/services/deepgram.py#L262. So never do self._aggregation_event.set() here
     async def _handle_interim_transcription(self, _: InterimTranscriptionFrame):
         self._seen_interim_results = True
 
@@ -347,6 +350,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         """
         if not self._user_speaking:
             diff_time = time.time() - self._last_user_speaking_time
+
             if diff_time > self._bot_interruption_timeout:
                 # If we reach this case we received a transcription but VAD was
                 # not able to detect voice (e.g. when you whisper a short
@@ -357,6 +361,9 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
 
                 # Reset time so we don't interrupt again right away.
                 self._last_user_speaking_time = time.time()
+            elif diff_time < self._aggregation_timeout:
+                logger.debug("Pushing aggregation")
+                await self.push_aggregation()
 
 
 class LLMAssistantContextAggregator(LLMContextResponseAggregator):
