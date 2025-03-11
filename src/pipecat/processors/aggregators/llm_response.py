@@ -311,6 +311,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         # Reset aggregation timer.
         self._aggregation_event.set()
 
+    # This is for the case where you get an interim transcription (with a valid text) but never end up getting the final transcription.I've never seen empty transcriptions. We actually check for that in the Deepgram STT service here https://github.com/pipecat-ai/pipecat/blob/main/src/pipecat/services/deepgram.py#L262. So never do self._aggregation_event.set() here
     async def _handle_interim_transcription(self, _: InterimTranscriptionFrame):
         self._seen_interim_results = True
 
