@@ -27,12 +27,14 @@ from helpers import (
     get_vad_params,
     initialize_tts_service,
 )
+from hold_detector import HoldDetector
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
 from rag.helpers import rag_tool
 from rag.weaviate_script import get_weaviate_client
 from starlette.websockets import WebSocket, WebSocketState
 from transcript_service import store_transcript
+from voicemail_detector import VoicemailDetector
 from weaviate.classes.query import Filter
 
 # First-Party Imports
@@ -292,6 +294,8 @@ async def run_bot(
     llm_model = "gpt-4o-mini"
     llm_provider = "openai"  # Added llm_provider to config Groq
     tts_provider = "azure"
+    voicemail_detect = False
+    call_hold_config = {"detect": False, "end_count": 3}
     tts_voice = "en-US-SaraNeural"
     intro_message = "Hi there!"
     language = "en-IN"
@@ -325,6 +329,8 @@ async def run_bot(
 
         kb_name_to_id_map = call_config.get("kb_name_to_id_map", kb_name_to_id_map)
         collection_name = call_config.get("collection_name", collection_name)
+        voicemail_detect = call_config.get("voicemail_detect", voicemail_detect)
+        call_hold_config = call_config.get("call_hold_config", call_hold_config)
         prompt = call_config.get("prompt", prompt)
         prompt += "\nNote: Today's date is : " + time.strftime("%d %B,%Y and day is %A.")
 
@@ -709,8 +715,10 @@ async def run_bot(
             context.add_message(message)
             await user_idle.push_frame(LLMMessagesFrame(context.messages))
 
-    async def end_callback(idle_processor: Union[UserIdleProcessor, TwoStageUserIdleProcessor]):
-        logger.debug("User idle; ending call")
+    async def end_callback(
+        idle_processor: Union[UserIdleProcessor, TwoStageUserIdleProcessor, None],
+    ):
+        logger.debug("Ending call")
         success = await end_call(
             telephony_provider,
             call_id,
@@ -761,18 +769,26 @@ async def run_bot(
         if mute_while_bot_speaking:
             mute_strategy.add(STTMuteStrategy.ALWAYS)
         stt_mute_filter_config = STTMuteConfig(strategies=mute_strategy)
-        # stt_mute_filter_config = STTMuteConfig(
-        #     strategies={STTMuteStrategy.MUTE_UNTIL_FIRST_BOT_COMPLETE}
-        # )
         stt_mute_filter = STTMuteFilter(config=stt_mute_filter_config)
-        # Add stt_mute_filter if mute_during_intro is True
         pipeline_steps.append(stt_mute_filter)
-
     pipeline_steps.extend(
         [
             stt,  # Speech-To-Text
         ]
     )
+    if mute_during_intro or mute_while_bot_speaking:
+        # Processor to handle voicemail and when the user puts the call on hold.
+        if voicemail_detect:
+            voicemail_detector = VoicemailDetector(
+                end_callback=end_callback, vad_params_bot_silent=vad_params_bot_silent
+            )
+            pipeline_steps.append(voicemail_detector)
+
+    if call_hold_config.get("detect", False):
+        hold_detector = HoldDetector(
+            end_callback=end_callback, end_count=call_hold_config.get("end_count", 3)
+        )
+        pipeline_steps.append(hold_detector)
 
     if call_config.get("filler_config", {}).get("enable_filler_words", False):
         backchannel_processor = BackchannelProcessor(
@@ -808,6 +824,7 @@ async def run_bot(
             enable_metrics=True,
             audio_in_sample_rate=8000,
             audio_out_sample_rate=8000,
+            start_metadata={"voicemail_detect": voicemail_detect},
         ),
     )
 

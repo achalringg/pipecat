@@ -584,15 +584,27 @@ class AzureTTSService(AzureBaseTTSService):
         logger.debug("Flushing audio")
         self._clear_audio = True
         if self._speech_synthesizer is not None:
-            self._speech_synthesizer.stop_speaking_async()
+            # Get the ResultFuture
+            future = self._speech_synthesizer.stop_speaking_async()
+
+            # Create a coroutine that will run the blocking operation in an executor
+            async def wait_for_future_completion():
+                # Since ResultFuture.get() is blocking, we should run it in a separate thread
+                # to avoid blocking the event loop
+                loop = self.get_event_loop()
+                await loop.run_in_executor(None, future.get)
+                # Create a managed task
+
+            task = self.create_task(wait_for_future_completion())
+
+            # Wait for the task to complete
+            await self.wait_for_task(task)
         # Clear the audio queue to discard any pending chunks
         while not self._audio_queue.empty():
             try:
                 self._audio_queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
-        # Ensure the current TTS loop exits by sending a termination signal
-        # self._audio_queue.put_nowait(None)
         self._clear_audio = False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):

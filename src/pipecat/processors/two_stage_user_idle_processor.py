@@ -44,7 +44,7 @@ class TwoStageUserIdleProcessor(UserIdleProcessor):
             return True
         else:
             # Final timeout - trigger end callback
-            logger.debug("Calling end callback")
+            logger.debug("User Idle, calling end callback")
             await self.end_callback(self)
             return False
 
