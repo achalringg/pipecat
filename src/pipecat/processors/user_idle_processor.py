@@ -8,8 +8,6 @@ import asyncio
 import inspect
 from typing import Awaitable, Callable, Union
 from loguru import logger
-
-
 from pipecat.frames.frames import (
     BotSpeakingFrame,
     CancelFrame,
@@ -104,7 +102,7 @@ class UserIdleProcessor(FrameProcessor):
 
     def _create_idle_task(self) -> None:
         """Creates the idle task if it hasn't been created yet."""
-        if self._idle_task is None:
+        if not self._idle_task:
             self._idle_task = self.create_task(self._idle_task_handler())
 
     @property
@@ -114,11 +112,8 @@ class UserIdleProcessor(FrameProcessor):
 
     async def _stop(self) -> None:
         """Stops and cleans up the idle monitoring task."""
-        logger.debug("Inside _stop")
-        if self._idle_task is not None:
-            logger.debug("About to stop task")
+        if self._idle_task:
             await self.cancel_task(self._idle_task)
-            logger.debug("Stopped the task")
             self._idle_task = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
