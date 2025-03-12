@@ -672,7 +672,7 @@ async def run_bot(
         deepgram_api_key=os.getenv("DEEPGRAM_API_KEY"),
         cartesia_api_key=os.getenv("CARTESIA_API_KEY"),
         tts_model=call_config.get(
-            "tts_model", "sonic" if tts_provider == "cartesia" else "eleven_turbo_v2_5"
+            "tts_model", "sonic-2" if tts_provider == "cartesia" else "eleven_turbo_v2_5"
         ),
     )
 

@@ -421,7 +421,6 @@ class TTSService(AIService):
         logger.debug(f"Before formatting:{text}")
         if self._text_formatter is not None:
             text = self._text_formatter(text)
-            logger.debug(f"After formatting:{text}")
         await self.process_generator(self.run_tts(text))
         await self.stop_processing_metrics()
         if self._push_text_frames:
