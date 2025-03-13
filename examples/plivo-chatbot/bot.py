@@ -472,10 +472,19 @@ async def run_bot(
 
         if "http" in tool_config:
             http_config = tool_config["http"]
+            # Get the URL from http_config - note that modifying this local variable
+            # won't affect the original http_config dictionary
             url = http_config.get("url")
             method = http_config.get("method", "POST")
-            headers = http_config.get("headers", {})
+            headers = http_config.get("headers", {}).copy()  # Create a copy of headers
+
+            # Add Content-Type header if not present
+            if "Content-Type" not in headers:
+                headers["Content-Type"] = "application/json"
+
             body = http_config.get("body")
+            if body and isinstance(body, dict):
+                body = body.copy()  # Create a copy of body if it exists and is a dict
 
             # Replace variables in headers
             for header_key, header_value in headers.items():
@@ -762,7 +771,7 @@ async def run_bot(
 
     if mute_during_intro or mute_while_bot_speaking:
         # Mute during first speech only
-        mute_strategy = set()
+        mute_strategy = {STTMuteStrategy.FUNCTION_CALL}
         if mute_during_intro:
             mute_strategy.add(STTMuteStrategy.MUTE_UNTIL_FIRST_BOT_COMPLETE)
         if mute_while_bot_speaking:
