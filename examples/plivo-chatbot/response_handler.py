@@ -1,29 +1,29 @@
-"""Response handlers for API responses.
+"""Response formatters for API responses.
 
-This module contains handler functions that process API responses
+This module contains formatter functions that process API responses
 before they are returned to the LLM, allowing for custom formatting
 and data transformation.
 """
 
 from loguru import logger
 
-# Dictionary to store all registered response handlers
-response_handlers = {}
+# Dictionary to store all registered response formatters
+response_formatters = {}
 
 
-def register_response_handler(name):
-    """Decorator to register a response handler function."""
+def register_response_formatter(name):
+    """Decorator to register a response formatter function."""
 
     def decorator(func):
-        response_handlers[name] = func
+        response_formatters[name] = func
         return func
 
     return decorator
 
 
-# Example response handler
-@register_response_handler("order_details_handler")
-async def order_details_handler(response_data, args):
+# Example response formatter
+@register_response_formatter("order_details_formatter")
+async def order_details_formatter(response_data, args):
     """Process order details response."""
     logger.debug(f"Processing order details response for order: {args.get('order_id', 'unknown')}")
     # Sample processing logic

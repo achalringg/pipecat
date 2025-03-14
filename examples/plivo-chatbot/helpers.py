@@ -4,6 +4,7 @@ import socket
 from datetime import datetime
 from typing import Callable, Optional
 
+import aiohttp
 from fastapi import HTTPException
 from loguru import logger
 from num_to_words import num_to_word as num2words
@@ -455,3 +456,15 @@ async def get_cache_key(function_name, args):
     sorted_args = dict(sorted(args.items()))
     args_str = json.dumps(sorted_args, sort_keys=True)
     return f"{function_name}:{args_str}"
+
+
+async def make_api_request(
+    session: aiohttp.ClientSession, method: str, url, headers, request_data=None
+):
+    """Make API request and return the JSON response."""
+    if method.upper() == "GET":
+        async with session.request(method, url, headers=headers) as response:
+            return await response.json()
+    else:
+        async with session.request(method, url, headers=headers, json=request_data) as response:
+            return await response.json()
