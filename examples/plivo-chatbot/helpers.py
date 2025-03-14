@@ -1,3 +1,4 @@
+import json
 import re
 import socket
 from datetime import datetime
@@ -438,5 +439,19 @@ def initialize_tts_service(
 # - **Payment Method:** UPI
 # - **Masked Card Number:** XXXX-XXXX-XXXX-1111
 
+
 # Since the order was completed before the promised timestamp of 04-02-2025, late fees are not applicable"""
-# print(format_tts_text(s))
+async def get_cache_key(function_name, args):
+    """Generate a cache key from function name and arguments.
+
+    Args:
+        function_name (str): Name of the function being called
+        args (dict): Arguments passed to the function
+
+    Returns:
+        str: A unique cache key string
+    """
+    # Sort the args dictionary to ensure consistent keys
+    sorted_args = dict(sorted(args.items()))
+    args_str = json.dumps(sorted_args, sort_keys=True)
+    return f"{function_name}:{args_str}"

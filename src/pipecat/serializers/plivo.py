@@ -81,5 +81,15 @@ class PlivoFrameSerializer(FrameSerializer):
                 audio=deserialized_data, num_channels=1, sample_rate=self._sample_rate
             )
             return audio_frame
+        elif message["event"] == "dtmf":
+            print(f"message: {message}")
+            try:
+                digit = message.get("digit")
+                print(f"Got dtmf clicked: {digit}")
+                return InputDTMFFrame(KeypadEntry(digit))
+            except ValueError as e:
+                # Handle case where string doesn't match any enum value
+                return None
         else:
+            print(f"message: {message}")
             return None

@@ -52,3 +52,6 @@ pipecat/examples/bot-ready-signalling/client/react-native/web-build/
 docs/api/_build/
 docs/api/api
 memory-bank/
+
+# Logs
+logs/*
