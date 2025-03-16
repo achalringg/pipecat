@@ -7,11 +7,14 @@ from the Pipecat framework.
 # Standard Library Imports
 import asyncio
 import base64
+import json
 import os
 import random
 import sys
 import time
 from typing import List, Union
+
+import aiocache
 
 # Third-Party Imports
 import aiohttp
@@ -23,15 +26,18 @@ from dotenv import load_dotenv
 from helpers import (
     convert_tools_for_llm_provider,
     format_tts_text,
+    get_cache_key,
     get_hostname,
     get_vad_params,
     initialize_tts_service,
+    make_api_request,
 )
 from hold_detector import HoldDetector
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
 from rag.helpers import rag_tool
 from rag.weaviate_script import get_weaviate_client
+from response_handler import response_formatters
 from starlette.websockets import WebSocket, WebSocketState
 from transcript_service import store_transcript
 from voicemail_detector import VoicemailDetector
@@ -184,6 +190,10 @@ def create_plivo_auth_headers(call_id, stream_id):
     return plivo_url, headers
 
 
+# Create cache instance
+cache = aiocache.Cache(aiocache.SimpleMemoryCache)
+
+
 def get_telephony_serialiser(provider, stream_id):
     if provider == "plivo":
         return PlivoFrameSerializer(stream_id=stream_id)
@@ -286,6 +296,24 @@ class BotSpeakingFrameMonitor(FrameProcessor):
                 )
         if self.waiting_for_final_message and isinstance(frame, BotSpeakingFrame):
             self.last_frame_time = asyncio.get_event_loop().time()
+
+
+async def cache_and_process_api_response(
+    response_json, tool_config, function_name, args, use_cache, cache_ttl
+):
+    """Process API response: cache raw result and apply response handler if needed."""
+    # Cache the raw result before applying response handler
+    if use_cache:
+        cache_key = await get_cache_key(function_name, args)
+        await cache.set(cache_key, response_json, ttl=cache_ttl)
+        logger.debug(f"Cached result for {function_name} with key {cache_key}, TTL {cache_ttl}s")
+
+    # Apply response handler if specified
+    response_handler = tool_config.get("response_formatter")
+    if response_handler and response_handler in response_formatters:
+        response_json = await response_formatters[response_handler](response_json, args)
+
+    return response_json
 
 
 async def run_bot(
@@ -471,6 +499,25 @@ async def run_bot(
             return
 
         if "http" in tool_config:
+            # Check if caching is enabled for this tool
+            use_cache = tool_config.get("cache_response", False)
+            cache_ttl = tool_config.get("cache_ttl", 300)  # Default 5 minutes TTL
+
+            # Try to get from cache if caching is enabled
+            if use_cache:
+                cache_key = await get_cache_key(function_name, args)
+                cached_result = await cache.get(cache_key)
+                if cached_result:
+                    logger.debug(f"Cache hit for {function_name} with key {cache_key}")
+
+                    # Apply response handler if specified
+                    response_formatter = tool_config.get("response_formatter")
+                    if response_formatter and response_formatter in response_formatters:
+                        cached_result = await response_formatters[response_formatter](
+                            cached_result, args
+                        )
+                    await result_callback({"status": "success", "data": cached_result})
+                    return
             http_config = tool_config["http"]
             # Get the URL from http_config - note that modifying this local variable
             # won't affect the original http_config dictionary
@@ -525,16 +572,19 @@ async def run_bot(
 
             try:
                 async with aiohttp.ClientSession() as session:
-                    if method.upper() == "GET":
-                        async with session.request(method, url, headers=headers) as response:
-                            response_json = await response.json()
-                            await result_callback({"status": "success", "data": response_json})
-                    else:
-                        async with session.request(
-                            method, url, headers=headers, json=request_data
-                        ) as response:
-                            response_json = await response.json()
-                            await result_callback({"status": "success", "data": response_json})
+                    response_json = await make_api_request(
+                        session,
+                        method,
+                        url,
+                        headers,
+                        request_data if method.upper() != "GET" else None,
+                    )
+
+                    # Process the response
+                    processed_response = await cache_and_process_api_response(
+                        response_json, tool_config, function_name, args, use_cache, cache_ttl
+                    )
+                    await result_callback({"status": "success", "data": processed_response})
             except Exception as e:
                 logger.error(f"Error executing HTTP request for function '{function_name}': {e}")
                 await result_callback({"status": "error", "message": str(e)})

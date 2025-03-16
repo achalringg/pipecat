@@ -10,7 +10,14 @@ import json
 from pydantic import BaseModel
 
 from pipecat.audio.utils import ulaw_to_pcm, pcm_to_ulaw, resample_audio
-from pipecat.frames.frames import AudioRawFrame, Frame, InputAudioRawFrame, StartInterruptionFrame
+from pipecat.frames.frames import (
+    AudioRawFrame,
+    Frame,
+    InputAudioRawFrame,
+    InputDTMFFrame,
+    KeypadEntry,
+    StartInterruptionFrame,
+)
 from pipecat.serializers.base_serializer import FrameSerializer, FrameSerializerType
 
 
@@ -50,9 +57,7 @@ class ExotelFrameSerializer(FrameSerializer):
     def deserialize(self, data: str | bytes) -> Frame | None:
         message = json.loads(data)
 
-        if message["event"] != "media":
-            return None
-        else:
+        if message["event"] == "media":
             payload_base64 = message["media"]["payload"]
             deserialized_data = base64.b64decode(payload_base64)
             # Exotel sends 8kHz, 16-bit mono PCM
@@ -65,3 +70,11 @@ class ExotelFrameSerializer(FrameSerializer):
                 audio=deserialized_data, num_channels=1, sample_rate=self._params.sample_rate
             )
             return audio_frame
+        elif message["event"] == "dtmf":
+            try:
+                digit = message.get("dtmf", {}).get("digit")
+                return InputDTMFFrame(KeypadEntry(digit))
+            except Exception as e:
+                # Handle case where string doesn't match any enum value
+                return None
+        return None
