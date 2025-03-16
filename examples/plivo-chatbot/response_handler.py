@@ -5,6 +5,7 @@ before they are returned to the LLM, allowing for custom formatting
 and data transformation.
 """
 
+import pandas as pd
 from loguru import logger
 
 # Dictionary to store all registered response formatters
@@ -22,14 +23,46 @@ def register_response_formatter(name):
 
 
 # Example response formatter
-@register_response_formatter("order_details_formatter")
-async def order_details_formatter(response_data, args):
+@register_response_formatter("practo_slots_formatter")
+async def practo_slots_formatter(response_data, args):
     """Process order details response."""
     logger.debug(f"Processing order details response for order: {args.get('order_id', 'unknown')}")
-    # Sample processing logic
-    if "order_details" in response_data:
-        # Format currency, dates, etc.
-        if "amount" in response_data["order_details"]:
-            amount = response_data["order_details"]["amount"]
-            response_data["order_details"]["formatted_amount"] = f"₹{amount:,.2f}"
-    return response_data
+
+    slots_dict = response_data.get("slots", [])
+
+    base_df = pd.DataFrame.from_records(slots_dict)
+    base_df_processed_list = []
+
+    for _, base_row in base_df.iterrows():
+        slot_info = base_row.get("slots", [])
+        slot_info_list = []
+        row_dict = dict(base_row)
+        row_dict.pop("slots", None)
+
+        for slot_info_item in slot_info:
+            slot_info_dict = {}
+
+            for key, value in slot_info_item.items():
+                if isinstance(value, list) and value:
+                    for key_, value_ in value[0].items():
+                        slot_info_dict[f"{key}_{key_}"] = value_
+                else:
+                    slot_info_dict[key] = value
+
+            slot_info_list.append(slot_info_dict)
+
+        slot_info_df = pd.DataFrame.from_records(slot_info_list)
+
+        for key__, value__ in row_dict.items():
+            if not isinstance(value__, list):
+                slot_info_df[key__] = value__
+
+        base_df_processed_list.append(slot_info_df)
+
+    base_df_processed_df = pd.concat(base_df_processed_list, ignore_index=True)
+    base_df_processed_df = base_df_processed_df.fillna({"banner_text": "", "relDay": ""})
+    filtered_df = base_df_processed_df.query("available == True")
+
+    return filtered_df[
+        ["ts", "procedures_name", "day", "date", "datestamp", "weekDay", "relDay"]
+    ].to_markdown(index=False)

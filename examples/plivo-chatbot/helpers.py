@@ -464,7 +464,9 @@ async def make_api_request(
     """Make API request and return the JSON response."""
     if method.upper() == "GET":
         async with session.request(method, url, headers=headers) as response:
+            response.raise_for_status()  # This will raise an HTTPError for 4xx/5xx responses
             return await response.json()
     else:
         async with session.request(method, url, headers=headers, json=request_data) as response:
+            response.raise_for_status()  # This will raise an HTTPError for 4xx/5xx responses
             return await response.json()
