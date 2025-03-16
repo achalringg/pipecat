@@ -26,7 +26,10 @@ def register_response_formatter(name):
 @register_response_formatter("practo_slots_formatter")
 async def practo_slots_formatter(response_data, args):
     """Process order details response."""
-    logger.debug(f"Processing order details response for order: {args.get('order_id', 'unknown')}")
+    logger.debug(
+        f"Processing order details response for doctor: {args.get('doctor_id', 'unknown')}"
+    )
+    logger.debug(f"Response: {response_data}")
 
     slots_dict = response_data.get("slots", [])
 
