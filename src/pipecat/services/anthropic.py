@@ -151,7 +151,7 @@ class AnthropicLLMService(LLMService):
             await self.push_frame(LLMFullResponseStartFrame())
             await self.start_processing_metrics()
 
-            logger.debug(
+            self.logger.debug(
                 f"Generating chat: {context.system} | {context.get_messages_for_logging()}"
             )
 
@@ -242,10 +242,10 @@ class AnthropicLLMService(LLMService):
                         cache_creation_input_tokens += (
                             event.message.usage.cache_creation_input_tokens
                         )
-                        logger.debug(f"Cache creation input tokens: {cache_creation_input_tokens}")
+                        self.logger.debug(f"Cache creation input tokens: {cache_creation_input_tokens}")
                     if hasattr(event.message.usage, "cache_read_input_tokens"):
                         cache_read_input_tokens += event.message.usage.cache_read_input_tokens
-                        logger.debug(f"Cache read input tokens: {cache_read_input_tokens}")
+                        self.logger.debug(f"Cache read input tokens: {cache_read_input_tokens}")
                     total_input_tokens = (
                         prompt_tokens + cache_creation_input_tokens + cache_read_input_tokens
                     )
@@ -261,7 +261,7 @@ class AnthropicLLMService(LLMService):
         except httpx.TimeoutException:
             await self._call_event_handler("on_completion_timeout")
         except Exception as e:
-            logger.exception(f"{self} exception: {e}")
+            self.logger.exception(f"{self} exception: {e}")
         finally:
             await self.stop_processing_metrics()
             await self.push_frame(LLMFullResponseEndFrame())
@@ -294,7 +294,7 @@ class AnthropicLLMService(LLMService):
         elif isinstance(frame, LLMUpdateSettingsFrame):
             await self._update_settings(frame.settings)
         elif isinstance(frame, LLMEnablePromptCachingFrame):
-            logger.debug(f"Setting enable prompt caching to: [{frame.enable}]")
+            self.logger.debug(f"Setting enable prompt caching to: [{frame.enable}]")
             self._settings["enable_prompt_caching_beta"] = frame.enable
         else:
             await self.push_frame(frame, direction)

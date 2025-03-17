@@ -175,7 +175,7 @@ class FrameProcessor:
     def link(self, processor: "FrameProcessor"):
         self._next = processor
         processor._prev = self
-        logger.debug(f"Linking {self} -> {self._next}")
+        self.logger.debug(f"Linking {self} -> {self._next}")
 
     def get_event_loop(self) -> asyncio.AbstractEventLoop:
         if not self._task_manager:
@@ -218,11 +218,11 @@ class FrameProcessor:
             await self.__input_queue.put((frame, direction, callback))
 
     async def pause_processing_frames(self):
-        logger.trace(f"{self}: pausing frame processing")
+        self.logger.trace(f"{self}: pausing frame processing")
         self.__should_block_frames = True
 
     async def resume_processing_frames(self):
-        logger.trace(f"{self}: resuming frame processing")
+        self.logger.trace(f"{self}: resuming frame processing")
         self.__input_event.set()
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
@@ -296,7 +296,7 @@ class FrameProcessor:
             # Cancel the input task. This will stop processing queued frames.
             await self.__cancel_input_task()
         except Exception as e:
-            logger.exception(f"Uncaught exception in {self}: {e}")
+            self.logger.exception(f"Uncaught exception in {self}: {e}")
             await self.push_error(ErrorFrame(str(e)))
             raise
 
@@ -314,21 +314,21 @@ class FrameProcessor:
         try:
             timestamp = self._clock.get_time() if self._clock else 0
             if direction == FrameDirection.DOWNSTREAM and self._next:
-                logger.trace(f"Pushing {frame} from {self} to {self._next}")
+                self.logger.trace(f"Pushing {frame} from {self} to {self._next}")
                 if self._observer:
                     await self._observer.on_push_frame(
                         self, self._next, frame, direction, timestamp
                     )
                 await self._next.queue_frame(frame, direction)
             elif direction == FrameDirection.UPSTREAM and self._prev:
-                logger.trace(f"Pushing {frame} upstream from {self} to {self._prev}")
+                self.logger.trace(f"Pushing {frame} upstream from {self} to {self._prev}")
                 if self._observer:
                     await self._observer.on_push_frame(
                         self, self._prev, frame, direction, timestamp
                     )
                 await self._prev.queue_frame(frame, direction)
         except Exception as e:
-            logger.exception(f"Uncaught exception in {self}: {e}")
+            self.logger.exception(f"Uncaught exception in {self}: {e}")
             await self.push_error(ErrorFrame(str(e)))
             raise
 
@@ -336,7 +336,7 @@ class FrameProcessor:
         # If we are trying to push a frame but we still have no clock, it means
         # we didn't process a StartFrame.
         if not self._clock:
-            logger.error(
+            self.logger.error(
                 f"{self} not properly initialized, missing super().process_frame(frame, direction)?"
             )
             return False
@@ -357,11 +357,11 @@ class FrameProcessor:
     async def __input_frame_task_handler(self):
         while True:
             if self.__should_block_frames:
-                logger.trace(f"{self}: frame processing paused")
+                self.logger.trace(f"{self}: frame processing paused")
                 await self.__input_event.wait()
                 self.__input_event.clear()
                 self.__should_block_frames = False
-                logger.trace(f"{self}: frame processing resumed")
+                self.logger.trace(f"{self}: frame processing resumed")
 
             (frame, direction, callback) = await self.__input_queue.get()
 
@@ -398,7 +398,7 @@ class FrameProcessor:
                 else:
                     handler(self, *args, **kwargs)
         except Exception as e:
-            logger.exception(f"Exception in event handler {event_name}: {e}")
+            self.logger.exception(f"Exception in event handler {event_name}: {e}")
 
     def __str__(self):
         return self.name
