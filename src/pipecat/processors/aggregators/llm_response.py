@@ -291,7 +291,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
 
     async def _handle_user_started_speaking(self, _: UserStartedSpeakingFrame):
         if len(self._aggregation) > 0:
-            selflogger.debug(f"Dropping {self._aggregation}")
+            self.logger.debug(f"Dropping {self._aggregation}")
             self._aggregation = ""
         self._last_user_speaking_time = time.time()
         self._user_speaking = True

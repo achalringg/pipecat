@@ -222,7 +222,7 @@ class DeepgramSTTService(STTService):
             )
 
         if not await self._connection.start(options=self._settings, addons=self._addons):
-            selflogger.error(f"{self}: unable to connect to Deepgram")
+            self.logger.error(f"{self}: unable to connect to Deepgram")
 
     async def _disconnect(self):
         if self._connection.is_connected:

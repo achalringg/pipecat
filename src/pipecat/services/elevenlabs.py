@@ -400,7 +400,7 @@ class ElevenLabsTTSService(InterruptibleWordTTSService):
 
         try:
             if not self._websocket:
-                selflogger.debug("No websocket:Connecting to ElevenLabs")
+                self.logger.debug("No websocket:Connecting to ElevenLabs")
                 await self._connect()
                 self.logger.debug("Connected to ElevenLabs")
 
@@ -421,7 +421,7 @@ class ElevenLabsTTSService(InterruptibleWordTTSService):
                 return
             yield None
         except Exception as e:
-            selflogger.error(f"{self} exception: {e}")
+            self.logger.error(f"{self} exception: {e}")
 
 
 class ElevenLabsHttpTTSService(TTSService):
