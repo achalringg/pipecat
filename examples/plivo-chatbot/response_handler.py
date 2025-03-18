@@ -66,6 +66,9 @@ async def practo_slots_formatter(response_data, args):
     base_df_processed_df = base_df_processed_df.fillna({"banner_text": "", "relDay": ""})
     filtered_df = base_df_processed_df.query("available == True")
 
-    return filtered_df[
-        ["ts", "procedures_name", "day", "date", "datestamp", "weekDay", "relDay"]
-    ].to_markdown(index=False)
+    if filtered_df.shape[0] > 0:
+        return filtered_df[
+            ["ts", "day", "date", "datestamp", "weekDay", "relDay"]
+        ].to_markdown(index=False)
+    else:
+        return "No slots available"
