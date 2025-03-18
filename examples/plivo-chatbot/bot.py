@@ -210,21 +210,8 @@ async def cleanup_connection(
     transcript_handler: TranscriptHandler,
     task,
     task_references,
-    function_call_monitor = list(),
+    function_call_monitor=list(),
 ):
-    if function_call_monitor:
-        function_call_monitor_dict = {i:True for i in list(set(function_call_monitor))}
-        logger.info(f"updating db for all function calls {function_call_monitor_dict}")
-        current_analysis_value = await fetch_column_value("calls", callback_call_id, ["analysis"])
-        if current_analysis_value.get("data"):                
-            current_analysis_value = current_analysis_value["data"][0]["analysis"]
-            current_analysis_value.update(function_call_monitor_dict)
-            update_db_response = await update_db("calls", callback_call_id, {"analysis": current_analysis_value})
-            logger.info(f"Update db response for id {callback_call_id}: {update_db_response}")
-        else:
-            logger.error(f"Failed to fetch column value for id {callback_call_id} ")
-    
-    
     logger.info(f"Performing connection cleanup for {callback_call_id}")
     if transcript_handler.messages:
         history = [
@@ -240,6 +227,19 @@ async def cleanup_connection(
         logger.debug("Cancelling new bot tasks")
         t.cancel()
     task_references.clear()
+    if function_call_monitor:
+        function_call_monitor_dict = {i: True for i in list(set(function_call_monitor))}
+        logger.info(f"updating db for all function calls {function_call_monitor_dict}")
+        current_analysis_value = await fetch_column_value("calls", callback_call_id, ["analysis"])
+        if current_analysis_value.get("data"):
+            current_analysis_value = current_analysis_value["data"][0]["analysis"]
+            current_analysis_value.update(function_call_monitor_dict)
+            update_db_response = await update_db(
+                "calls", callback_call_id, {"analysis": current_analysis_value}
+            )
+            logger.info(f"Update db response for id {callback_call_id}: {update_db_response}")
+        else:
+            logger.error(f"Failed to fetch column value for id {callback_call_id} ")
 
 
 async def end_call(
@@ -253,12 +253,12 @@ async def end_call(
     task,
     task_references,
 ):
-    try:                            
+    try:
         if provider == "plivo":
             async with aiohttp.ClientSession() as session:
                 plivo_url, headers = create_plivo_auth_headers(call_id, stream_id)
                 logger.debug(f"Making call to Plivo URL to end call:{plivo_url}")
-                
+
                 async with session.delete(plivo_url, headers=headers) as response:
                     if response.status == 204:
                         logger.info("Successfully informed Plivo to end the call.")
