@@ -79,6 +79,7 @@ from pipecat.processors.aggregators.openai_llm_context import (
     OpenAILLMContextFrame,
 )
 from pipecat.processors.audio.vad.silero import SileroVAD
+from pipecat.processors.dtmf_aggregator import DTMFAggregator
 from pipecat.processors.filters.stt_mute_filter import (
     STTMuteConfig,
     STTMuteFilter,
@@ -858,6 +859,22 @@ async def run_bot(
             filler_frequency=call_config.get("filler_config", {}).get("filler_frequency", 0.2),
         )
         pipeline_steps.append(backchannel_processor)
+
+    if call_config.get("dtmf_input"):
+        dtmf_input = call_config.get("dtmf_input")
+        dtmf_timeout = dtmf_input.get("timeout", 3.0)
+        dtmf_digits = dtmf_input.get("digits")
+        end_on_str = dtmf_input.get("end", "")
+        reset_on_str = dtmf_input.get("reset", "")
+        dtmf_end_on = set(end_on_str.split(",")) if end_on_str else set()
+        dtmf_reset_on = set(reset_on_str.split(",")) if reset_on_str else set()
+        dtmf_aggregator = DTMFAggregator(
+            timeout=dtmf_timeout,
+            digits=dtmf_digits,
+            end_on=dtmf_end_on,
+            reset_on=dtmf_reset_on,
+        )
+        pipeline_steps.extend([dtmf_aggregator])
 
     pipeline_steps.extend(
         [

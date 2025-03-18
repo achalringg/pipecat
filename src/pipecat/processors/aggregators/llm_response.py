@@ -314,10 +314,11 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         self._aggregation += f" {text}" if self._aggregation else text
         # We just got a final result, so let's reset interim results.
         self._seen_interim_results = False
-        if not self._user_speaking and (
-            time.time() - self._last_user_speaking_time < self._late_transcription_timeout
-        ):
-            await self.push_aggregation()
+        if not self._user_speaking:
+            if (time.time() - self._last_user_speaking_time < self._late_transcription_timeout) or (
+                frame.metadata.get("push_aggregation", False)
+            ):
+                await self.push_aggregation()
         # Reset aggregation timer.
         # self._aggregation_event.set()
 

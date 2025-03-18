@@ -87,8 +87,7 @@ class PlivoFrameSerializer(FrameSerializer):
                 if digit is None:
                     print(f"Error processing DTMF: 'digit' key not present in message: {message}")
                     return None
-                print(f"Got dtmf clicked: {digit}")
-                return InputDTMFFrame(key=KeypadEntry(digit))
+                return InputDTMFFrame(KeypadEntry(digit))
             except (ValueError, KeyError) as e:
                 # Handle case where string doesn't match any enum value or key is missing.
                 print(f"Error processing DTMF: {e}")
