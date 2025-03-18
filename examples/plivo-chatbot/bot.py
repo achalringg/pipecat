@@ -79,6 +79,7 @@ from pipecat.processors.aggregators.openai_llm_context import (
     OpenAILLMContextFrame,
 )
 from pipecat.processors.audio.vad.silero import SileroVAD
+from pipecat.processors.dtmf_aggregator import DTMFAggregator
 from pipecat.processors.filters.stt_mute_filter import (
     STTMuteConfig,
     STTMuteFilter,
@@ -209,21 +210,8 @@ async def cleanup_connection(
     transcript_handler: TranscriptHandler,
     task,
     task_references,
-    function_call_monitor = list(),
+    function_call_monitor=list(),
 ):
-    if function_call_monitor:
-        function_call_monitor_dict = {i:True for i in list(set(function_call_monitor))}
-        logger.info(f"updating db for all function calls {function_call_monitor_dict}")
-        current_analysis_value = await fetch_column_value("calls", callback_call_id, ["analysis"])
-        if current_analysis_value.get("data"):                
-            current_analysis_value = current_analysis_value["data"][0]["analysis"]
-            current_analysis_value.update(function_call_monitor_dict)
-            update_db_response = await update_db("calls", callback_call_id, {"analysis": current_analysis_value})
-            logger.info(f"Update db response for id {callback_call_id}: {update_db_response}")
-        else:
-            logger.error(f"Failed to fetch column value for id {callback_call_id} ")
-    
-    
     logger.info(f"Performing connection cleanup for {callback_call_id}")
     if transcript_handler.messages:
         history = [
@@ -239,6 +227,19 @@ async def cleanup_connection(
         logger.debug("Cancelling new bot tasks")
         t.cancel()
     task_references.clear()
+    if function_call_monitor:
+        function_call_monitor_dict = {i: True for i in list(set(function_call_monitor))}
+        logger.info(f"updating db for all function calls {function_call_monitor_dict}")
+        current_analysis_value = await fetch_column_value("calls", callback_call_id, ["analysis"])
+        if current_analysis_value.get("data"):
+            current_analysis_value = current_analysis_value["data"][0]["analysis"]
+            current_analysis_value.update(function_call_monitor_dict)
+            update_db_response = await update_db(
+                "calls", callback_call_id, {"analysis": current_analysis_value}
+            )
+            logger.info(f"Update db response for id {callback_call_id}: {update_db_response}")
+        else:
+            logger.error(f"Failed to fetch column value for id {callback_call_id} ")
 
 
 async def end_call(
@@ -252,12 +253,12 @@ async def end_call(
     task,
     task_references,
 ):
-    try:                            
+    try:
         if provider == "plivo":
             async with aiohttp.ClientSession() as session:
                 plivo_url, headers = create_plivo_auth_headers(call_id, stream_id)
                 logger.debug(f"Making call to Plivo URL to end call:{plivo_url}")
-                
+
                 async with session.delete(plivo_url, headers=headers) as response:
                     if response.status == 204:
                         logger.info("Successfully informed Plivo to end the call.")
@@ -925,6 +926,22 @@ async def run_bot(
             filler_frequency=call_config.get("filler_config", {}).get("filler_frequency", 0.2),
         )
         pipeline_steps.append(backchannel_processor)
+
+    if call_config.get("dtmf_input"):
+        dtmf_input = call_config.get("dtmf_input")
+        dtmf_timeout = dtmf_input.get("timeout", 3.0)
+        dtmf_digits = dtmf_input.get("digits")
+        end_on_str = dtmf_input.get("end", "")
+        reset_on_str = dtmf_input.get("reset", "")
+        dtmf_end_on = set(end_on_str.split(",")) if end_on_str else set()
+        dtmf_reset_on = set(reset_on_str.split(",")) if reset_on_str else set()
+        dtmf_aggregator = DTMFAggregator(
+            timeout=dtmf_timeout,
+            digits=dtmf_digits,
+            end_on=dtmf_end_on,
+            reset_on=dtmf_reset_on,
+        )
+        pipeline_steps.extend([dtmf_aggregator])
 
     pipeline_steps.extend(
         [

@@ -7,6 +7,7 @@ from typing import Callable, Optional
 import aiohttp
 from fastapi import HTTPException
 from loguru import logger
+from typing import Dict
 from num_to_words import num_to_word as num2words
 from openai.types.chat import ChatCompletionToolParam
 
@@ -48,6 +49,34 @@ def call_config_validator(call_config):
             raise HTTPException(
                 status_code=400,
                 detail="For 'te-IN' or 'gu-IN' language, 'stt_provider' must be 'azure'",
+            )
+    dtmf_input = call_config.get("dtmf_input")
+    if dtmf_input:
+        if not isinstance(dtmf_input, dict):
+            raise HTTPException(status_code=400, detail="dtmf_input must be a dictionary")
+
+        digits = dtmf_input.get("digits")
+        timeout = dtmf_input.get("timeout")
+        end = dtmf_input.get("end")
+        reset = dtmf_input.get("reset")
+
+        if digits is not None and not isinstance(digits, int):
+            raise HTTPException(status_code=400, detail="dtmf_input.digits must be an integer")
+
+        if timeout is not None and not isinstance(timeout, (int, float)):
+            raise HTTPException(
+                status_code=400, detail="dtmf_input.timeout must be an integer or float"
+            )
+
+        if end is not None and not isinstance(end, str):
+            raise HTTPException(status_code=400, detail="dtmf_input.end must be a string")
+
+        if reset is not None and not isinstance(reset, str):
+            raise HTTPException(status_code=400, detail="dtmf_input.reset must be a string")
+
+        if not digits and not end:
+            raise HTTPException(
+                status_code=400, detail="Either dtmf_input.digits or dtmf_input.end must be present"
             )
 
 
