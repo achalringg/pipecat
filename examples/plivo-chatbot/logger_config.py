@@ -6,7 +6,7 @@ import logging
 import os
 import sys
 import traceback
-from typing import Optional, Dict, Any
+from typing import Any, Dict, Optional
 
 import logging_loki
 from loguru import logger
@@ -71,7 +71,7 @@ def add_call_id(record):
 logger = logger.patch(add_call_id)
 
 # Add console handler with custom formatter
-logger.add(sys.stderr, level="DEBUG", colorize=True, enqueue=True, format=formatter)
+logger.add(sys.stderr, level="DEBUG", colorize=True, enqueue=True, format=formatter, catch=True)
 
 # Add file handler with custom formatter
 logger.add(
@@ -81,6 +81,8 @@ logger.add(
     level="DEBUG",
     enqueue=True,
     format=formatter,
+    mode="a",
+    catch=True,
 )
 
 # Add Loki handler if GRAFANA_HOST is set
@@ -131,7 +133,7 @@ if GRAFANA_HOST:
                 traceback.print_exc()
 
     # Add Loki sink
-    logger.add(LokiSink().write, level="DEBUG")
+    logger.add(LokiSink().write, level="DEBUG", enqueue=True, catch=True)
 
 
 # Helper functions
