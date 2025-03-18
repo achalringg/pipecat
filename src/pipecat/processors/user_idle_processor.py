@@ -7,12 +7,15 @@
 import asyncio
 import inspect
 from typing import Awaitable, Callable, Union
+
 from loguru import logger
+
 from pipecat.frames.frames import (
     BotSpeakingFrame,
     CancelFrame,
     EndFrame,
     Frame,
+    InputDTMFFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
 )
@@ -154,6 +157,8 @@ class UserIdleProcessor(FrameProcessor):
                 self._interrupted = False
                 self._idle_event.set()
             elif isinstance(frame, BotSpeakingFrame):
+                self._idle_event.set()
+            elif isinstance(frame, InputDTMFFrame):
                 self._idle_event.set()
 
     async def cleanup(self) -> None:
