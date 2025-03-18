@@ -18,6 +18,7 @@ from helpers import call_config_validator
 from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from transcript_service import get_transcript_text, get_transcript_url
+from webcall_bot import run_webcall_bot
 
 # Add after the existing imports
 session = aioboto3.Session(
@@ -373,6 +374,18 @@ async def websocket_endpoint(
         # Ensure the WebSocket is removed from the dictionary when closed
         if callback_call_id and callback_call_id in websocket_connections:
             del websocket_connections[callback_call_id]
+
+
+@app.post("/webcall")
+async def webcall_endpoint():
+    try:
+        await run_webcall_bot()
+        print("ok")
+    except Exception as e:
+        print(traceback.print_exc())
+        print(f"Error in WebSocket connection: {str(e)}", flush=True)
+    finally:
+        print("ok")
 
 
 @app.post("/plivo_hangup_callback")

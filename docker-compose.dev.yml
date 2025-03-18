@@ -3,39 +3,11 @@ version: "3.9"
 services:
   app:
     build:
-      context: .         
+      context: .
       dockerfile: examples/plivo-chatbot/Dockerfile
     restart: always
     ports:
       - "8765:8765"
     volumes:
-      - ./examples/plivo-chatbot:/app            
+      - ./examples/plivo-chatbot:/app
     command: python server.py
-    depends_on:
-      - weaviate
-  
-
-  weaviate:
-    command:
-    - --host
-    - 0.0.0.0
-    - --port
-    - '9090'
-    - --scheme
-    - http
-    image: cr.weaviate.io/semitechnologies/weaviate:1.28.4
-    ports:
-    - 9090:9090
-    - 50051:50051
-    volumes:
-    - weaviate_data:/var/lib/weaviate
-    restart: on-failure:0
-    environment:
-      QUERY_DEFAULTS_LIMIT: 25
-      AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: 'true'
-      PERSISTENCE_DATA_PATH: '/var/lib/weaviate'
-      ENABLE_API_BASED_MODULES: 'true'
-      CLUSTER_HOSTNAME: 'node1'
-
-volumes:
-  weaviate_data:
