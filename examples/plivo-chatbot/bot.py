@@ -33,6 +33,7 @@ from helpers import (
     make_api_request,
 )
 from hold_detector import HoldDetector
+from logger_config import set_call_context, with_call_id
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
 from rag.helpers import rag_tool
@@ -210,21 +211,22 @@ async def cleanup_connection(
     transcript_handler: TranscriptHandler,
     task,
     task_references,
-    function_call_monitor = list(),
+    function_call_monitor=list(),
 ):
     if function_call_monitor:
-        function_call_monitor_dict = {i:True for i in list(set(function_call_monitor))}
+        function_call_monitor_dict = {i: True for i in list(set(function_call_monitor))}
         logger.info(f"updating db for all function calls {function_call_monitor_dict}")
         current_analysis_value = await fetch_column_value("calls", callback_call_id, ["analysis"])
-        if current_analysis_value.get("data"):                
+        if current_analysis_value.get("data"):
             current_analysis_value = current_analysis_value["data"][0]["analysis"]
             current_analysis_value.update(function_call_monitor_dict)
-            update_db_response = await update_db("calls", callback_call_id, {"analysis": current_analysis_value})
+            update_db_response = await update_db(
+                "calls", callback_call_id, {"analysis": current_analysis_value}
+            )
             logger.info(f"Update db response for id {callback_call_id}: {update_db_response}")
         else:
             logger.error(f"Failed to fetch column value for id {callback_call_id} ")
-    
-    
+
     logger.info(f"Performing connection cleanup for {callback_call_id}")
     if transcript_handler.messages:
         history = [
@@ -253,12 +255,12 @@ async def end_call(
     task,
     task_references,
 ):
-    try:                            
+    try:
         if provider == "plivo":
             async with aiohttp.ClientSession() as session:
                 plivo_url, headers = create_plivo_auth_headers(call_id, stream_id)
                 logger.debug(f"Making call to Plivo URL to end call:{plivo_url}")
-                
+
                 async with session.delete(plivo_url, headers=headers) as response:
                     if response.status == 204:
                         logger.info("Successfully informed Plivo to end the call.")
@@ -299,14 +301,15 @@ async def fetch_column_value(table_name: str, primary_id: str, column_name: list
         async with aiohttp.ClientSession() as session:
             async with session.post(url, json=payload, headers=headers) as response:
                 if response.status != 200:
-                    logger.error(f"Failed API call. Status: {response.status}, Response: {await response.text()}")
+                    logger.error(
+                        f"Failed API call. Status: {response.status}, Response: {await response.text()}"
+                    )
                     return {}
                 response_data = await response.json()
                 return response_data
     except Exception as e:
         logger.exception(f"Error in fetch_column_value: {str(e)}")
         return {}
-
 
 
 async def update_db(table_name: str, primary_id: str, column_values: dict[str, any]):
@@ -329,6 +332,7 @@ async def update_db(table_name: str, primary_id: str, column_values: dict[str, a
             else:
                 logger.error(f"{primary_id} Failed to update db: {response.text}")
                 return False
+
 
 # Define BotSpeakingFrameMonitor
 class BotSpeakingFrameMonitor(FrameProcessor):
@@ -378,6 +382,7 @@ async def cache_and_process_api_response(
 async def run_bot(
     websocket_client: WebSocket, call_id, stream_id, callback_call_id, call_config=None
 ):
+    set_call_context(callback_call_id)
     # Default configurations
     llm_model = "gpt-4o-mini"
     llm_provider = "openai"  # Added llm_provider to config Groq
@@ -404,9 +409,9 @@ async def run_bot(
         "Give me a moment to find that information!",
     ]
     # Override defaults with call_config if provided
-    
+
     function_call_monitor = list()
-    
+
     if call_config:
         logger.debug("Overrriding values", call_config)
         pre_query_phrases = call_config.get("pre_query_response_phrases", pre_query_phrases)
@@ -490,7 +495,7 @@ async def run_bot(
 
     async def end_call_function(function_name, tool_call_id, args, llm, context, result_callback):
         function_call_monitor.append("end_call_called")
- 
+
         logger.debug("End call function called")
 
         final_message = args["final_message"]
@@ -994,7 +999,12 @@ async def run_bot(
         else:
             logger.error(f"call_config is null: {callback_call_id}")
         await cleanup_connection(
-            callback_call_id, context_aggregator, transcript_handler, task, task_references, function_call_monitor
+            callback_call_id,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+            function_call_monitor,
         )
 
     runner = PipelineRunner(handle_sigint=False)
