@@ -6,7 +6,8 @@ import logging
 import os
 import sys
 import traceback
-from typing import Optional
+from typing import Optional, Dict, Any
+
 import logging_loki
 from loguru import logger
 
@@ -27,9 +28,26 @@ except ValueError:
     pass
 
 
-# Define a filter that adds call_id from contextvar to log records
+# Define a custom formatter function that guarantees call_id is present
+def formatter(record: Dict[str, Any]) -> str:
+    """Format log record with call_id, ensuring it exists."""
+    # Always ensure extra dict exists
+    if "extra" not in record:
+        record["extra"] = {}
+
+    # Always ensure call_id exists in extra with a default value
+    call_id = record["extra"].get("call_id", "unknown")
+
+    # Base format
+    format_str = "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | [call_id:{call_id}] | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>"
+
+    # Replace {call_id} with the actual value
+    return format_str.replace("{call_id}", call_id)
+
+
+# Define a filter that adds call_id to all records
 def add_call_id(record):
-    """Add call_id to log record for both console and Loki output"""
+    """Add call_id to log record for all outputs"""
     if "extra" not in record:
         record["extra"] = {}
 
@@ -38,40 +56,31 @@ def add_call_id(record):
     except Exception:
         call_id = "unknown"
 
-    record["extra"].update(
-        {
-            "call_id": call_id,
-            "tags": {
-                "application": "pipecat",
-                "call_id": call_id,
-                "level": record["level"].name.lower(),
-            },
-        }
-    )
+    # Always ensure call_id exists in extra
+    record["extra"]["call_id"] = call_id
+    record["extra"]["tags"] = {
+        "application": "pipecat",
+        "call_id": call_id,
+        "level": record["level"].name.lower(),
+    }
+
     return record
 
 
-# Configure the logger with the call_id filter
-# This ensures EVERY instance of logger gets this filter
-logger = logger.configure(patcher=add_call_id)
+# Configure the logger with our custom filter
+logger = logger.patch(add_call_id)
 
-# Add console handler
-logger.add(
-    sys.stderr,
-    format="<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | [call_id:{extra[call_id]}] | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>",
-    level="DEBUG",
-    colorize=True,
-    enqueue=True,
-)
+# Add console handler with custom formatter
+logger.add(sys.stderr, level="DEBUG", colorize=True, enqueue=True, format=formatter)
 
-# Add file handler
+# Add file handler with custom formatter
 logger.add(
     f"{log_directory}/pipecat.log",
-    format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | [call_id:{extra[call_id]}] | {name}:{function}:{line} - {message}",
     rotation="15 day",
     retention="30 days",
     level="DEBUG",
     enqueue=True,
+    format=formatter,
 )
 
 # Add Loki handler if GRAFANA_HOST is set
@@ -87,8 +96,20 @@ if GRAFANA_HOST:
         def write(self, message):
             try:
                 record = message.record
+
+                # Always ensure extra dict exists
+                if "extra" not in record:
+                    record["extra"] = {}
+
+                # Always ensure call_id exists with a default value
                 call_id = record["extra"].get("call_id", "unknown")
-                tags = record["extra"].get("tags", {})
+
+                # Use the same tags as the filter adds
+                tags = {
+                    "application": "pipecat",
+                    "call_id": call_id,
+                    "level": record["level"].name.lower(),
+                }
 
                 # Create logging record
                 log_record = logging.LogRecord(

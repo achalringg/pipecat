@@ -738,4 +738,11 @@ if __name__ == "__main__":
     environment = os.getenv("ENVIRONMENT", "production")
     reload = environment == "development"
     workers = 1 if environment == "development" else 2
-    uvicorn.run("server:app", host="0.0.0.0", port=8765, reload=reload, workers=2)
+    uvicorn.run(
+        "server:app",
+        host="0.0.0.0",
+        port=8765,
+        reload=reload,
+        workers=workers,
+        timeout_graceful_shutdown=10,
+    )

@@ -157,8 +157,8 @@ load_dotenv(override=True)
 #     sample_rate=0.5,
 # )
 
-logger.remove(0)
-logger.add(sys.stderr, level="DEBUG")
+# logger.remove(0)
+# logger.add(sys.stderr, level="DEBUG")
 
 
 # Define TTSCompletionListener
