@@ -299,14 +299,15 @@ async def fetch_column_value(table_name: str, primary_id: str, column_name: list
         async with aiohttp.ClientSession() as session:
             async with session.post(url, json=payload, headers=headers) as response:
                 if response.status != 200:
-                    logger.error(f"Failed API call. Status: {response.status}, Response: {await response.text()}")
+                    logger.error(
+                        f"Failed API call. Status: {response.status}, Response: {await response.text()}"
+                    )
                     return {}
                 response_data = await response.json()
                 return response_data
     except Exception as e:
         logger.exception(f"Error in fetch_column_value: {str(e)}")
         return {}
-
 
 
 async def update_db(table_name: str, primary_id: str, column_values: dict[str, any]):
@@ -329,6 +330,7 @@ async def update_db(table_name: str, primary_id: str, column_values: dict[str, a
             else:
                 logger.error(f"{primary_id} Failed to update db: {response.text}")
                 return False
+
 
 # Define BotSpeakingFrameMonitor
 class BotSpeakingFrameMonitor(FrameProcessor):
@@ -404,9 +406,9 @@ async def run_bot(
         "Give me a moment to find that information!",
     ]
     # Override defaults with call_config if provided
-    
+
     function_call_monitor = list()
-    
+
     if call_config:
         logger.debug("Overrriding values", call_config)
         pre_query_phrases = call_config.get("pre_query_response_phrases", pre_query_phrases)
@@ -490,7 +492,7 @@ async def run_bot(
 
     async def end_call_function(function_name, tool_call_id, args, llm, context, result_callback):
         function_call_monitor.append("end_call_called")
- 
+
         logger.debug("End call function called")
 
         final_message = args["final_message"]
@@ -994,7 +996,12 @@ async def run_bot(
         else:
             logger.error(f"call_config is null: {callback_call_id}")
         await cleanup_connection(
-            callback_call_id, context_aggregator, transcript_handler, task, task_references, function_call_monitor
+            callback_call_id,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+            function_call_monitor,
         )
 
     runner = PipelineRunner(handle_sigint=False)
