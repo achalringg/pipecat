@@ -418,7 +418,7 @@ class TTSService(AIService):
         if self._text_filter:
             self._text_filter.reset_interruption()
             text = self._text_filter.filter(text)
-        logger.debug(f"Before formatting:{text}")
+        self.logger.debug(f"Before formatting:{text}")
         if self._text_formatter is not None:
             text = self._text_formatter(text)
         await self.process_generator(self.run_tts(text))

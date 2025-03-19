@@ -9,7 +9,7 @@ import aioboto3
 import aiohttp
 
 # IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
-import logger_config
+from pipecat.utils import logger_config
 import plivo
 import redis.asyncio as redis
 import uvicorn
@@ -18,7 +18,6 @@ from botocore.exceptions import ClientError
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from helpers import call_config_validator
-from logger_config import set_call_context, with_call_id
 from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from transcript_service import get_transcript_text, get_transcript_url

@@ -618,7 +618,7 @@ class AzureTTSService(AzureBaseTTSService):
 
     async def run_tts(self, text: str) -> AsyncGenerator[Frame, None]:
         text = text.lstrip()
-        logger.debug(f"Generating TTS: [{text}]")
+        self.logger.debug(f"Generating TTS: [{text}]")
 
         try:
             if self._speech_synthesizer is None:
@@ -649,7 +649,7 @@ class AzureTTSService(AzureBaseTTSService):
                         sample_rate=self.sample_rate,
                         num_channels=1,
                     )
-                logger.debug(f"Ending TTS:[{text}]")
+                self.logger.debug(f"Ending TTS:[{text}]")
                 yield TTSStoppedFrame()
 
             except Exception as e:

@@ -12,7 +12,7 @@ import logging_loki
 from loguru import logger
 
 # Create a context variable for call_id
-call_id_var = contextvars.ContextVar("call_id", default="unknown")
+# call_id_var = contextvars.ContextVar("call_id", default="unknown")
 
 # Set up log directory
 log_directory = os.getenv("LOG_DIRECTORY", "/tmp/logs")
@@ -35,43 +35,49 @@ def formatter(record: Dict[str, Any]) -> str:
     if "extra" not in record:
         record["extra"] = {}
 
-    # Always ensure call_id exists in extra with a default value
     call_id = record["extra"].get("call_id", "unknown")
-
-    # Base format
-    format_str = "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | [call_id:{call_id}] | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>"
-
-    # Replace {call_id} with the actual value
-    return format_str.replace("{call_id}", call_id)
-
-
-# Define a filter that adds call_id to all records
-def add_call_id(record):
-    """Add call_id to log record for all outputs"""
-    if "extra" not in record:
-        record["extra"] = {}
-
-    try:
-        call_id = call_id_var.get()
-    except Exception:
-        call_id = "unknown"
-
-    # Always ensure call_id exists in extra
-    record["extra"]["call_id"] = call_id
     record["extra"]["tags"] = {
         "application": "pipecat",
         "call_id": call_id,
         "level": record["level"].name.lower(),
     }
 
-    return record
+    # Base format
+    format_str = "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | [{call_id}] | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>"
+
+    # Replace {call_id} with the actual value
+    return format_str.replace("{call_id}", call_id)
+
+
+# Define a filter that adds call_id to all records
+# def add_call_id(record):
+#     """Add call_id to log record for all outputs"""
+#     if "extra" not in record:
+#         record["extra"] = {}
+
+#     # Loguru applies bound extra values after any patch functions are run. So, if you set in bind, it will override the value added in this function
+#     print("Message fron logger_config Call_id", record["extra"].get("call_id", "unknown"))
+#     try:
+#         call_id = call_id_var.get()
+#     except Exception:
+#         call_id = "unknown"
+
+#     # Always ensure call_id exists in extra
+#     record["extra"]["call_id"] = call_id
+#     record["extra"]["tags"] = {
+#         "application": "pipecat",
+#         "call_id": call_id,
+#         "level": record["level"].name.lower(),
+#     }
+
+#     return record
 
 
 # Configure the logger with our custom filter
-logger = logger.patch(add_call_id)
+# logger = logger.patch(add_call_id)
 
 # Add console handler with custom formatter
-logger.add(sys.stderr, level="DEBUG", colorize=True, enqueue=True, format=formatter, catch=True)
+logger.add(sys.stderr, level="DEBUG", colorize=True, format=formatter, catch=True)
 
 # Add file handler with custom formatter
 logger.add(
@@ -79,7 +85,6 @@ logger.add(
     rotation="15 day",
     retention="30 days",
     level="DEBUG",
-    enqueue=True,
     format=formatter,
     mode="a",
     catch=True,
@@ -133,50 +138,50 @@ if GRAFANA_HOST:
                 traceback.print_exc()
 
     # Add Loki sink
-    logger.add(LokiSink().write, level="DEBUG", enqueue=True, catch=True)
+    logger.add(LokiSink().write, level="DEBUG", catch=True)
 
 
 # Helper functions
-def set_call_context(call_id: str):
-    """Set call_id in context for logging."""
-    if call_id:
-        call_id_var.set(call_id)
-    return call_id_var.get()
+# def set_call_context(call_id: str):
+#     """Set call_id in context for logging."""
+#     if call_id:
+#         call_id_var.set(call_id)
+#     return call_id_var.get()
 
 
 # Decorator to set call_id in contextvar for each function call
-def with_call_id(func):
-    @functools.wraps(func)
-    async def wrapper(*args, **kwargs):
-        # Try to find call_id in arguments based on parameter names
-        call_id = None
+# def with_call_id(func):
+#     @functools.wraps(func)
+#     async def wrapper(*args, **kwargs):
+#         # Try to find call_id in arguments based on parameter names
+#         call_id = None
 
-        # Check kwargs first
-        if "callback_call_id" in kwargs:
-            call_id = kwargs.get("callback_call_id")
-        elif "call_id" in kwargs:
-            call_id = kwargs.get("call_id")
+#         # Check kwargs first
+#         if "callback_call_id" in kwargs:
+#             call_id = kwargs.get("callback_call_id")
+#         elif "call_id" in kwargs:
+#             call_id = kwargs.get("call_id")
 
-        # If not found in kwargs, check position args
-        # run_bot has callback_call_id as 4th arg
-        elif len(args) >= 4 and hasattr(func, "__name__") and func.__name__ == "run_bot":
-            call_id = args[3]
+#         # If not found in kwargs, check position args
+#         # run_bot has callback_call_id as 4th arg
+#         elif len(args) >= 4 and hasattr(func, "__name__") and func.__name__ == "run_bot":
+#             call_id = args[3]
 
-        if call_id:
-            # Set the context variable for this async task
-            token = call_id_var.set(call_id)
-            try:
-                # Log the function entry with the call_id
-                logger.debug(f"Starting {func.__name__} with call_id: {call_id}")
-                return await func(*args, **kwargs)
-            finally:
-                # Reset to previous value when done
-                call_id_var.reset(token)
-        else:
-            return await func(*args, **kwargs)
+#         if call_id:
+#             # Set the context variable for this async task
+#             token = call_id_var.set(call_id)
+#             try:
+#                 # Log the function entry with the call_id
+#                 logger.debug(f"Starting {func.__name__} with call_id: {call_id}")
+#                 return await func(*args, **kwargs)
+#             finally:
+#                 # Reset to previous value when done
+#                 call_id_var.reset(token)
+#         else:
+#             return await func(*args, **kwargs)
 
-    return wrapper
+#     return wrapper
 
 
 # Export these for use in other modules
-__all__ = ["logger", "call_id_var", "set_call_context", "with_call_id"]
+__all__ = ["logger"]

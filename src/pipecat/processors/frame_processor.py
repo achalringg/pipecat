@@ -84,6 +84,7 @@ class FrameProcessor:
         # task. This avoid problems like audio overlapping. System frames are the
         # exception to this rule. This create this task.
         self.__push_frame_task: Optional[asyncio.Task] = None
+        self.logger = logger  # Will later be replaced with a bound logger
 
     @property
     def id(self) -> int:
@@ -233,6 +234,9 @@ class FrameProcessor:
             self._enable_usage_metrics = frame.enable_usage_metrics
             self._report_only_initial_ttfb = frame.report_only_initial_ttfb
             self._observer = frame.observer
+            # Extract call_id from StartFrame metadata and set it
+            if frame.metadata and "call_id" in frame.metadata:
+                self.logger = logger.bind(call_id=frame.metadata["call_id"])
             await self.__start(frame)
         elif isinstance(frame, StartInterruptionFrame):
             await self._start_interruption()

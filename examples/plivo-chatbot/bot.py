@@ -33,7 +33,6 @@ from helpers import (
     make_api_request,
 )
 from hold_detector import HoldDetector
-from logger_config import set_call_context, with_call_id
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
 from rag.helpers import rag_tool
@@ -382,7 +381,6 @@ async def cache_and_process_api_response(
 async def run_bot(
     websocket_client: WebSocket, call_id, stream_id, callback_call_id, call_config=None
 ):
-    set_call_context(callback_call_id)
     # Default configurations
     llm_model = "gpt-4o-mini"
     llm_provider = "openai"  # Added llm_provider to config Groq
@@ -971,7 +969,10 @@ async def run_bot(
             enable_metrics=True,
             audio_in_sample_rate=8000,
             audio_out_sample_rate=8000,
-            start_metadata={"voicemail_detect": voicemail_detect},
+            start_metadata={
+                "voicemail_detect": voicemail_detect,
+                "call_id": callback_call_id or call_id,
+            },
         ),
     )
 
