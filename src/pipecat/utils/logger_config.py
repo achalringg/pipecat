@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 from loguru import logger
 from loki_logger_handler.formatters.loguru_formatter import LoguruFormatter
 from loki_logger_handler.loki_logger_handler import LokiLoggerHandler
+import datetime
 
 # Create a context variable for call_id
 # call_id_var = contextvars.ContextVar("call_id", default="unknown")
@@ -27,6 +28,33 @@ try:
     logger.remove(0)
 except ValueError:
     pass
+
+
+def format_timestamp(ts=None):
+    """
+    Convert a timestamp to a formatted string with milliseconds.
+
+    Args:
+        ts (float, optional): Unix timestamp in seconds. If None, uses current time.
+
+    Returns:
+        str: Formatted timestamp string with milliseconds
+    """
+    if ts is None:
+        # Use current time if no timestamp provided
+        dt_obj = datetime.datetime.now()
+    else:
+        # Convert Unix timestamp to datetime
+        dt_obj = datetime.datetime.fromtimestamp(ts)
+
+    # Format the base timestamp
+    formatted_time = dt_obj.strftime("%Y-%m-%d %H:%M:%S")
+
+    # Add milliseconds
+    millis = f"{int(dt_obj.microsecond / 1000):03d}"
+
+    # Combine the formatted time with milliseconds
+    return f"{formatted_time}.{millis}"
 
 
 # Define a custom formatter function that guarantees call_id is present
@@ -100,21 +128,21 @@ if GRAFANA_HOST:
     class CustomLoguruFormatter(LoguruFormatter):
         def format(self, record):
             formatted, loki_metadata = super().format(record)
-            if "extra" not in record:
-                record["extra"] = {}
-
-            # Always ensure call_id exists with a default value
-            call_id = record["extra"].get("call_id", "unknown")
-            if call_id:
-                loki_metadata["call_id"] = call_id
-            return formatted, loki_metadata
+            formatted_str = (
+                f"<green>{format_timestamp(formatted['timestamp'])}</green> | "
+                f"<level>{formatted['level']:<8}</level> | "
+                f"[{formatted.get('call_id', 'unknown')}] | "
+                f"<cyan>{formatted['name']}</cyan>:<cyan>{formatted['function']}</cyan>:<cyan>{formatted.get('line', '')}</cyan> - "
+                f"<level>{formatted['message']}</level>"
+            )
+            return formatted_str, loki_metadata
 
     loki_handler = LokiLoggerHandler(
         url=LOKI_URL,
         labels=static_labels,
         label_keys={},  # Additional log record keys to extract as labels if needed
         timeout=10,  # Timeout in seconds for batching
-        default_formatter=LoguruFormatter(),
+        default_formatter=CustomLoguruFormatter(),
     )
     # Configure Loguru to send logs to Loki (with JSON serialization)
     logger.configure(
