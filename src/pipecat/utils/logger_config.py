@@ -128,14 +128,13 @@ if GRAFANA_HOST:
     class CustomLoguruFormatter(LoguruFormatter):
         def format(self, record):
             formatted, loki_metadata = super().format(record)
-            formatted_str = (
-                f"<green>{format_timestamp(formatted['timestamp'])}</green> | "
-                f"<level>{formatted['level']:<8}</level> | "
+            formatted["message"] = (
+                f"{formatted['level']:<8}|"
                 f"[{formatted.get('call_id', 'unknown')}] | "
-                f"<cyan>{formatted['name']}</cyan>:<cyan>{formatted['function']}</cyan>:<cyan>{formatted.get('line', '')}</cyan> - "
-                f"<level>{formatted['message']}</level>"
+                f"{formatted['name']}:{formatted['function']}:{formatted.get('line', '')} - "
+                f"{formatted['message']}"
             )
-            return formatted_str, loki_metadata
+            return formatted, loki_metadata
 
     loki_handler = LokiLoggerHandler(
         url=LOKI_URL,
