@@ -97,14 +97,6 @@ if GRAFANA_HOST:
     # Static labels to attach to all logs
     static_labels = {"application": "pipecat"}
 
-    loki_handler = LokiLoggerHandler(
-        url=LOKI_URL,
-        labels=static_labels,
-        label_keys={},  # Additional log record keys to extract as labels if needed
-        timeout=10,  # Timeout in seconds for batching
-        default_formatter=LoguruFormatter(),
-    )
-
     class CustomLoguruFormatter(LoguruFormatter):
         def format(self, record):
             formatted, loki_metadata = super().format(record)
@@ -116,6 +108,13 @@ if GRAFANA_HOST:
             loki_metadata["call_id"] = call_id
             return formatted, loki_metadata
 
+    loki_handler = LokiLoggerHandler(
+        url=LOKI_URL,
+        labels=static_labels,
+        label_keys={},  # Additional log record keys to extract as labels if needed
+        timeout=10,  # Timeout in seconds for batching
+        default_formatter=LoguruFormatter(),
+    )
     # Configure Loguru to send logs to Loki (with JSON serialization)
     logger.configure(
         handlers=[{"sink": loki_handler, "serialize": True, "level": "DEBUG", "catch": True}]
