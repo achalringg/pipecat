@@ -8,8 +8,9 @@ import sys
 import traceback
 from typing import Any, Dict, Optional
 
-import logging_loki
 from loguru import logger
+from loki_logger_handler.formatters.loguru_formatter import LoguruFormatter
+from loki_logger_handler.loki_logger_handler import LokiLoggerHandler
 
 # Create a context variable for call_id
 # call_id_var = contextvars.ContextVar("call_id", default="unknown")
@@ -77,7 +78,7 @@ def formatter(record: Dict[str, Any]) -> str:
 # logger = logger.patch(add_call_id)
 
 # Add console handler with custom formatter
-logger.add(sys.stderr, level="DEBUG", colorize=True, format=formatter, catch=True)
+# logger.add(sys.stderr, level="DEBUG", colorize=True, format=formatter, catch=True)
 
 # Add file handler with custom formatter
 logger.add(
@@ -93,52 +94,32 @@ logger.add(
 # Add Loki handler if GRAFANA_HOST is set
 if GRAFANA_HOST:
     LOKI_URL = f"http://{GRAFANA_HOST}:3100/loki/api/v1/push"
+    # Static labels to attach to all logs
+    static_labels = {"application": "pipecat"}
 
-    class LokiSink:
-        def __init__(self):
-            self.handler = logging_loki.LokiHandler(
-                url=LOKI_URL, version="1", tags={"application": "pipecat"}
-            )
+    loki_handler = LokiLoggerHandler(
+        url=LOKI_URL,
+        labels=static_labels,
+        label_keys={},  # Additional log record keys to extract as labels if needed
+        timeout=10,  # Timeout in seconds for batching
+        default_formatter=LoguruFormatter(),
+    )
 
-        def write(self, message):
-            try:
-                record = message.record
+    class CustomLoguruFormatter(LoguruFormatter):
+        def format(self, record):
+            formatted, loki_metadata = super().format(record)
+            if "extra" not in record:
+                record["extra"] = {}
 
-                # Always ensure extra dict exists
-                if "extra" not in record:
-                    record["extra"] = {}
+            # Always ensure call_id exists with a default value
+            call_id = record["extra"].get("call_id", "unknown")
+            loki_metadata["call_id"] = call_id
+            return formatted, loki_metadata
 
-                # Always ensure call_id exists with a default value
-                call_id = record["extra"].get("call_id", "unknown")
-
-                # Use the same tags as the filter adds
-                tags = {
-                    "application": "pipecat",
-                    "call_id": call_id,
-                    "level": record["level"].name.lower(),
-                }
-
-                # Create logging record
-                log_record = logging.LogRecord(
-                    name=record["name"],
-                    level=record["level"].no,
-                    pathname=record["file"].path,
-                    lineno=record["line"],
-                    msg=record["message"],
-                    args=(),
-                    exc_info=None,
-                )
-
-                # Add tags for Loki
-                log_record.tags = tags
-
-                self.handler.emit(log_record)
-            except Exception as e:
-                print(f"Error in LokiSink.write: {e}", file=sys.stderr)
-                traceback.print_exc()
-
-    # Add Loki sink
-    logger.add(LokiSink().write, level="DEBUG", catch=True)
+    # Configure Loguru to send logs to Loki (with JSON serialization)
+    logger.configure(
+        handlers=[{"sink": loki_handler, "serialize": True, "level": "DEBUG", "catch": True}]
+    )
 
 
 # Helper functions
