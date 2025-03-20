@@ -105,7 +105,8 @@ if GRAFANA_HOST:
 
             # Always ensure call_id exists with a default value
             call_id = record["extra"].get("call_id", "unknown")
-            loki_metadata["call_id"] = call_id
+            if call_id:
+                loki_metadata["call_id"] = call_id
             return formatted, loki_metadata
 
     loki_handler = LokiLoggerHandler(
