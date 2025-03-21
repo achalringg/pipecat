@@ -393,7 +393,7 @@ def initialize_tts_service(
             voice_id=voice,
             params=input_params,
             model=tts_model,
-            sample_rate=8000,
+            sample_rate=16000,
             text_formatter=text_formatter,
         )
     elif tts_provider == "google":
