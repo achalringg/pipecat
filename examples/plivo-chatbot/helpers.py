@@ -21,10 +21,10 @@ from pipecat.services.google import GoogleTTSService
 from pipecat.transcriptions.language import Language
 
 
-def get_vad_params(advanced_vad):
+def get_vad_params(advanced_vad, bot_logger):
     if advanced_vad:
         # Params to use when the bot is speaking
-        logger.debug("Setting Advanced VAD")
+        bot_logger.debug("Setting Advanced VAD")
         vad_params_speaking = VADParams(
             confidence=0.75, start_secs=0.30, stop_secs=0.7, min_volume=0.6
         )

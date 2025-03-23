@@ -31,7 +31,7 @@ class VoicemailDetector(FrameProcessor):
         await super().process_frame(frame, direction)
         # Update mute status
         if isinstance(frame, STTMuteFrame):
-            logger.debug(f"Setting mute to {frame.mute}")
+            self.logger.debug(f"Setting mute to {frame.mute}")
             self.is_muted = frame.mute
         # elif isinstance(frame, BotStartedSpeakingFrame):
         #     if self.voicemail_detected:
@@ -48,12 +48,12 @@ class VoicemailDetector(FrameProcessor):
         elif isinstance(frame, TranscriptionFrame):
             text = frame.text.lower()
             if self.is_muted:
-                logger.debug(f"Transcript Frame:{text}")
+                self.logger.debug(f"Transcript Frame:{text}")
                 # Voicemail detection
                 if not self._first_speech_handled and any(
                     phrase in text for phrase in self.voicemail_phrases
                 ):
-                    logger.debug("Voicemail detected")
+                    self.logger.debug("Voicemail detected")
                     await self.push_frame(
                         VADParamsUpdateFrame(self.vad_params_bot_silent), FrameDirection.UPSTREAM
                     )

@@ -116,6 +116,7 @@ from pipecat.transports.network.fastapi_websocket import (
 )
 from pipecat.vad.silero import SileroVADAnalyzer
 
+# bot_logger = None
 
 class TranscriptHandler:
     """Handles real-time transcript processing and output.
@@ -140,7 +141,7 @@ class TranscriptHandler:
             processor: The TranscriptProcessor that emitted the update
             frame: TranscriptionUpdateFrame containing new messages
         """
-        logger.debug(f"Received transcript update with {len(frame.messages)} new messages")
+        bot_logger.debug(f"Received transcript update with {len(frame.messages)} new messages")
 
         for msg in frame.messages:
             self.messages.append(msg)
@@ -212,7 +213,7 @@ async def cleanup_connection(
     task_references,
     function_call_monitor=list(),
 ):
-    logger.info(f"Performing connection cleanup for {callback_call_id}")
+    logger.info(f"Performing connection cleanup for {callback_call_id}", call_id=callback_call_id)
     if transcript_handler.messages:
         history = [
             {"role": msg.role, "content": msg.content} for msg in transcript_handler.messages
@@ -220,16 +221,16 @@ async def cleanup_connection(
     else:
         history = context_aggregator.assistant().context.get_messages_for_persistent_storage()
     await store_transcript(callback_call_id, history)
-    logger.debug(f"Stored transcript with length: {len(history)}")
+    logger.debug(f"Stored transcript with length: {len(history)}", call_id=callback_call_id)
     # await task.queue_frame(CancelFrame())
     await task.cancel()
     for t in task_references:
-        logger.debug("Cancelling new bot tasks")
+        logger.debug("Cancelling new bot tasks", call_id=callback_call_id)
         t.cancel()
     task_references.clear()
     if function_call_monitor:
         function_call_monitor_dict = {i: True for i in list(set(function_call_monitor))}
-        logger.info(f"updating db for all function calls {function_call_monitor_dict}")
+        logger.info(f"updating db for all function calls {function_call_monitor_dict}", call_id=callback_call_id)
         current_analysis_value = await fetch_column_value("calls", callback_call_id, ["analysis"])
         if current_analysis_value.get("data"):
             current_analysis_value = current_analysis_value["data"][0]["analysis"]
@@ -237,9 +238,9 @@ async def cleanup_connection(
             update_db_response = await update_db(
                 "calls", callback_call_id, {"analysis": current_analysis_value}
             )
-            logger.info(f"Update db response for id {callback_call_id}: {update_db_response}")
+            logger.info(f"Update db response for id {callback_call_id}: {update_db_response}",call_id=callback_call_id)
         else:
-            logger.error(f"Failed to fetch column value for id {callback_call_id} ")
+            logger.error(f"Failed to fetch column value for id {callback_call_id} ", call_id)
 
 
 async def end_call(
@@ -257,15 +258,15 @@ async def end_call(
         if provider == "plivo":
             async with aiohttp.ClientSession() as session:
                 plivo_url, headers = create_plivo_auth_headers(call_id, stream_id)
-                logger.debug(f"Making call to Plivo URL to end call:{plivo_url}")
+                logger.debug(f"Making call to Plivo URL to end call:{plivo_url}", call_id=callback_call_id)
 
                 async with session.delete(plivo_url, headers=headers) as response:
                     if response.status == 204:
-                        logger.info("Successfully informed Plivo to end the call.")
+                        logger.info("Successfully informed Plivo to end the call.", call_id=callback_call_id)
                         return True
                     else:
                         logger.error(
-                            f"Failed to end the call with Plivo. Status: {response.status}"
+                            f"Failed to end the call with Plivo. Status: {response.status}", call_id=callback_call_id
                         )
                         return False
         elif provider == "exotel":
@@ -283,7 +284,7 @@ async def end_call(
                 )
             return True
     except Exception as e:
-        logger.exception("End call failed")
+        logger.exception("End call failed", call_id=callback_call_id)
         return False
 
 
@@ -380,6 +381,9 @@ async def cache_and_process_api_response(
 async def run_bot(
     websocket_client: WebSocket, call_id, stream_id, callback_call_id, call_config=None
 ):
+    global bot_logger
+    bot_logger = logger.bind(call_id=callback_call_id or call_id)
+    bot_logger.info(f"Call config: {call_config}")
     # Default configurations
     llm_model = "gpt-4o-mini"
     llm_provider = "openai"  # Added llm_provider to config Groq
@@ -410,7 +414,7 @@ async def run_bot(
     function_call_monitor = list()
 
     if call_config:
-        logger.debug("Overrriding values", call_config)
+        bot_logger.debug("Overrriding values", call_config)
         pre_query_phrases = call_config.get("pre_query_response_phrases", pre_query_phrases)
         llm_model = call_config.get("llm_model", llm_model)
         llm_provider = call_config.get(
@@ -446,10 +450,9 @@ async def run_bot(
         advanced_vad = call_config.get("advanced_vad", advanced_vad)
         telephony_provider = call_config.get("telephony_provider", telephony_provider)
 
-    logger.info(f"Call config: {call_config}")
     # Create the final_message_done_event for synchronization
     final_message_done_event = asyncio.Event()
-    vad_params_speaking, vad_params_bot_silent = get_vad_params(advanced_vad)
+    vad_params_speaking, vad_params_bot_silent = get_vad_params(advanced_vad, bot_logger)
     bot_speaking_frame_monitor = BotSpeakingFrameMonitor(
         final_message_done_event, vad_params_bot_silent, vad_params_speaking
     )
@@ -493,7 +496,7 @@ async def run_bot(
     async def end_call_function(function_name, tool_call_id, args, llm, context, result_callback):
         function_call_monitor.append("end_call_called")
 
-        logger.debug("End call function called")
+        bot_logger.debug("End call function called")
 
         final_message = args["final_message"]
         await llm.push_frame(TTSSpeakFrame(final_message))
@@ -526,9 +529,9 @@ async def run_bot(
         task_references.append(inactivity_task)
 
         # Wait for the event
-        logger.debug("Waiting for final message audio to finish...")
+        bot_logger.debug("Waiting for final message audio to finish...")
         await final_message_done_event.wait()
-        logger.debug("Final message audio has been sent.")
+        bot_logger.debug("Final message audio has been sent.")
 
         # Reset the flag
         bot_speaking_frame_monitor.waiting_for_final_message = False
@@ -548,7 +551,7 @@ async def run_bot(
     async def generic_function_handler(
         function_name, tool_call_id, args, llm, context, result_callback
     ):
-        logger.debug(f"Generic function handler called for function: {function_name}")
+        bot_logger.debug(f"Generic function handler called for function: {function_name}")
         function_call_monitor.append(f"{function_name}_called")
         # speak a filler word only 60% of the times
         if random.random() < 0.6:
@@ -576,7 +579,7 @@ async def run_bot(
                 cache_key = await get_cache_key(function_name, args)
                 cached_result = await cache.get(cache_key)
                 if cached_result:
-                    logger.debug(f"Cache hit for {function_name} with key {cache_key}")
+                    bot_logger.debug(f"Cache hit for {function_name} with key {cache_key}")
 
                     # Apply response handler if specified
                     response_formatter = tool_config.get("response_formatter")
@@ -636,7 +639,7 @@ async def run_bot(
                 for arg_key, arg_value in args.items():
                     url = url.replace(f"{{{{{arg_key}}}}}", str(arg_value))
 
-            logger.debug(f"Making API call: url: {url} headers: {headers} body:{request_data}")
+            bot_logger.debug(f"Making API call: url: {url} headers: {headers} body:{request_data}")
 
             try:
                 async with aiohttp.ClientSession() as session:
@@ -654,7 +657,7 @@ async def run_bot(
                     )
                     await result_callback({"status": "success", "data": processed_response})
             except Exception as e:
-                logger.error(f"Error executing HTTP request for function '{function_name}': {e}")
+                bot_logger.error(f"Error executing HTTP request for function '{function_name}': {e}")
                 await result_callback({"status": "error", "message": str(e)})
         else:
             await result_callback(
@@ -691,7 +694,7 @@ async def run_bot(
         phrase = random.choice(pre_query_phrases)
         await tts.say(phrase)
         """Query the knowledge base for the answer to the question."""
-        print(f"Querying knowledge base for question: {arguments['question']}")
+        bot_logger.info(f"Querying knowledge base for question: {arguments['question']}")
         question = arguments["question"]
         formatting_instructions = """
         Format the result in a concise answer the number of words should be less than 50 words. Answer only to the query which user asked and don't add anything from your side. Also this will be used in a call conversation so change the numbers to words wherever relevant. query-> 
@@ -713,11 +716,11 @@ async def run_bot(
 
         # in case someone passes invalid knowledgebase
         if answer == None:
-            logger.debug("kb_id not found on weaviate!")
+            bot_logger.debug("kb_id not found on weaviate!")
             answer = "I am sorry i couldn't find anything!"
 
         end = time.perf_counter()
-        print(f"Time taken: {end - start:.2f} seconds")
+        bot_logger.info(f"Time taken: {end - start:.2f} seconds")
         await result_callback(answer)
 
     # make this dynamic later on
@@ -760,7 +763,7 @@ async def run_bot(
             # metrics=SentryMetrics(),
         )
     elif stt_provider == "google":
-        logger.debug("Google STT initilaising")
+        bot_logger.debug("Google STT initilaising")
         languages = list({Language(language)})
         # list of languages you want to support; adjust if needed
         stt = GoogleSTTService(
@@ -771,7 +774,7 @@ async def run_bot(
             location="us",
             # metrics=SentryMetrics(),
         )
-        logger.debug("Google STT initiaised")
+        bot_logger.debug("Google STT initiaised")
     elif stt_provider == "azure":
         stt = AzureSTTService(
             api_key=os.getenv("AZURE_SPEECH_API_KEY"),
@@ -814,7 +817,7 @@ async def run_bot(
 
     async def warning_callback(idle_processor: TwoStageUserIdleProcessor):
         function_call_monitor.append("warning_callback_called")
-        logger.debug("Idle warning: asking the user if they are present.")
+        bot_logger.debug("Idle warning: asking the user if they are present.")
         # await tts.say("I couldn't catch that. Are you still there?")
         if idle_processor.last_speaker == "user":
             message = {
@@ -846,7 +849,7 @@ async def run_bot(
     async def end_callback(
         idle_processor: Union[UserIdleProcessor, TwoStageUserIdleProcessor, None],
     ):
-        logger.debug("Ending call")
+        bot_logger.debug("Ending call")
         success = await end_call(
             telephony_provider,
             call_id,
@@ -977,7 +980,7 @@ async def run_bot(
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
-        logger.info("New client connection")
+        bot_logger.info("New client connection")
         # Kick off the conversation.
         await tts.say(intro_message)
         # messages.append({"role": "system", "content": "Please introduce yourself to the user."})
@@ -990,14 +993,14 @@ async def run_bot(
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
-        logger.info("Client disconnected")
+        bot_logger.info("Client disconnected")
 
         # close weaviate connection
         if call_config:
             if call_config.get("use_rag", False):
                 await weaviate_client.close()
         else:
-            logger.error(f"call_config is null: {callback_call_id}")
+            bot_logger.error(f"call_config is null: {callback_call_id}")
         await cleanup_connection(
             callback_call_id,
             context_aggregator,
