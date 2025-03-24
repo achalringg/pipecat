@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import traceback
@@ -14,10 +15,10 @@ from bot import run_bot
 from botocore.exceptions import ClientError
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
-from helpers import call_config_validator
 from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
-from transcript_service import get_transcript_text, get_transcript_url
+from utils.generic_functions.common import call_config_validator
+from utils.transcript import get_transcript_text, get_transcript_url
 from webcall_bot import run_webcall_bot
 
 # Add after the existing imports
@@ -377,10 +378,18 @@ async def websocket_endpoint(
 
 
 @app.post("/webcall")
-async def webcall_endpoint():
+async def webcall_endpoint(request: Request):
     try:
-        await run_webcall_bot()
-        print("ok")
+        call_details = await request.json()
+        print(f"make_call request body:{call_details}")
+        call_config_validator(call_details.get("call_config"))
+        update_call_status_url = call_details.get("update_call_status_url")
+        call_id = call_details.get("call_id")
+        call_config = call_details.get("call_config")
+        await set_call_config(call_id, call_config)
+        asyncio.create_task(run_webcall_bot(call_id, call_config, update_call_status_url))
+        print("Process started")
+        return {"message": "call started successfully"}
     except Exception as e:
         print(traceback.print_exc())
         print(f"Error in WebSocket connection: {str(e)}", flush=True)
