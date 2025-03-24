@@ -1,4 +1,4 @@
-import re
+import re  # noqa: D100
 from typing import Callable, Optional
 
 from num_to_words import num_to_word as num2words

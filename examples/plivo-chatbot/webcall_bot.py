@@ -14,6 +14,7 @@ from env_config import api_config
 from livekit import api
 from loguru import logger
 from rag.weaviate_script import get_weaviate_client
+from utils.callbacks import end_callback, warning_callback
 from utils.frames_monitor import BotSpeakingFrameMonitor
 from utils.generic_functions.common import (
     convert_tools_for_llm_provider,
@@ -24,9 +25,15 @@ from utils.llm import initialize_llm_service
 from utils.llm_functions.end_call import end_call, end_call_function
 from utils.llm_functions.generic_function import generic_function_handler
 from utils.llm_functions.query_kb import query_knowledge_base
+from utils.pipeline import (
+    initialize_filler_config,
+    initialize_hold_detector,
+    initialize_stt_mute_strategy,
+    initialize_user_idle,
+    initialize_voicemail_detector,
+)
 from utils.stt import initialize_stt_service
 from utils.tools import base_tools
-from utils.pipeline import initialize_stt_mute_strategy
 from utils.transcript import TranscriptHandler
 from utils.tts import format_tts_text, initialize_tts_service
 
@@ -283,6 +290,76 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
     pipeline_steps.extend(
         [
             stt,
+        ]
+    )
+    initialize_voicemail_detector(
+        mute_during_intro,
+        mute_while_bot_speaking,
+        voicemail_detect,
+        pipeline_steps,
+        vad_params_bot_silent,
+        lambda idle_proc: end_callback(
+            idle_proc,
+            telephony_provider,
+            call_id,
+            None,
+            None,
+            None,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+            logger,
+        ),
+    )
+    initialize_hold_detector(
+        call_hold_config,
+        lambda idle_proc: end_callback(
+            idle_proc,
+            telephony_provider,
+            call_id,
+            None,
+            None,
+            None,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+            logger,
+        ),
+        pipeline_steps,
+    )
+    initialize_filler_config(call_config, transport, tts_voice, language, pipeline_steps)
+    user_idle = initialize_user_idle(
+        idle_timeout_warning,
+        idle_timeout_end,
+        lambda idle_proc: end_callback(
+            idle_proc,
+            telephony_provider,
+            call_id,
+            None,
+            None,
+            None,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+            logger,
+        ),
+        lambda idle_proc: warning_callback(idle_proc, user_idle, context, logger),
+    )
+
+    pipeline_steps.extend(
+        [
+            transcript.user(),
+            user_idle,
+            context_aggregator.user(),
+            llm,  # LLM
+            tts,  # Text-To-Speech
+            bot_speaking_frame_monitor,  # Add BotSpeakingFrameMonitor here
+            transport.output(),  # Websocket output to client
+            transcript.assistant(),
+            context_aggregator.assistant(),
         ]
     )
 

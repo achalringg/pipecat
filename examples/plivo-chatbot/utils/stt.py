@@ -1,10 +1,9 @@
 from deepgram import LiveOptions  # noqa: D100
 from env_config import api_config
 
-
 from pipecat.processors.metrics.sentry import SentryMetrics
 from pipecat.services.azure import AzureSTTService
-from pipecat.services.deepgram import DeepgramSTTService, DeepgramTTSService
+from pipecat.services.deepgram import DeepgramSTTService
 from pipecat.services.gladia import GladiaSTTService
 from pipecat.services.google import (
     GoogleSTTService,

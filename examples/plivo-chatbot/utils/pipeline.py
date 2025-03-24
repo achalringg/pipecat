@@ -7,6 +7,8 @@ from pipecat.processors.filters.stt_mute_filter import (
     STTMuteFilter,
     STTMuteStrategy,
 )
+from pipecat.processors.two_stage_user_idle_processor import TwoStageUserIdleProcessor
+from pipecat.processors.user_idle_processor import UserIdleProcessor
 
 
 def initialize_stt_mute_strategy(mute_during_intro, mute_while_bot_speaking, pipeline_steps):
@@ -58,3 +60,22 @@ def initialize_hold_detector(call_hold_config, end_callback, pipeline_steps):
             end_callback=end_callback, end_count=call_hold_config.get("end_count", 3)
         )
         pipeline_steps.append(hold_detector)
+
+
+def initialize_user_idle(
+    idle_timeout_warning,
+    idle_timeout_end,
+    end_callback,
+    warning_callback,
+):
+    if idle_timeout_warning == 0 or idle_timeout_warning == idle_timeout_end:
+        user_idle = UserIdleProcessor(callback=end_callback, timeout=idle_timeout_end)
+    else:
+        user_idle = TwoStageUserIdleProcessor(
+            warning_timeout=idle_timeout_warning,
+            end_timeout=idle_timeout_end,
+            warning_callback=warning_callback,
+            end_callback=end_callback,
+        )
+
+    return user_idle

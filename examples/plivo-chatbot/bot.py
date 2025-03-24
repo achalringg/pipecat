@@ -14,10 +14,10 @@ from typing import Union
 from cache import cache
 from dotenv import load_dotenv
 from env_config import api_config
-from hold_detector import HoldDetector
 from loguru import logger
 from rag.weaviate_script import get_weaviate_client
 from starlette.websockets import WebSocket
+from utils.callbacks import end_callback, warning_callback
 from utils.frames_monitor import BotSpeakingFrameMonitor
 from utils.generic_functions.cleanup import cleanup_connection
 from utils.generic_functions.common import (
@@ -33,19 +33,18 @@ from utils.pipeline import (
     initialize_filler_config,
     initialize_hold_detector,
     initialize_stt_mute_strategy,
+    initialize_user_idle,
     initialize_voicemail_detector,
 )
 from utils.stt import initialize_stt_service
 from utils.tools import base_tools
 from utils.transcript import TranscriptHandler
 from utils.tts import format_tts_text, initialize_tts_service
-from voicemail_detector import VoicemailDetector
 
 # First-Party Imports
 from pipecat.frames.frames import (
     BotStoppedSpeakingFrame,
     Frame,
-    LLMMessagesFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
@@ -296,68 +295,6 @@ async def run_bot(
         {"role": "assistant", "content": intro_message},
     ]
 
-    async def warning_callback(idle_processor: TwoStageUserIdleProcessor):
-        logger.debug("Idle warning: asking the user if they are present.")
-        # await tts.say("I couldn't catch that. Are you still there?")
-        if idle_processor.last_speaker == "user":
-            message = {
-                "role": "system",
-                "content": "Politely and briefly ask them to repeat as you couldn't hear. Eg: English: Sorry can you please reapeat?; Hindi: माफ़ कीजिए, क्या आप कृपया दुबारा बोल सकते हैं?",
-            }
-
-        else:
-            message = {
-                "role": "system",
-                "content": "The user has been quiet. Politely and briefly ask if they're still there.",
-            }
-
-        # if llm_provider == "google":
-        #     google_message = glm.Content(role="user", parts=[glm.Part(text=message["content"])])
-        #     context.add_message(google_message)
-        #     # await llm.queue_frame(OpenAILLMContextFrame(context), FrameDirection.DOWNSTREAM)
-        #     await user_idle.push_frame(LLMMessagesFrame(context.messages))
-
-        #     # await user_idle.push_frame(
-        #     #     LLMMessagesFrame(
-        #     #         GoogleLLMContext.from_standard_message(message=m) for m in context.messages
-        #     #     )
-        #     # )
-        # else:
-        context.add_message(message)
-        await user_idle.push_frame(LLMMessagesFrame(context.messages))
-
-    async def end_callback(
-        idle_processor: Union[UserIdleProcessor, TwoStageUserIdleProcessor, None],
-    ):
-        logger.debug("Ending call")
-        success = await end_call(
-            telephony_provider,
-            call_id,
-            stream_id,
-            websocket_client,
-            callback_call_id,
-            context_aggregator,
-            transcript_handler,
-            task,
-            task_references,
-            logger=logger,
-        )
-        # try:
-        #     if not success:
-        #         await user_idle.cleanup()
-        # except Exception as e:
-        #     logger.error(f"Exception while cleaning useridle processor: {e}")
-
-    if idle_timeout_warning == 0 or idle_timeout_warning == idle_timeout_end:
-        user_idle = UserIdleProcessor(callback=end_callback, timeout=idle_timeout_end)
-    else:
-        user_idle = TwoStageUserIdleProcessor(
-            warning_timeout=idle_timeout_warning,
-            end_timeout=idle_timeout_end,
-            warning_callback=warning_callback,
-            end_callback=end_callback,
-        )
-
     # if llm_provider == "google":
     #     context = OpenAILLMContext(messages, tools)
     #     context = GoogleLLMContext.upgrade_to_google(context)
@@ -374,17 +311,67 @@ async def run_bot(
     ]
 
     initialize_stt_mute_strategy(mute_during_intro, mute_while_bot_speaking, pipeline_steps)
+    pipeline_steps.extend(
+        [
+            stt,
+        ]
+    )
     initialize_voicemail_detector(
         mute_during_intro,
         mute_while_bot_speaking,
         voicemail_detect,
         pipeline_steps,
         vad_params_bot_silent,
-        end_callback,
+        lambda idle_proc: end_callback(
+            idle_proc,
+            telephony_provider,
+            call_id,
+            stream_id,
+            websocket_client,
+            callback_call_id,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+            logger,
+        ),
     )
-    initialize_hold_detector(call_hold_config, end_callback, pipeline_steps)
+    initialize_hold_detector(
+        call_hold_config,
+        lambda idle_proc: end_callback(
+            idle_proc,
+            telephony_provider,
+            call_id,
+            stream_id,
+            websocket_client,
+            callback_call_id,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+            logger,
+        ),
+        pipeline_steps,
+    )
     initialize_filler_config(call_config, transport, tts_voice, language, pipeline_steps)
-
+    user_idle = initialize_user_idle(
+        idle_timeout_warning,
+        idle_timeout_end,
+        lambda idle_proc: end_callback(
+            idle_proc,
+            telephony_provider,
+            call_id,
+            stream_id,
+            websocket_client,
+            callback_call_id,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+            logger,
+        ),
+        lambda idle_proc: warning_callback(idle_proc, user_idle, context, logger),
+    )
     pipeline_steps.extend(
         [
             transcript.user(),
