@@ -1002,14 +1002,14 @@ class GoogleLLMService(LLMService):
         search_result = ""
 
         try:
-            logger.debug(
+            self.logger.debug(
                 # f"Generating chat: {self._system_instruction} | {context.get_messages_for_logging()}"
                 f"Generating chat: {context.get_messages_for_logging()}"
             )
 
             messages = context.messages
             if context.system_message and self._system_instruction != context.system_message:
-                logger.debug(f"System instruction changed: {context.system_message}")
+                self.logger.debug(f"System instruction changed: {context.system_message}")
                 self._system_instruction = context.system_message
                 self._create_client()
 
@@ -1130,16 +1130,16 @@ class GoogleLLMService(LLMService):
                 except Exception as e:
                     # Google LLMs seem to flag safety issues a lot!
                     if chunk.candidates[0].finish_reason == 3:
-                        logger.debug(
+                        self.logger.debug(
                             f"LLM refused to generate content for safety reasons - {messages}."
                         )
                     else:
-                        logger.exception(f"{self} error: {e}")
+                        self.logger.exception(f"{self} error: {e}")
 
         except DeadlineExceeded:
             await self._call_event_handler("on_completion_timeout")
         except Exception as e:
-            logger.exception(f"{self} exception: {e}")
+            self.logger.exception(f"{self} exception: {e}")
         finally:
             if grounding_metadata is not None and isinstance(grounding_metadata, dict):
                 llm_search_frame = LLMSearchResponseFrame(

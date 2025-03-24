@@ -94,7 +94,7 @@ class AssistantTranscriptProcessor(BaseTranscriptProcessor):
         if self._current_text_parts and self._aggregation_start_time:
             content = " ".join(self._current_text_parts).strip()
             if content:
-                logger.debug(f"Emitting aggregated assistant message: {content}")
+                self.logger.debug(f"Emitting aggregated assistant message: {content}")
                 message = TranscriptionMessage(
                     role="assistant",
                     content=content,
@@ -102,7 +102,7 @@ class AssistantTranscriptProcessor(BaseTranscriptProcessor):
                 )
                 await self._emit_update([message])
             else:
-                logger.debug("No content to emit after stripping whitespace")
+                self.logger.debug("No content to emit after stripping whitespace")
 
             # Reset aggregation state
             self._current_text_parts = []

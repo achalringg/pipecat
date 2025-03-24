@@ -54,7 +54,6 @@ class AIService(FrameProcessor):
         self._model_name: str = ""
         self._settings: Dict[str, Any] = {}
         self._session_properties: Dict[str, Any] = {}
-
     @property
     def model_name(self) -> str:
         return self._model_name
@@ -78,13 +77,13 @@ class AIService(FrameProcessor):
         )
 
         for key, value in settings.items():
-            logger.debug("Update request for:", key, value)
+            self.logger.debug("Update request for:", key, value)
 
             if key in self._settings:
-                logger.info(f"Updating LLM setting {key} to: [{value}]")
+                self.logger.info(f"Updating LLM setting {key} to: [{value}]")
                 self._settings[key] = value
             elif key in SessionProperties.model_fields:
-                logger.debug("Attempting to update", key, value)
+                self.logger.debug("Attempting to update", key, value)
 
                 try:
                     from pipecat.services.openai_realtime_beta.events import (
@@ -105,19 +104,18 @@ class AIService(FrameProcessor):
                     validated_properties = SessionProperties.model_validate(
                         current_properties.model_dump()
                     )
-                    logger.info(f"Updating LLM setting {key} to: [{value}]")
+                    self.logger.info(f"Updating LLM setting {key} to: [{value}]")
                     self._session_properties = validated_properties.model_dump()
                 except Exception as e:
-                    logger.warning(f"Unexpected error updating session property {key}: {e}")
+                    self.logger.warning(f"Unexpected error updating session property {key}: {e}")
             elif key == "model":
-                logger.info(f"Updating LLM setting {key} to: [{value}]")
+                self.logger.info(f"Updating LLM setting {key} to: [{value}]")
                 self.set_model_name(value)
             else:
-                logger.warning(f"Unknown setting for {self.name} service: {key}")
+                self.logger.warning(f"Unknown setting for {self.name} service: {key}")
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
-
         if isinstance(frame, StartFrame):
             await self.start(frame)
         elif isinstance(frame, CancelFrame):
@@ -293,7 +291,7 @@ class TTSService(AIService):
     async def _update_settings(self, settings: Mapping[str, Any]):
         for key, value in settings.items():
             if key in self._settings:
-                logger.info(f"Updating TTS setting {key} to: [{value}]")
+                self.logger.info(f"Updating TTS setting {key} to: [{value}]")
                 self._settings[key] = value
                 if key == "language":
                     self._settings[key] = self.language_to_service_language(value)
@@ -304,7 +302,7 @@ class TTSService(AIService):
             elif key == "text_filter" and self._text_filter:
                 self._text_filter.update_settings(value)
             else:
-                logger.warning(f"Unknown setting for TTS service: {key}")
+                self.logger.warning(f"Unknown setting for TTS service: {key}")
 
     async def say(self, text: str):
         await self.queue_frame(TTSSpeakFrame(text))
@@ -418,7 +416,7 @@ class TTSService(AIService):
         if self._text_filter:
             self._text_filter.reset_interruption()
             text = self._text_filter.filter(text)
-        logger.debug(f"Before formatting:{text}")
+        self.logger.debug(f"Before formatting:{text}")
         if self._text_formatter is not None:
             text = self._text_formatter(text)
         await self.process_generator(self.run_tts(text))
@@ -774,17 +772,17 @@ class STTService(AIService):
             self._voicemail_detect = frame.metadata["voicemail_detect"]
 
     async def _update_settings(self, settings: Mapping[str, Any]):
-        logger.info(f"Updating STT settings: {self._settings}")
+        self.logger.info(f"Updating STT settings: {self._settings}")
         for key, value in settings.items():
             if key in self._settings:
-                logger.info(f"Updating STT setting {key} to: [{value}]")
+                self.logger.info(f"Updating STT setting {key} to: [{value}]")
                 self._settings[key] = value
                 if key == "language":
                     await self.set_language(value)
             elif key == "model":
                 self.set_model_name(value)
             else:
-                logger.warning(f"Unknown setting for STT service: {key}")
+                self.logger.warning(f"Unknown setting for STT service: {key}")
 
     async def process_audio_frame(self, frame: AudioRawFrame, direction: FrameDirection):
         if self._muted and ((not self._voicemail_detect) or self._first_speech_handled):
@@ -807,7 +805,7 @@ class STTService(AIService):
             await self._update_settings(frame.settings)
         elif isinstance(frame, STTMuteFrame):
             self._muted = frame.mute
-            logger.debug(f"STT service {'muted' if frame.mute else 'unmuted'}")
+            self.logger.debug(f"STT service {'muted' if frame.mute else 'unmuted'}")
             await self.push_frame(frame, direction)
         elif isinstance(frame, BotStoppedSpeakingFrame):
             if not self._first_speech_handled:
