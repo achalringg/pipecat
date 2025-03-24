@@ -26,6 +26,7 @@ from utils.llm_functions.generic_function import generic_function_handler
 from utils.llm_functions.query_kb import query_knowledge_base
 from utils.stt import initialize_stt_service
 from utils.tools import base_tools
+from utils.pipeline import initialize_stt_mute_strategy
 from utils.transcript import TranscriptHandler
 from utils.tts import format_tts_text, initialize_tts_service
 
@@ -272,6 +273,19 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
     context.call_id = call_id
     context_aggregator = llm.create_context_aggregator(context)
 
+    pipeline_steps = [
+        transport.input(),
+    ]
+
+    initialize_stt_mute_strategy(mute_during_intro, mute_while_bot_speaking, pipeline_steps)
+
+    # add stt to the pipeline after the mute strategy
+    pipeline_steps.extend(
+        [
+            stt,
+        ]
+    )
+
     task = PipelineTask(
         Pipeline(
             [
@@ -294,11 +308,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
     @transport.event_handler("on_first_participant_joined")
     async def on_first_participant_joined(transport, participant_id):
         await asyncio.sleep(1)
-        await task.queue_frame(
-            TextFrame(
-                "Hello there! How are you doing today? Would you like to talk about the weather?"
-            )
-        )
+        await task.queue_frame(TextFrame(intro_message))
 
     # Register an event handler to receive data from the participant via text chat
     # in the LiveKit room. This will be used to as transcription frames and

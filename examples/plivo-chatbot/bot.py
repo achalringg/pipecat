@@ -6,14 +6,11 @@ from the Pipecat framework.
 
 # Standard Library Imports
 import asyncio
-import random
 import sys
 import time
 from typing import Union
 
 # Third-Party Imports
-import aiohttp
-from backchannel import BackchannelProcessor
 from cache import cache
 from dotenv import load_dotenv
 from env_config import api_config
@@ -32,6 +29,12 @@ from utils.llm import initialize_llm_service
 from utils.llm_functions.end_call import end_call, end_call_function
 from utils.llm_functions.generic_function import generic_function_handler
 from utils.llm_functions.query_kb import query_knowledge_base
+from utils.pipeline import (
+    initialize_filler_config,
+    initialize_hold_detector,
+    initialize_stt_mute_strategy,
+    initialize_voicemail_detector,
+)
 from utils.stt import initialize_stt_service
 from utils.tools import base_tools
 from utils.transcript import TranscriptHandler
@@ -40,23 +43,15 @@ from voicemail_detector import VoicemailDetector
 
 # First-Party Imports
 from pipecat.frames.frames import (
-    BotSpeakingFrame,
-    BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
     Frame,
     LLMMessagesFrame,
-    VADParamsUpdateFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
 from pipecat.processors.aggregators.openai_llm_context import (
     OpenAILLMContext,
-)
-from pipecat.processors.filters.stt_mute_filter import (
-    STTMuteConfig,
-    STTMuteFilter,
-    STTMuteStrategy,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
@@ -378,46 +373,17 @@ async def run_bot(
         transport.input(),  # Websocket input from client
     ]
 
-    if mute_during_intro or mute_while_bot_speaking:
-        # Mute during first speech only
-        mute_strategy = {STTMuteStrategy.FUNCTION_CALL}
-        if mute_during_intro:
-            mute_strategy.add(STTMuteStrategy.MUTE_UNTIL_FIRST_BOT_COMPLETE)
-        if mute_while_bot_speaking:
-            mute_strategy.add(STTMuteStrategy.ALWAYS)
-        stt_mute_filter_config = STTMuteConfig(strategies=mute_strategy)
-        stt_mute_filter = STTMuteFilter(config=stt_mute_filter_config)
-        pipeline_steps.append(stt_mute_filter)
-    pipeline_steps.extend(
-        [
-            stt,  # Speech-To-Text
-        ]
+    initialize_stt_mute_strategy(mute_during_intro, mute_while_bot_speaking, pipeline_steps)
+    initialize_voicemail_detector(
+        mute_during_intro,
+        mute_while_bot_speaking,
+        voicemail_detect,
+        pipeline_steps,
+        vad_params_bot_silent,
+        end_callback,
     )
-
-    if mute_during_intro or mute_while_bot_speaking:
-        # Processor to handle voicemail and when the user puts the call on hold.
-        if voicemail_detect:
-            voicemail_detector = VoicemailDetector(
-                end_callback=end_callback, vad_params_bot_silent=vad_params_bot_silent
-            )
-            pipeline_steps.append(voicemail_detector)
-
-    if call_hold_config.get("detect", False):
-        hold_detector = HoldDetector(
-            end_callback=end_callback, end_count=call_hold_config.get("end_count", 3)
-        )
-        pipeline_steps.append(hold_detector)
-
-    if call_config.get("filler_config", {}).get("enable_filler_words", False):
-        backchannel_processor = BackchannelProcessor(
-            transport=transport.output(),
-            backchannel_base_dir="fillers",
-            voice=tts_voice,
-            words=call_config.get("filler_config", {}).get("filler_words", []),
-            language=language,
-            filler_frequency=call_config.get("filler_config", {}).get("filler_frequency", 0.2),
-        )
-        pipeline_steps.append(backchannel_processor)
+    initialize_hold_detector(call_hold_config, end_callback, pipeline_steps)
+    initialize_filler_config(call_config, transport, tts_voice, language, pipeline_steps)
 
     pipeline_steps.extend(
         [
