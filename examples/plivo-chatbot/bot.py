@@ -116,7 +116,6 @@ from pipecat.transports.network.fastapi_websocket import (
 )
 from pipecat.vad.silero import SileroVADAnalyzer
 
-# bot_logger = None
 
 class TranscriptHandler:
     """Handles real-time transcript processing and output.
@@ -128,9 +127,10 @@ class TranscriptHandler:
         messages: List of all processed transcript messages
     """
 
-    def __init__(self):
+    def __init__(self, logger):
         """Initialize handler with log output."""
         self.messages: List[TranscriptionMessage] = []
+        self.logger = logger
 
     async def on_transcript_update(
         self, processor: TranscriptProcessor, frame: TranscriptionUpdateFrame
@@ -141,7 +141,7 @@ class TranscriptHandler:
             processor: The TranscriptProcessor that emitted the update
             frame: TranscriptionUpdateFrame containing new messages
         """
-        bot_logger.debug(f"Received transcript update with {len(frame.messages)} new messages")
+        self.logger.debug(f"Received transcript update with {len(frame.messages)} new messages")
 
         for msg in frame.messages:
             self.messages.append(msg)
@@ -381,7 +381,6 @@ async def cache_and_process_api_response(
 async def run_bot(
     websocket_client: WebSocket, call_id, stream_id, callback_call_id, call_config=None
 ):
-    global bot_logger
     bot_logger = logger.bind(call_id=callback_call_id or call_id)
     bot_logger.info(f"Call config: {call_config}")
     # Default configurations
@@ -452,14 +451,14 @@ async def run_bot(
 
     # Create the final_message_done_event for synchronization
     final_message_done_event = asyncio.Event()
-    vad_params_speaking, vad_params_bot_silent = get_vad_params(advanced_vad, bot_logger)
+    vad_params_speaking, vad_params_bot_silent = get_vad_params(advanced_vad)
     bot_speaking_frame_monitor = BotSpeakingFrameMonitor(
         final_message_done_event, vad_params_bot_silent, vad_params_speaking
     )
 
     # Create transcript processor and handler
     transcript = TranscriptProcessor()
-    transcript_handler = TranscriptHandler()
+    transcript_handler = TranscriptHandler(bot_logger)
 
     transport = FastAPIWebsocketTransport(
         websocket=websocket_client,
