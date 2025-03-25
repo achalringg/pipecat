@@ -1,4 +1,4 @@
-from typing import Union
+from typing import Any, Optional, Union
 
 from utils.llm_functions import end_call
 
@@ -54,6 +54,7 @@ async def end_callback(
     task,
     task_references,
     logger,
+    transport: Optional[Any] = None,
 ):
     logger.debug("Ending call")
     success = await end_call(
@@ -66,7 +67,8 @@ async def end_callback(
         transcript_handler,
         task,
         task_references,
-        logger=logger,
+        logger,
+        transport,
     )
     # try:
     #     if not success:

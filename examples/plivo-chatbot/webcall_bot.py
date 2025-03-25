@@ -111,8 +111,8 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
     telephony_provider = "plivo"
     collection_name = api_config.WEAVIATE_COLLECTION_NAME
     kb_name_to_id_map = {}
-    idle_timeout_warning = 5
-    idle_timeout_end = 10
+    idle_timeout_warning = 18
+    idle_timeout_end = 25
     pre_query_phrases = [
         "Let me check this for you",
         "Give me a second to look this up",
@@ -222,6 +222,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
             bot_speaking_frame_monitor,
             final_message_done_event,
             logger,
+            transport,
         ),
     )
 
@@ -238,6 +239,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
                 weaviate_client,
                 collection_name,
                 result_callback,
+                logger,
             ),
         )
 
@@ -262,6 +264,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
                         result_callback,
                         cache,
                         response_formatters,
+                        logger,
                     ),
                 )
                 base_tools.append(tool)
@@ -311,6 +314,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
             task,
             task_references,
             logger,
+            transport,
         ),
     )
     initialize_hold_detector(
@@ -327,6 +331,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
             task,
             task_references,
             logger,
+            transport,
         ),
         pipeline_steps,
     )
@@ -346,6 +351,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
             task,
             task_references,
             logger,
+            transport,
         ),
         lambda idle_proc: warning_callback(idle_proc, user_idle, context, logger),
     )
@@ -406,17 +412,17 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
     async def on_transcript_update(processor, frame):
         await transcript_handler.on_transcript_update(processor, frame)
 
-    @transport.event_handler("on_participant_disconnected")
-    async def on_participant_disconnected(transport, data, participant_id):
-        logger.info(f"Received data from participant {participant_id}: {data}")
-        logger.info("client disconnected")
-        if call_config and call_config.get("user_rag", False):
-            await weaviate_client.close()
+    # @transport.event_handler("on_participant_disconnected")
+    # async def on_participant_disconnected(transport, data, participant_id):
+    #     logger.info(f"Received data from participant {participant_id}: {data}")
+    #     logger.info("client disconnected")
+    #     if call_config and call_config.get("user_rag", False):
+    #         await weaviate_client.close()
 
-        await cleanup_connection(
-            call_id, context_aggregator, transcript_handler, task, task_references, logger
-        )
-        # make call to backend to clear the data
+    #     await cleanup_connection(
+    #         call_id, context_aggregator, transcript_handler, task, task_references, logger
+    #     )
+    # make call to backend to clear the data
 
     runner = PipelineRunner(handle_sigint=False)
 

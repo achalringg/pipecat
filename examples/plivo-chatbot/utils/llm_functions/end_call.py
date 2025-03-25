@@ -1,5 +1,6 @@
 import asyncio  # noqa: D100
 import base64
+from typing import Any, Optional
 
 import aiohttp
 from env_config import api_config
@@ -41,6 +42,7 @@ async def end_call(
     task,
     task_references,
     logger,
+    transport: Optional[Any] = None,
 ):
     try:
         if provider == "plivo":
@@ -71,14 +73,20 @@ async def end_call(
                 )
             return True
         elif provider == "livekit":
+            # make a call to calling backend with status as completed
             async with aiohttp.ClientSession() as session:
                 call_request_body = {
                     "call_id": call_id,
                     "status": "completed",
                     "call_provider": "livekit",
                 }
-                async with session.post(
-                    api_config.CALLING_BACKEND_URL, headers=headers, json=call_request_body
+                request_headers = {
+                    "Content-Type": "application/json",
+                }
+                async with session.patch(
+                    f"{api_config.CALLING_BACKEND_URL}/calling/webcall/status",
+                    headers=request_headers,
+                    json=call_request_body,
                 ) as response:
                     if response.status == 200:
                         logger.info("status updated successfully for webcall with call_id", call_id)
@@ -87,6 +95,17 @@ async def end_call(
                         raise HTTPException(
                             status_code=500, detail="Failed to update webcall status"
                         )
+            if transport == None:
+                logger.debug("transport is none")
+            await transport.cleanup()
+            await cleanup_connection(
+                callback_call_id,
+                context_aggregator,
+                transcript_handler,
+                task,
+                task_references,
+                logger,
+            )
             logger.info("successfully closed the websocket connection!")
 
     except Exception as e:
@@ -112,6 +131,7 @@ async def end_call_function(
     bot_speaking_frame_monitor,
     final_message_done_event,
     logger,
+    transport: Optional[Any] = None,
 ):
     logger.debug("End call function called")
     final_message = args["final_message"]
@@ -155,5 +175,7 @@ async def end_call_function(
         transcript_handler,
         task,
         task_references,
+        logger,
+        transport,
     )
     return success
