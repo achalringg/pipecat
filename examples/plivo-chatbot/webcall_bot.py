@@ -16,13 +16,14 @@ from loguru import logger
 from rag.weaviate_script import get_weaviate_client
 from utils.callbacks import end_callback, warning_callback
 from utils.frames_monitor import BotSpeakingFrameMonitor
+from utils.generic_functions.cleanup import cleanup_connection
 from utils.generic_functions.common import (
     convert_tools_for_llm_provider,
     get_vad_params,
 )
 from utils.generic_functions.response_handler import response_formatters
 from utils.llm import initialize_llm_service
-from utils.llm_functions.end_call import end_call, end_call_function
+from utils.llm_functions.end_call import end_call_function
 from utils.llm_functions.generic_function import generic_function_handler
 from utils.llm_functions.query_kb import query_knowledge_base
 from utils.pipeline import (
@@ -213,7 +214,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
             call_id,
             None,
             None,
-            None,
+            call_id,
             context_aggregator,
             transcript_handler,
             task,
@@ -275,7 +276,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
         {"role": "assistant", "content": intro_message},
     ]
 
-    context = OpenAILLMContext(messages)
+    context = OpenAILLMContext(messages, tools)
     # Add call_id and stream_id to context for end_call function
     context.call_id = call_id
     context_aggregator = llm.create_context_aggregator(context)
@@ -304,7 +305,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
             call_id,
             None,
             None,
-            None,
+            call_id,
             context_aggregator,
             transcript_handler,
             task,
@@ -320,7 +321,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
             call_id,
             None,
             None,
-            None,
+            call_id,
             context_aggregator,
             transcript_handler,
             task,
@@ -339,7 +340,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
             call_id,
             None,
             None,
-            None,
+            call_id,
             context_aggregator,
             transcript_handler,
             task,
@@ -363,18 +364,9 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
         ]
     )
 
+    pipeline = Pipeline(pipeline_steps)
     task = PipelineTask(
-        Pipeline(
-            [
-                transport.input(),
-                stt,
-                context_aggregator.user(),
-                llm,
-                tts,
-                transport.output(),
-                context_aggregator.assistant(),
-            ],
-        ),
+        pipeline,
         params=PipelineParams(
             allow_interruptions=True, enable_metrics=True, enable_usage_metrics=True
         ),
@@ -410,12 +402,20 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
             ],
         )
 
+    @transcript.event_handler("on_transcript_update")
+    async def on_transcript_update(processor, frame):
+        await transcript_handler.on_transcript_update(processor, frame)
+
     @transport.event_handler("on_participant_disconnected")
     async def on_participant_disconnected(transport, data, participant_id):
         logger.info(f"Received data from participant {participant_id}: {data}")
         logger.info("client disconnected")
         if call_config and call_config.get("user_rag", False):
             await weaviate_client.close()
+
+        await cleanup_connection(
+            call_id, context_aggregator, transcript_handler, task, task_references, logger
+        )
         # make call to backend to clear the data
 
     runner = PipelineRunner(handle_sigint=False)

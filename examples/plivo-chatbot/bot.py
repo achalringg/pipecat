@@ -8,7 +8,6 @@ from the Pipecat framework.
 import asyncio
 import sys
 import time
-from typing import Union
 
 # Third-Party Imports
 from cache import cache
@@ -26,7 +25,7 @@ from utils.generic_functions.common import (
 )
 from utils.generic_functions.response_handler import response_formatters
 from utils.llm import initialize_llm_service
-from utils.llm_functions.end_call import end_call, end_call_function
+from utils.llm_functions.end_call import end_call_function
 from utils.llm_functions.generic_function import generic_function_handler
 from utils.llm_functions.query_kb import query_knowledge_base
 from utils.pipeline import (
@@ -56,8 +55,6 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 # Local Application Imports
 from pipecat.processors.transcript_processor import TranscriptProcessor
-from pipecat.processors.two_stage_user_idle_processor import TwoStageUserIdleProcessor
-from pipecat.processors.user_idle_processor import UserIdleProcessor
 from pipecat.serializers.exotel import ExotelFrameSerializer
 from pipecat.serializers.plivo import PlivoFrameSerializer
 from pipecat.transports.network.fastapi_websocket import (
@@ -419,8 +416,6 @@ async def run_bot(
         # close weaviate connection
         if call_config and call_config.get("user_rag", False):
             await weaviate_client.close()
-        else:
-            logger.error(f"call_config value: {callback_call_id}")
         await cleanup_connection(
             callback_call_id, context_aggregator, transcript_handler, task, task_references, logger
         )

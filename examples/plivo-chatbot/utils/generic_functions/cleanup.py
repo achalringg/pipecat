@@ -1,4 +1,4 @@
-from ..transcript import TranscriptHandler, store_transcript
+from ..transcript import TranscriptHandler, store_transcript  # noqa: D100
 
 
 async def cleanup_connection(

@@ -1,8 +1,9 @@
-import asyncio
+import asyncio  # noqa: D100
 import base64
 
 import aiohttp
 from env_config import api_config
+from fastapi import HTTPException
 from starlette.websockets import WebSocket, WebSocketState
 
 from pipecat.frames.frames import (
@@ -69,6 +70,25 @@ async def end_call(
                     callback_call_id, context_aggregator, transcript_handler, task, task_references
                 )
             return True
+        elif provider == "livekit":
+            async with aiohttp.ClientSession() as session:
+                call_request_body = {
+                    "call_id": call_id,
+                    "status": "completed",
+                    "call_provider": "livekit",
+                }
+                async with session.post(
+                    api_config.CALLING_BACKEND_URL, headers=headers, json=call_request_body
+                ) as response:
+                    if response.status == 200:
+                        logger.info("status updated successfully for webcall with call_id", call_id)
+                        # Return success
+                    else:
+                        raise HTTPException(
+                            status_code=500, detail="Failed to update webcall status"
+                        )
+            logger.info("successfully closed the websocket connection!")
+
     except Exception as e:
         print(e)
         logger.exception("End call failed")
