@@ -406,7 +406,7 @@ class TTSService(AIService):
 
         # Don't send only whitespace. This causes problems for some TTS models. But also don't
         # strip all whitespace, as whitespace can influence prosody.
-        if not text.strip():
+        if not text.strip() or text == '"':
             return
 
         # This is just a flag that indicates if we sent something to the TTS
