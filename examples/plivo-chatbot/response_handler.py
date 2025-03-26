@@ -71,6 +71,8 @@ async def practo_slots_formatter(response_data, args):
     filtered_df_subset["consultation_fee"] = amount
     
     if filtered_df_subset.shape[0] > 0:
+        date_filter = sorted(filtered_df.datestamp.unique())[:3]
+        filtered_df = filtered_df[filtered_df.datestamp.isin(date_filter)]
         return filtered_df_subset.to_markdown(index=False)
     else:
         return "No slots available"
