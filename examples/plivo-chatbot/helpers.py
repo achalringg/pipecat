@@ -45,10 +45,10 @@ def call_config_validator(call_config):
                 status_code=400,
                 detail="For 'te-IN' or 'gu-IN' language, 'tts_provider' must be 'azure'",
             )
-        if call_config.get("stt_provider") not in ["azure", "google"]:
+        if call_config.get("stt_provider") not in ["azure", "google", "gladia"]:
             raise HTTPException(
                 status_code=400,
-                detail="For 'te-IN' or 'gu-IN' language, 'stt_provider' must be 'azure'",
+                detail="For 'te-IN' or 'gu-IN' language, 'stt_provider' must be 'azure/google/gladia'",
             )
     dtmf_input = call_config.get("dtmf_input")
     if dtmf_input:

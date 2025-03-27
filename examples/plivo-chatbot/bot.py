@@ -7,6 +7,7 @@ from the Pipecat framework.
 # Standard Library Imports
 import asyncio
 import base64
+import io
 import json
 import os
 import random
@@ -39,7 +40,7 @@ from rag.helpers import rag_tool
 from rag.weaviate_script import get_weaviate_client
 from response_handler import response_formatters
 from starlette.websockets import WebSocket, WebSocketState
-from transcript_service import store_transcript
+from transcript_service import save_audio_to_file, store_transcript
 from voicemail_detector import VoicemailDetector
 from weaviate.classes.query import Filter
 
@@ -78,6 +79,7 @@ from pipecat.processors.aggregators.openai_llm_context import (
     OpenAILLMContext,
     OpenAILLMContextFrame,
 )
+from pipecat.processors.audio.audio_buffer_processor import AudioBufferProcessor
 from pipecat.processors.audio.vad.silero import SileroVAD
 from pipecat.processors.dtmf_aggregator import DTMFAggregator
 from pipecat.processors.filters.stt_mute_filter import (
@@ -212,18 +214,23 @@ async def cleanup_connection(
     task,
     task_references,
     function_call_monitor=list(),
+    record_locally=False,
 ):
+
     logger.info(f"Performing connection cleanup for {callback_call_id}", call_id=callback_call_id)
+    # await task.queue_frame(CancelFrame())
+    await task.cancel()
     if transcript_handler.messages:
         history = [
             {"role": msg.role, "content": msg.content} for msg in transcript_handler.messages
         ]
     else:
         history = context_aggregator.assistant().context.get_messages_for_persistent_storage()
-    await store_transcript(callback_call_id, history)
+        
+    await store_transcript(callback_call_id, history, record_locally)
     logger.debug(f"Stored transcript with length: {len(history)}", call_id=callback_call_id)
     # await task.queue_frame(CancelFrame())
-    await task.cancel()
+    # await task.cancel()
     for t in task_references:
         logger.debug("Cancelling new bot tasks", call_id=callback_call_id)
         t.cancel()
@@ -253,6 +260,7 @@ async def end_call(
     transcript_handler,
     task,
     task_references,
+    record_locally=False,
 ):
     try:
         if provider == "plivo":
@@ -273,14 +281,24 @@ async def end_call(
             if websocket.client_state != WebSocketState.DISCONNECTED:
                 await websocket.close()
                 await cleanup_connection(
-                    callback_call_id, context_aggregator, transcript_handler, task, task_references
+                    callback_call_id,
+                    context_aggregator,
+                    transcript_handler,
+                    task,
+                    task_references,
+                    record_locally,
                 )
             return True
         elif provider == "custom":
             if websocket.client_state != WebSocketState.DISCONNECTED:
                 await websocket.close()
                 await cleanup_connection(
-                    callback_call_id, context_aggregator, transcript_handler, task, task_references
+                    callback_call_id,
+                    context_aggregator,
+                    transcript_handler,
+                    task,
+                    task_references,
+                    record_locally,
                 )
             return True
     except Exception as e:
@@ -423,12 +441,32 @@ async def run_bot(
         tts_voice = call_config.get("voice", tts_voice)
         intro_message = call_config.get("intro_message") or intro_message
 
+        # Check if we should record locally instead of using Plivo's recording
+        record_locally = call_config.get("record", False)
+        audio_buffer = None
+
         kb_name_to_id_map = call_config.get("kb_name_to_id_map", kb_name_to_id_map)
         collection_name = call_config.get("collection_name", collection_name)
         voicemail_detect = call_config.get("voicemail_detect", voicemail_detect)
         call_hold_config = call_config.get("call_hold_config", call_hold_config)
         prompt = call_config.get("prompt", prompt)
         prompt += "\nNote: Today's date is : " + time.strftime("%d %B,%Y and day is %A.")
+
+        # Create audio processor if we're recording locally
+        if record_locally:
+            audio_buffer = AudioBufferProcessor(
+                sample_rate=8000,
+                num_channels=1,  # Mono
+                buffer_size=0,  # Only trigger at end of recording
+                user_continuous_stream=True,
+            )
+
+            # Register event handler
+            @audio_buffer.event_handler("on_audio_data")
+            async def on_audio_data(buffer, audio, sample_rate, num_channels):
+                await save_audio_to_file(
+                    audio, sample_rate, num_channels, callback_call_id or call_id
+                )
 
         if call_config.get("use_rag", False):
             prompt += "\nTo retrieve information using the knowledgebase invoke the function query_knowledge_base with user query and the name of the knowledgebase."
@@ -545,6 +583,7 @@ async def run_bot(
             transcript_handler,
             task,
             task_references,
+            record_locally,
         )
 
     async def generic_function_handler(
@@ -759,6 +798,7 @@ async def run_bot(
         stt = DeepgramSTTService(
             api_key=os.getenv("DEEPGRAM_API_KEY"),
             live_options=live_options,
+            audio_passthrough=record_locally,
             # metrics=SentryMetrics(),
         )
     elif stt_provider == "google":
@@ -771,6 +811,7 @@ async def run_bot(
             ),
             credentials_path="creds.json",  # your service account JSON file,
             location="us",
+            audio_passthrough=record_locally,
             # metrics=SentryMetrics(),
         )
         bot_logger.debug("Google STT initiaised")
@@ -779,6 +820,7 @@ async def run_bot(
             api_key=os.getenv("AZURE_SPEECH_API_KEY"),
             region=os.getenv("AZURE_SPEECH_REGION"),
             language=Language(language),
+            audio_passthrough=record_locally,
             # metrics=SentryMetrics(),
             # multi_lingual=[Language(language), Language.EN_IN],
         )
@@ -787,6 +829,7 @@ async def run_bot(
         stt = GladiaSTTService(
             api_key=os.getenv("GLADIA_API_KEY"),
             params=params,
+            audio_passthrough=record_locally,
             metrics=SentryMetrics(),
         )
 
@@ -859,6 +902,7 @@ async def run_bot(
             transcript_handler,
             task,
             task_references,
+            record_locally,
         )
         # try:
         #     if not success:
@@ -956,6 +1000,16 @@ async def run_bot(
             tts,  # Text-To-Speech
             bot_speaking_frame_monitor,  # Add BotSpeakingFrameMonitor here
             transport.output(),  # Websocket output to client
+        ]
+    )
+
+    # Add audio buffer processor to pipeline if needed
+    if record_locally and audio_buffer:
+        logger.debug("Adding audio_buffer")
+        pipeline_steps.append(audio_buffer)
+
+    pipeline_steps.extend(
+        [
             transcript.assistant(),
             context_aggregator.assistant(),
         ]
@@ -980,6 +1034,9 @@ async def run_bot(
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
         bot_logger.info("New client connection")
+        # Start recording if enabled
+        if record_locally and audio_buffer:
+            await audio_buffer.start_recording()
         # Kick off the conversation.
         await tts.say(intro_message)
         # messages.append({"role": "system", "content": "Please introduce yourself to the user."})
@@ -994,6 +1051,10 @@ async def run_bot(
     async def on_client_disconnected(transport, client):
         bot_logger.info("Client disconnected")
 
+        # Stop audio recording if enabled
+        if record_locally and audio_buffer:
+            await audio_buffer.stop_recording()
+
         # close weaviate connection
         if call_config:
             if call_config.get("use_rag", False):
@@ -1007,6 +1068,7 @@ async def run_bot(
             task,
             task_references,
             function_call_monitor,
+            record_locally,
         )
 
     runner = PipelineRunner(handle_sigint=False)

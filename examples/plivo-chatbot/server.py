@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import traceback
 import urllib.parse
 from contextlib import asynccontextmanager
@@ -207,9 +208,21 @@ async def make_plivo_inbound_call(request: Request):
             max_call_length = 240
 
         wss_ngrok_url += f"?callback_call_id={encoded_call_sid}"
+
         logger.info(f"Encoded wss_ngrok_url: {wss_ngrok_url}", call_id=call_sid)
+
+        # Get record setting from call_config
+        record_locally = call_details.get("call_config", {}).get("record", False)
+
+        # If recording locally, disable Plivo's recording
+        record_session = "false" if record_locally else "true"
+
         with open("templates/streams.xml") as f:
-            formated_xml = f.read().format(ngrok_url=wss_ngrok_url, max_call_length=max_call_length)
+            formated_xml = f.read().format(
+                ngrok_url=wss_ngrok_url,
+                max_call_length=max_call_length,
+                record_session=record_session,
+            )
 
         # get_call_config_url.format(callback_call_id)
         return HTMLResponse(formated_xml, media_type="application/xml")
@@ -234,15 +247,18 @@ async def make_call(request: Request):
         update_call_status_url = call_details.get("update_call_status_url")
         max_call_length = call_details.get("call_config").get("max_call_length", 240)
         encoded_call_id = urllib.parse.quote(call_id)
+        record = call_details.get("call_config", {}).get("record", False)
         if update_call_status_url:
             encoded_update_call_status_url = urllib.parse.quote(update_call_status_url)
             await set_call_config(call_id, call_details.get("call_config"))
-            answer_url = f"{ngrok_url}/start_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}&max_call_length={max_call_length}"
+            answer_url = f"{ngrok_url}/start_call?callback_call_id={encoded_call_id}&max_call_length={max_call_length}&record={record}"
             hangup_url = f"{ngrok_url}/plivo_hangup_callback?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
             ring_url = f"{ngrok_url}/ring_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
         else:
             await set_call_config(call_id, call_details.get("call_config"))
-            answer_url = f"{ngrok_url}/start_call?callback_call_id={encoded_call_id}"
+            answer_url = (
+                f"{ngrok_url}/start_call?callback_call_id={encoded_call_id}&record={record}"
+            )
             hangup_url = f"{ngrok_url}/plivo_hangup_callback?callback_call_id={encoded_call_id}"
             ring_url = f"{ngrok_url}/ring_call?callback_call_id={encoded_call_id}"
 
@@ -277,10 +293,8 @@ async def start_call(
     request_body = await request.body()
 
     query_params = dict(request.query_params)
-    update_call_status_url: str = query_params.get("update_call_status_url", None)
     callback_call_id: str = query_params.get("callback_call_id", None)
     max_call_length: int = query_params.get("max_call_length", None)
-
     """
     Request body: b'ALegRequestUUID=38cb006a-e25d-4455-9862-27550dbea7e9&ALegUUID=38cb006a-e25d-4455-9862-27550dbea7e9&BillRate=0.005&CallStatus=in-progress&CallUUID=38cb006a-e25d-4455-9862-27550dbea7e9&CountryCode=IN&Direction=outbound&Event=StartApp&From=918035735900&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=38cb006a-e25d-4455-9862-27550dbea7e9&RouteType=Domestic_Anchored&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-25+14%3A13%3A37.779297&To=919494865411'
     """
@@ -292,10 +306,29 @@ async def start_call(
     encoded_call_id = urllib.parse.quote(callback_call_id)
     wss_ngrok_url += f"?callback_call_id={encoded_call_id}"
     logger.info(f"encoded wss_ngrok_url: {wss_ngrok_url}", call_id=callback_call_id)
+
+    # Get record setting from query params
+    record_locally = query_params.get("record", "False").lower() == "true"
+
+    # If recording locally, disable Plivo's recording
+    record_session = "false" if record_locally else "true"
+
     with open("templates/streams.xml") as f:
-        formated_xml = f.read().format(ngrok_url=wss_ngrok_url, max_call_length=max_call_length)
+        template_content = f.read()
+
+    if record_session == "false":
+        # Use regex to remove the entire Record element regardless of its content
+
+        # This will match <Record ...any content... />
+
+        template_content = re.sub(r"\s*<Record.*?/>\s*", "\n    ", template_content)
+
+    formatted_xml = template_content.format(
+        ngrok_url=wss_ngrok_url, max_call_length=max_call_length, record_session=record_session
+    )
+    print(f"{formatted_xml}")
     # get_call_config_url.format(callback_call_id)
-    return HTMLResponse(formated_xml, media_type="application/xml")
+    return HTMLResponse(formatted_xml, media_type="application/xml")
 
 
 @app.post("/ring_call")
