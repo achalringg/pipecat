@@ -32,7 +32,7 @@ async def practo_slots_formatter(response_data, args):
     logger.debug(f"Response: {response_data}")
 
     slots_dict = response_data.get("slots", [])
-
+    amount = response_data.get("amount", "Not Available")
     base_df = pd.DataFrame.from_records(slots_dict)
     base_df_processed_list = []
 
@@ -71,9 +71,10 @@ async def practo_slots_formatter(response_data, args):
         filtered_df = filtered_df[filtered_df.datestamp.isin(date_filter)]
         filtered_df["hour"] = filtered_df["ts"].astype("datetime64[ns]").dt.hour.astype(str) + ":00"
         filtered_df.drop(columns=["ts", "datestamp"], inplace=True)
-        llm_df = filtered_df[
-            ["date", "hour", "day", "weekDay", "relDay", "consultation_fees"]
-        ].drop_duplicates()
+        llm_df = filtered_df[["date", "hour", "day", "weekDay", "relDay"]].drop_duplicates()
+
+        llm_df["consultation_fee"] = amount
+        print(llm_df.to_markdown(index=False))
         return llm_df.to_markdown(index=False)
     else:
         return "No slots available"
