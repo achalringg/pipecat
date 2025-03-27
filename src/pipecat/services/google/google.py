@@ -1465,12 +1465,12 @@ class GoogleTTSService(TTSService):
                 yield frame
                 await asyncio.sleep(0)  # Allow other tasks to run
 
+            yield TTSStoppedFrame()
+
         except Exception as e:
             logger.exception(f"{self} error generating TTS: {e}")
             error_message = f"TTS generation error: {str(e)}"
             yield ErrorFrame(error=error_message)
-        finally:
-            yield TTSStoppedFrame()
 
 
 class GoogleImageGenService(ImageGenService):
