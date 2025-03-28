@@ -229,7 +229,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         super().__init__(context=context, role="user", **kwargs)
         self._aggregation_timeout = aggregation_timeout
         self._bot_interruption_timeout = bot_interruption_timeout
-        self._late_transcription_timeout: float = 0.5
+        self._late_transcription_timeout: float = 2.0
 
         self._seen_interim_results = False
         self._user_speaking = False
