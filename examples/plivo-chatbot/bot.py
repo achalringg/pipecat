@@ -480,11 +480,12 @@ async def run_bot(
             language = "hi"
         advanced_vad = call_config.get("advanced_vad", advanced_vad)
         telephony_provider = call_config.get("telephony_provider", telephony_provider)
+        vad_input = call_config.get("vad_input")
 
     logger.info(f"Call config: {call_config}")
     # Create the final_message_done_event for synchronization
     final_message_done_event = asyncio.Event()
-    vad_params_speaking, vad_params_bot_silent = get_vad_params(advanced_vad)
+    vad_params_speaking, vad_params_bot_silent = get_vad_params(advanced_vad, vad_input)
     bot_speaking_frame_monitor = BotSpeakingFrameMonitor(
         final_message_done_event, vad_params_bot_silent, vad_params_speaking
     )
@@ -842,6 +843,7 @@ async def run_bot(
         tts_model=call_config.get(
             "tts_model", "sonic-2" if tts_provider == "cartesia" else "eleven_turbo_v2_5"
         ),
+        voice_config=call_config.get("voice_config", {}),
     )
 
     messages = [

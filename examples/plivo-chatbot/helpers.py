@@ -2,12 +2,11 @@ import json
 import re
 import socket
 from datetime import datetime
-from typing import Callable, Optional
+from typing import Callable, Dict, Optional
 
 import aiohttp
 from fastapi import HTTPException
 from loguru import logger
-from typing import Dict
 from num_to_words import num_to_word as num2words
 from openai.types.chat import ChatCompletionToolParam
 
@@ -21,19 +20,51 @@ from pipecat.services.google import GoogleTTSService
 from pipecat.transcriptions.language import Language
 
 
-def get_vad_params(advanced_vad):
+def validate_vad_input(vad_input):
+    """Validates if the vad_speaking dictionary contains all required keys.
+
+    Args:
+        vad_speaking: A dictionary containing VAD parameters
+
+    Returns:
+        bool: True if all required keys are present, False otherwise
+    """
+    required_keys = ["confidence", "start_secs", "stop_secs", "min_volume"]
+
+    if not isinstance(vad_input, dict):
+        return False
+
+    return all(key in vad_input for key in required_keys)
+
+
+def get_vad_params(advanced_vad, vad_input=None):
     if advanced_vad:
         # Params to use when the bot is speaking
-        logger.debug("Setting Advanced VAD")
-        vad_params_speaking = VADParams(
-            confidence=0.75, start_secs=0.30, stop_secs=0.7, min_volume=0.6
-        )
+        if vad_input and validate_vad_input(vad_input):
+            vad_params_speaking = VADParams(
+                confidence=vad_input["confidence"],
+                start_secs=vad_input["start_secs"],
+                stop_secs=vad_input["stop_secs"],
+                min_volume=vad_input["min_volume"],
+            )
+        else:
+            vad_params_speaking = VADParams(
+                confidence=0.75, start_secs=0.30, stop_secs=0.7, min_volume=0.6
+            )
         vad_params_bot_silent = VADParams(
             confidence=0.65, start_secs=0.10, stop_secs=0.7, min_volume=0.5
         )
     else:
         vad_params_speaking = None
-        vad_params_bot_silent = VADParams()
+        if vad_input and validate_vad_input(vad_input):
+            vad_params_bot_silent = VADParams(
+                confidence=vad_input["confidence"],
+                start_secs=vad_input["start_secs"],
+                stop_secs=vad_input["stop_secs"],
+                min_volume=vad_input["min_volume"],
+            )
+        else:
+            vad_params_bot_silent = VADParams()
 
     return vad_params_speaking, vad_params_bot_silent
 
@@ -377,7 +408,9 @@ def initialize_tts_service(
         A configured TTSService instance.
     """
     if tts_provider == "azure":
-        input_params = AzureTTSService.InputParams(language=Language(language), rate="1.25")
+        input_params = AzureTTSService.InputParams(
+            language=Language(language), rate=kwargs.get("voice_config", {}).get("speed", "1.25")
+        )
         tts = AzureTTSService(
             api_key=kwargs.get("azure_api_key"),
             region=kwargs.get("azure_region"),
@@ -397,7 +430,9 @@ def initialize_tts_service(
             text_formatter=text_formatter,
         )
     elif tts_provider == "google":
-        input_params = GoogleTTSService.InputParams(language=Language(language), rate="1.25")
+        input_params = GoogleTTSService.InputParams(
+            language=Language(language), rate=kwargs.get("voice_config", {}).get("speed", "1.25")
+        )
         tts = GoogleTTSService(
             credentials_path=kwargs.get("google_credentials_path"),
             voice_id=voice,
@@ -411,7 +446,9 @@ def initialize_tts_service(
             text_formatter=text_formatter,
         )
     elif tts_provider == "cartesia":
-        input_params = CartesiaTTSService.InputParams(language=Language(language))
+        input_params = CartesiaTTSService.InputParams(
+            language=Language(language), speed=kwargs.get("voice_config", {}).get("speed", "1.0")
+        )
         tts_model = kwargs.get("tts_model", "sonic")
         if language == "hi":
             tts = CartesiaHttpTTSService(
