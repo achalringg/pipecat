@@ -798,7 +798,7 @@ async def run_bot(
         )
     elif stt_provider == "google":
         logger.debug("Google STT initilaising")
-        languages = list({Language(language)})
+        languages = list({Language(language), Language.EN_IN})
         # list of languages you want to support; adjust if needed
         stt = GoogleSTTService(
             params=GoogleSTTService.InputParams(
