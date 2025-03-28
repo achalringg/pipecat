@@ -162,7 +162,6 @@ async def inbound_plivo_hangup_callback(request: Request):
                 logger.info(
                     f"Hangup callback Response status: {response.status}, Response body: {response_text}", call_id=call_sid
                 )
-        logger.info("", call_id=call_sid)
     except HTTPException as e:
         logger.error(f"HTTPException occurred in inbound_plivo_hangup_callback: {e}", call_id=call_sid)
         raise e  # Re-raise the HTTPException to send the same status code and message
