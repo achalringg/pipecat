@@ -13,15 +13,15 @@ from loki_logger_handler.formatters.loguru_formatter import LoguruFormatter
 from loki_logger_handler.loki_logger_handler import LokiLoggerHandler
 import datetime
 
-# Create a context variable for call_id
-# call_id_var = contextvars.ContextVar("call_id", default="unknown")
-
 # Set up log directory
 log_directory = os.getenv("LOG_DIRECTORY", "/tmp/logs")
 os.makedirs(log_directory, exist_ok=True)
 
 # Get Grafana host from environment
 GRAFANA_HOST = os.getenv("GRAFANA_HOST", "").strip()
+
+# Get environment from system variables with default
+ENVIRONMENT = os.getenv("ENVIRONMENT", "prod").strip()
 
 # Remove default handler
 try:
@@ -57,10 +57,8 @@ def format_timestamp(ts=None):
     return f"{formatted_time}.{millis}"
 
 
-# Define a custom formatter function that guarantees call_id is present
 def formatter(record: Dict[str, Any]) -> str:
     """Format log record with call_id, ensuring it exists."""
-    # Always ensure extra dict exists
     if "extra" not in record:
         record["extra"] = {}
 
@@ -78,36 +76,6 @@ def formatter(record: Dict[str, Any]) -> str:
     return format_str.replace("{call_id}", call_id)
 
 
-# Define a filter that adds call_id to all records
-# def add_call_id(record):
-#     """Add call_id to log record for all outputs"""
-#     if "extra" not in record:
-#         record["extra"] = {}
-
-#     # Loguru applies bound extra values after any patch functions are run. So, if you set in bind, it will override the value added in this function
-#     print("Message fron logger_config Call_id", record["extra"].get("call_id", "unknown"))
-#     try:
-#         call_id = call_id_var.get()
-#     except Exception:
-#         call_id = "unknown"
-
-#     # Always ensure call_id exists in extra
-#     record["extra"]["call_id"] = call_id
-#     record["extra"]["tags"] = {
-#         "application": "pipecat",
-#         "call_id": call_id,
-#         "level": record["level"].name.lower(),
-#     }
-
-#     return record
-
-
-# Configure the logger with our custom filter
-# logger = logger.patch(add_call_id)
-
-# Add console handler with custom formatter
-# logger.add(sys.stderr, level="DEBUG", colorize=True, format=formatter, catch=True)
-
 # Add file handler with custom formatter
 logger.add(
     f"{log_directory}/pipecat.log",
@@ -122,85 +90,58 @@ logger.add(
 # Add Loki handler if GRAFANA_HOST is set
 if GRAFANA_HOST:
     LOKI_URL = f"http://{GRAFANA_HOST}:3100/loki/api/v1/push"
-    # Static labels to attach to all logs
-    static_labels = {"application": "pipecat"}
+    
+    # Static labels
+    static_labels = {
+        "application": "pipecat",
+        "environment": ENVIRONMENT
+    }
 
-   class CustomLoguruFormatter(LoguruFormatter):
-       def format(self, record):
-           try:
-               formatted, loki_metadata = super().format(record)
-               # Get message with fallback
-               original_message = formatted.get('message', 'No message available')
-               # Build new message with safe gets for all fields
-               formatted["message"] = (
-                   f"{formatted.get('level', 'INFO'):<8}|"
-                   f"[{formatted.get('call_id', 'unknown')}] | "
-                   f"{formatted.get('name', 'unknown')}:{formatted.get('function', 'unknown')}:{formatted.get('line', '')} - "
-                   f"{original_message}"
-               )
-               return formatted, loki_metadata
-           except Exception as e:
-               print("Error in CustomLoguruFormatter ormat",e)
-               # Fallback in case of any formatting error
-               return {"message": f"Logging error: {str(e)}"}, {}
+    class CustomLoguruFormatter(LoguruFormatter):
+        def format(self, record):
+            try:
+                # Get the formatted record and metadata from parent
+                result = super().format(record)
+                
+                if isinstance(result, tuple) and len(result) == 2:
+                    formatted, loki_metadata = result
+                else:
+                    formatted = result
+                    loki_metadata = {}
+                
+                original_message = formatted.get('message', 'No message available')
+                
+                if formatted is None:
+                    formatted = {}
+                
+                # Build new message with safe gets for all fields
+                formatted["message"] = (
+                    f"{formatted.get('level', 'INFO'):<8} |"
+                    f" [{formatted.get('call_id', 'unknown')}] | "
+                    f" {formatted.get('name', 'unknown')}:{formatted.get('function', 'unknown')}:{formatted.get('line', '')} - "
+                    f" {original_message}"
+                )
+                
+                return formatted, loki_metadata
+            except Exception as e:
+                return {"message": f"Logging error: {str(e)}"}, {}
 
-
-
-
+    # Define a custom formatter instance
+    custom_formatter = CustomLoguruFormatter()
+    
+    # Configure the Loki handler - NOT using label_keys for environment
     loki_handler = LokiLoggerHandler(
         url=LOKI_URL,
         labels=static_labels,
-        label_keys={},  # Additional log record keys to extract as labels if needed
-        timeout=10,  # Timeout in seconds for batching
-        default_formatter=CustomLoguruFormatter(),
+        label_keys={},
+        timeout=10,
+        default_formatter=custom_formatter,
     )
-    # Configure Loguru to send logs to Loki (with JSON serialization)
+    
+    # Configure Loguru to send logs to Loki
     logger.configure(
         handlers=[{"sink": loki_handler, "serialize": True, "level": "DEBUG", "catch": True}]
     )
-
-
-# Helper functions
-# def set_call_context(call_id: str):
-#     """Set call_id in context for logging."""
-#     if call_id:
-#         call_id_var.set(call_id)
-#     return call_id_var.get()
-
-
-# Decorator to set call_id in contextvar for each function call
-# def with_call_id(func):
-#     @functools.wraps(func)
-#     async def wrapper(*args, **kwargs):
-#         # Try to find call_id in arguments based on parameter names
-#         call_id = None
-
-#         # Check kwargs first
-#         if "callback_call_id" in kwargs:
-#             call_id = kwargs.get("callback_call_id")
-#         elif "call_id" in kwargs:
-#             call_id = kwargs.get("call_id")
-
-#         # If not found in kwargs, check position args
-#         # run_bot has callback_call_id as 4th arg
-#         elif len(args) >= 4 and hasattr(func, "__name__") and func.__name__ == "run_bot":
-#             call_id = args[3]
-
-#         if call_id:
-#             # Set the context variable for this async task
-#             token = call_id_var.set(call_id)
-#             try:
-#                 # Log the function entry with the call_id
-#                 logger.debug(f"Starting {func.__name__} with call_id: {call_id}")
-#                 return await func(*args, **kwargs)
-#             finally:
-#                 # Reset to previous value when done
-#                 call_id_var.reset(token)
-#         else:
-#             return await func(*args, **kwargs)
-
-#     return wrapper
-
 
 # Export these for use in other modules
 __all__ = ["logger"]
