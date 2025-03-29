@@ -459,12 +459,18 @@ async def plivo_hangup_callback(
                         "transcript": transcript,
                     },
                 ) as response:
-                    logger.info("Got response for plivo_hangup_callback to backend", call_id=callback_call_id)
-                    response_text = await response.text()
-                    logger.info(
-                        f"Hangup callback Response status: {response.status}, Response body: {response_text}",
-                        call_id=callback_call_id,
-                    )
+                    
+                   if response.status == 200:
+                       response_json = await response.json()
+                       res_message = response_json.get("message", "no message found")
+                   else:
+                       response_text = await response.text()
+                       res_message = f"{response_text}"
+                   logger.info(
+                       f"Hangup callback Response status: {response.status}, Response body {res_message}",
+                       call_id=callback_call_id,
+                   )
+
     except Exception as e:
         logger.error("Error in hangup callback", flush=True, call_id=callback_call_id)
         traceback.print_exc()

@@ -125,16 +125,27 @@ if GRAFANA_HOST:
     # Static labels to attach to all logs
     static_labels = {"application": "pipecat"}
 
-    class CustomLoguruFormatter(LoguruFormatter):
-        def format(self, record):
-            formatted, loki_metadata = super().format(record)
-            formatted["message"] = (
-                f"{formatted['level']:<8}|"
-                f"[{formatted.get('call_id', 'unknown')}] | "
-                f"{formatted['name']}:{formatted['function']}:{formatted.get('line', '')} - "
-                f"{formatted['message']}"
-            )
-            return formatted, loki_metadata
+   class CustomLoguruFormatter(LoguruFormatter):
+       def format(self, record):
+           try:
+               formatted, loki_metadata = super().format(record)
+               # Get message with fallback
+               original_message = formatted.get('message', 'No message available')
+               # Build new message with safe gets for all fields
+               formatted["message"] = (
+                   f"{formatted.get('level', 'INFO'):<8}|"
+                   f"[{formatted.get('call_id', 'unknown')}] | "
+                   f"{formatted.get('name', 'unknown')}:{formatted.get('function', 'unknown')}:{formatted.get('line', '')} - "
+                   f"{original_message}"
+               )
+               return formatted, loki_metadata
+           except Exception as e:
+               print("Error in CustomLoguruFormatter ormat",e)
+               # Fallback in case of any formatting error
+               return {"message": f"Logging error: {str(e)}"}, {}
+
+
+
 
     loki_handler = LokiLoggerHandler(
         url=LOKI_URL,
