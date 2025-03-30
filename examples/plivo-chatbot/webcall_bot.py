@@ -9,8 +9,10 @@ import json
 import sys
 import time
 
+import aiohttp
 from cache import cache
 from env_config import api_config
+from fastapi import HTTPException
 from livekit import api
 from loguru import logger
 from rag.weaviate_script import get_weaviate_client
@@ -415,16 +417,37 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
     async def on_transcript_update(processor, frame):
         await transcript_handler.on_transcript_update(processor, frame)
 
-    # @transport.event_handler("on_participant_disconnected")
-    # async def on_participant_disconnected(transport, data, participant_id):
-    #     logger.info(f"Received data from participant {participant_id}: {data}")
-    #     logger.info("client disconnected")
-    #     if call_config and call_config.get("user_rag", False):
-    #         await weaviate_client.close()
+    @transport.event_handler("on_disconnected")
+    async def on_disconnected(transport):
+        # logger.info(f"Received data from participant {participant_id}: {data}")
+        if call_config and call_config.get("user_rag", False):
+            await weaviate_client.close()
 
-    #     await cleanup_connection(
-    #         call_id, context_aggregator, transcript_handler, task, task_references, logger
-    #     )
+        async with aiohttp.ClientSession() as session:
+            call_request_body = {
+                "call_id": call_id,
+                "status": "failed",
+                "call_provider": "livekit",
+            }
+            request_headers = {
+                "Content-Type": "application/json",
+            }
+            async with session.patch(
+                f"{api_config.CALLING_BACKEND_URL}/calling/webcall/status",
+                headers=request_headers,
+                json=call_request_body,
+            ) as response:
+                if response.status == 200:
+                    logger.info("status updated successfully for webcall with call_id", call_id)
+                    # Return success
+                else:
+                    raise HTTPException(status_code=500, detail="Failed to update webcall status")
+
+        await transport.cleanup()
+        await cleanup_connection(
+            call_id, context_aggregator, transcript_handler, task, task_references, logger
+        )
+
     # make call to backend to clear the data
 
     runner = PipelineRunner(handle_sigint=False)

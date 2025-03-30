@@ -95,8 +95,6 @@ async def end_call(
                         raise HTTPException(
                             status_code=500, detail="Failed to update webcall status"
                         )
-            if transport == None:
-                logger.debug("transport is none")
             await transport.cleanup()
             await cleanup_connection(
                 callback_call_id,
