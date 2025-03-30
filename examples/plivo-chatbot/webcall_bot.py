@@ -34,7 +34,7 @@ from utils.pipeline import (
     initialize_voicemail_detector,
 )
 from utils.stt import initialize_stt_service
-from utils.tools import base_tools
+from utils.tools import base_tools, rag_tool
 from utils.transcript import TranscriptHandler
 from utils.tts import format_tts_text, initialize_tts_service
 
@@ -111,8 +111,8 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
     telephony_provider = "plivo"
     collection_name = api_config.WEAVIATE_COLLECTION_NAME
     kb_name_to_id_map = {}
-    idle_timeout_warning = 18
-    idle_timeout_end = 25
+    idle_timeout_warning = 5
+    idle_timeout_end = 10
     pre_query_phrases = [
         "Let me check this for you",
         "Give me a second to look this up",
@@ -177,6 +177,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
         params=LiveKitParams(
             audio_in_enabled=True,
             audio_out_enabled=True,
+            camera_out_enabled=False,
             vad_analyzer=SileroVADAnalyzer(),
             vad_enabled=True,
             vad_audio_passthrough=True,
@@ -227,6 +228,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
     )
 
     if call_config and call_config.get("use_rag", False):
+        print("registered function")
         llm.register_function(
             "query_knowledge_base",
             lambda fn, tool_call_id, args, llm, context, result_callback: query_knowledge_base(
@@ -242,6 +244,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
                 logger,
             ),
         )
+        base_tools.append(rag_tool)
 
     if call_config and call_config.get("tools"):
         for tool in call_config.get("tools"):

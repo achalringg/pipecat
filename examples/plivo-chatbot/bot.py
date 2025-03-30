@@ -36,7 +36,7 @@ from utils.pipeline import (
     initialize_voicemail_detector,
 )
 from utils.stt import initialize_stt_service
-from utils.tools import base_tools
+from utils.tools import base_tools, rag_tool
 from utils.transcript import TranscriptHandler
 from utils.tts import format_tts_text, initialize_tts_service
 
@@ -237,6 +237,7 @@ async def run_bot(
                 result_callback,
             ),
         )
+        base_tools.append(rag_tool)
 
     if call_config and call_config.get("tools"):
         for tool in call_config.get("tools"):
