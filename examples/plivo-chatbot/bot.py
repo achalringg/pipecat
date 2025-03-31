@@ -6,7 +6,6 @@ from the Pipecat framework.
 
 # Standard Library Imports
 import asyncio
-import sys
 import time
 
 # Third-Party Imports
@@ -37,7 +36,7 @@ from utils.pipeline import (
 )
 from utils.stt import initialize_stt_service
 from utils.tools import base_tools, rag_tool
-from utils.transcript import TranscriptHandler
+from utils.transcript import TranscriptHandler, save_audio_to_file
 from utils.tts import format_tts_text, initialize_tts_service
 
 # First-Party Imports
@@ -51,6 +50,7 @@ from pipecat.pipeline.task import PipelineParams, PipelineTask
 from pipecat.processors.aggregators.openai_llm_context import (
     OpenAILLMContext,
 )
+from pipecat.processors.audio.audio_buffer_processor import AudioBufferProcessor
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 # Local Application Imports
@@ -73,8 +73,8 @@ load_dotenv(override=True)
 #     sample_rate=0.5,
 # )
 
-logger.remove(0)
-logger.add(sys.stderr, level="DEBUG")
+# logger.remove(0)
+# logger.add(sys.stderr, level="DEBUG")
 
 
 # Define TTSCompletionListener
@@ -106,6 +106,8 @@ def get_telephony_serialiser(provider, stream_id):
 async def run_bot(
     websocket_client: WebSocket, call_id, stream_id, callback_call_id, call_config=None
 ):
+    bot_logger = logger.bind(call_id=callback_call_id or call_id)
+    bot_logger.info(f"Call config: {call_config}")
     # Default configurations
     llm_model = "gpt-4o-mini"
     llm_provider = "openai"  # Added llm_provider to config Groq
@@ -131,12 +133,13 @@ async def run_bot(
         "Hang on, I'm checking for that!",
         "Give me a moment to find that information!",
     ]
+    record_locally = False
     # Override defaults with call_config if provided
 
     function_call_monitor = list()
 
     if call_config:
-        logger.debug("Overrriding values", call_config)
+        bot_logger.debug("Overrriding values", call_config)
         pre_query_phrases = call_config.get("pre_query_response_phrases", pre_query_phrases)
         llm_model = call_config.get("llm_model", llm_model)
         llm_provider = call_config.get(
@@ -146,12 +149,32 @@ async def run_bot(
         tts_voice = call_config.get("voice", tts_voice)
         intro_message = call_config.get("intro_message") or intro_message
 
+        # Check if we should record locally instead of using Plivo's recording
+        record_locally = call_config.get("record", False)
+        audio_buffer = None
+
         kb_name_to_id_map = call_config.get("kb_name_to_id_map", kb_name_to_id_map)
         collection_name = call_config.get("collection_name", collection_name)
         voicemail_detect = call_config.get("voicemail_detect", voicemail_detect)
         call_hold_config = call_config.get("call_hold_config", call_hold_config)
         prompt = call_config.get("prompt", prompt)
         prompt += "\nNote: Today's date is : " + time.strftime("%d %B,%Y and day is %A.")
+
+        # Create audio processor if we're recording locally
+        if record_locally:
+            audio_buffer = AudioBufferProcessor(
+                sample_rate=8000,
+                num_channels=1,  # Mono
+                buffer_size=0,  # Only trigger at end of recording
+                user_continuous_stream=True,
+            )
+
+            # Register event handler
+            @audio_buffer.event_handler("on_audio_data")
+            async def on_audio_data(buffer, audio, sample_rate, num_channels):
+                await save_audio_to_file(
+                    audio, sample_rate, num_channels, callback_call_id or call_id
+                )
 
         if call_config.get("use_rag", False):
             prompt += "\nTo retrieve information using the knowledgebase invoke the function query_knowledge_base with user query and the name of the knowledgebase."
@@ -171,18 +194,18 @@ async def run_bot(
             language = "hi"
         advanced_vad = call_config.get("advanced_vad", advanced_vad)
         telephony_provider = call_config.get("telephony_provider", telephony_provider)
+        vad_input = call_config.get("vad_input")
 
-    logger.info(f"Call config: {call_config}")
     # Create the final_message_done_event for synchronization
     final_message_done_event = asyncio.Event()
-    vad_params_speaking, vad_params_bot_silent = get_vad_params(advanced_vad)
+    vad_params_speaking, vad_params_bot_silent = get_vad_params(advanced_vad, vad_input)
     bot_speaking_frame_monitor = BotSpeakingFrameMonitor(
         final_message_done_event, vad_params_bot_silent, vad_params_speaking
     )
 
     # Create transcript processor and handler
     transcript = TranscriptProcessor()
-    transcript_handler = TranscriptHandler()
+    transcript_handler = TranscriptHandler(bot_logger)
 
     transport = FastAPIWebsocketTransport(
         websocket=websocket_client,
@@ -223,7 +246,7 @@ async def run_bot(
             bot_speaking_frame_monitor,
             final_message_done_event,
             function_call_monitor,
-            logger,
+            bot_logger,
         ),
     )
 
@@ -241,7 +264,7 @@ async def run_bot(
                 collection_name,
                 result_callback,
                 function_call_monitor,
-                logger,
+                bot_logger,
             ),
         )
         base_tools.append(rag_tool)
@@ -268,7 +291,7 @@ async def run_bot(
                         cache,
                         response_formatters,
                         function_call_monitor,
-                        logger,
+                        bot_logger,
                     ),
                 )
                 base_tools.append(tool)
@@ -276,7 +299,12 @@ async def run_bot(
     # Convert to provider-specific format
     tools = convert_tools_for_llm_provider(base_tools, llm_provider)
 
-    stt = initialize_stt_service(stt_provider=stt_provider, language=language, logger=logger)
+    stt = initialize_stt_service(
+        stt_provider=stt_provider,
+        language=language,
+        logger=bot_logger,
+        record_locally=record_locally,
+    )
 
     tts = initialize_tts_service(
         tts_provider=tts_provider,
@@ -292,6 +320,7 @@ async def run_bot(
         tts_model=call_config.get(
             "tts_model", "sonic-2" if tts_provider == "cartesia" else "eleven_turbo_v2_5"
         ),
+        voice_config=call_config.get("voice_config", {}),
     )
 
     messages = [
@@ -340,7 +369,9 @@ async def run_bot(
             transcript_handler,
             task,
             task_references,
-            logger,
+            bot_logger,
+            None,
+            record_locally,
         ),
     )
     initialize_hold_detector(
@@ -356,7 +387,9 @@ async def run_bot(
             transcript_handler,
             task,
             task_references,
-            logger,
+            bot_logger,
+            None,
+            record_locally,
         ),
         pipeline_steps,
     )
@@ -375,10 +408,11 @@ async def run_bot(
             transcript_handler,
             task,
             task_references,
-            logger,
+            None,
+            bot_logger,
         ),
         lambda idle_proc: warning_callback(
-            idle_proc, user_idle, context, function_call_monitor, logger
+            idle_proc, user_idle, context, function_call_monitor, bot_logger
         ),
     )
     pipeline_steps.extend(
@@ -390,6 +424,16 @@ async def run_bot(
             tts,  # Text-To-Speech
             bot_speaking_frame_monitor,  # Add BotSpeakingFrameMonitor here
             transport.output(),  # Websocket output to client
+        ]
+    )
+
+    # Add audio buffer processor to pipeline if needed
+    if record_locally and audio_buffer:
+        logger.debug("Adding audio_buffer")
+        pipeline_steps.append(audio_buffer)
+
+    pipeline_steps.extend(
+        [
             transcript.assistant(),
             context_aggregator.assistant(),
         ]
@@ -404,13 +448,19 @@ async def run_bot(
             enable_metrics=True,
             audio_in_sample_rate=8000,
             audio_out_sample_rate=8000,
-            start_metadata={"voicemail_detect": voicemail_detect},
+            start_metadata={
+                "voicemail_detect": voicemail_detect,
+                "call_id": callback_call_id or call_id,
+            },
         ),
     )
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
-        logger.info("New client connection")
+        bot_logger.info("New client connection")
+        # Start recording if enabled
+        if record_locally and audio_buffer:
+            await audio_buffer.start_recording()
         # Kick off the conversation.
         await tts.say(intro_message)
         # messages.append({"role": "system", "content": "Please introduce yourself to the user."})
@@ -423,7 +473,11 @@ async def run_bot(
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
-        logger.info("Client disconnected")
+        bot_logger.info("Client disconnected")
+
+        # Stop audio recording if enabled
+        if record_locally and audio_buffer:
+            await audio_buffer.stop_recording()
 
         # close weaviate connection
         if call_config and call_config.get("user_rag", False):
@@ -435,7 +489,8 @@ async def run_bot(
             task,
             task_references,
             function_call_monitor,
-            logger,
+            bot_logger,
+            record_locally,
         )
 
     runner = PipelineRunner(handle_sigint=False)

@@ -58,6 +58,7 @@ async def end_callback(
     task_references,
     logger,
     transport: Optional[Any] = None,
+    record_locally=False,
 ):
     logger.debug("Ending call")
     success = await end_call(
@@ -72,6 +73,7 @@ async def end_callback(
         task_references,
         logger,
         transport,
+        record_locally,
     )
     # try:
     #     if not success:

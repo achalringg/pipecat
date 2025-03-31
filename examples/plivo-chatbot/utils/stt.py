@@ -11,7 +11,7 @@ from pipecat.services.google import (
 from pipecat.transcriptions.language import Language
 
 
-def initialize_stt_service(stt_provider, language, logger):
+def initialize_stt_service(stt_provider, language, logger, record_locally=False):
     if stt_provider == "deepgram":
         keywords = []
         if language.startswith("hi"):
@@ -39,7 +39,7 @@ def initialize_stt_service(stt_provider, language, logger):
         )
     elif stt_provider == "google":
         logger.debug("Google STT initilaising")
-        languages = list({Language(language)})
+        languages = list({Language(language), Language.EN_IN})
         # list of languages you want to support; adjust if needed
         stt = GoogleSTTService(
             params=GoogleSTTService.InputParams(
@@ -47,6 +47,7 @@ def initialize_stt_service(stt_provider, language, logger):
             ),
             credentials_path="creds.json",  # your service account JSON file,
             location="us",
+            audio_passthrough=record_locally,
             # metrics=SentryMetrics(),
         )
         logger.debug("Google STT initiaised")

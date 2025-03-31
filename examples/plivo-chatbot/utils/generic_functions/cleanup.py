@@ -57,34 +57,42 @@ async def cleanup_connection(
     task_references,
     function_call_monitor,
     logger,
+    record_locally=False,
 ):
-    logger.info(f"Performing connection cleanup for {callback_call_id}")
+    logger.info(f"Performing connection cleanup for {callback_call_id}", call_id=callback_call_id)
+    # await task.queue_frame(CancelFrame())
+    await task.cancel()
     if transcript_handler.messages:
         history = [
             {"role": msg.role, "content": msg.content} for msg in transcript_handler.messages
         ]
     else:
         history = context_aggregator.assistant().context.get_messages_for_persistent_storage()
-    await store_transcript(callback_call_id, history)
-    logger.debug(f"Stored transcript with length: {len(history)}")
+
+    await store_transcript(callback_call_id, history, record_locally)
+    logger.debug(f"Stored transcript with length: {len(history)}", call_id=callback_call_id)
     # await task.queue_frame(CancelFrame())
-    await task.cancel()
+    # await task.cancel()
     for t in task_references:
-        logger.debug("Cancelling new bot tasks")
+        logger.debug("Cancelling new bot tasks", call_id=callback_call_id)
         t.cancel()
     task_references.clear()
     if function_call_monitor:
         function_call_monitor_dict = {i: True for i in list(set(function_call_monitor))}
-        logger.info(f"updating db for all function calls {function_call_monitor_dict}")
-        current_analysis_value = await fetch_column_value(
-            "calls", callback_call_id, ["analysis"], logger
+        logger.info(
+            f"updating db for all function calls {function_call_monitor_dict}",
+            call_id=callback_call_id,
         )
+        current_analysis_value = await fetch_column_value("calls", callback_call_id, ["analysis"])
         if current_analysis_value.get("data"):
             current_analysis_value = current_analysis_value["data"][0]["analysis"]
             current_analysis_value.update(function_call_monitor_dict)
             update_db_response = await update_db(
-                "calls", callback_call_id, {"analysis": current_analysis_value}, logger
+                "calls", callback_call_id, {"analysis": current_analysis_value}
             )
-            logger.info(f"Update db response for id {callback_call_id}: {update_db_response}")
+            logger.info(
+                f"Update db response for id {callback_call_id}: {update_db_response}",
+                call_id=callback_call_id,
+            )
         else:
             logger.error(f"Failed to fetch column value for id {callback_call_id} ")

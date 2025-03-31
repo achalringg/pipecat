@@ -43,33 +43,50 @@ async def end_call(
     task_references,
     logger,
     transport: Optional[Any] = None,
+    record_locally=False,
 ):
     try:
         if provider == "plivo":
             async with aiohttp.ClientSession() as session:
                 plivo_url, headers = create_plivo_auth_headers(call_id, stream_id)
-                logger.debug(f"Making call to Plivo URL to end call:{plivo_url}")
+                logger.debug(
+                    f"Making call to Plivo URL to end call:{plivo_url}", call_id=callback_call_id
+                )
+
                 async with session.delete(plivo_url, headers=headers) as response:
                     if response.status == 204:
-                        logger.info("Successfully informed Plivo to end the call.")
+                        logger.info(
+                            "Successfully informed Plivo to end the call.", call_id=callback_call_id
+                        )
                         return True
                     else:
                         logger.error(
-                            f"Failed to end the call with Plivo. Status: {response.status}"
+                            f"Failed to end the call with Plivo. Status: {response.status}",
+                            call_id=callback_call_id,
                         )
                         return False
         elif provider == "exotel":
             if websocket.client_state != WebSocketState.DISCONNECTED:
                 await websocket.close()
                 await cleanup_connection(
-                    callback_call_id, context_aggregator, transcript_handler, task, task_references
+                    callback_call_id,
+                    context_aggregator,
+                    transcript_handler,
+                    task,
+                    task_references,
+                    record_locally,
                 )
             return True
         elif provider == "custom":
             if websocket.client_state != WebSocketState.DISCONNECTED:
                 await websocket.close()
                 await cleanup_connection(
-                    callback_call_id, context_aggregator, transcript_handler, task, task_references
+                    callback_call_id,
+                    context_aggregator,
+                    transcript_handler,
+                    task,
+                    task_references,
+                    record_locally,
                 )
             return True
         elif provider == "livekit":
@@ -89,7 +106,10 @@ async def end_call(
                     json=call_request_body,
                 ) as response:
                     if response.status == 200:
-                        logger.info("status updated successfully for webcall with call_id", call_id)
+                        logger.info(
+                            "status updated successfully for webcall with call_id",
+                            call_id=callback_call_id,
+                        )
                         # Return success
                     else:
                         raise HTTPException(
@@ -104,11 +124,11 @@ async def end_call(
                 task_references,
                 logger,
             )
-            logger.info("successfully closed the websocket connection!")
+            logger.info("successfully closed the websocket connection!", call_id=callback_call_id)
 
     except Exception as e:
         print(e)
-        logger.exception("End call failed")
+        logger.exception("End call failed", call_id=callback_call_id)
         return False
 
 

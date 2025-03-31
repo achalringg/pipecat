@@ -130,10 +130,10 @@ class UserIdleProcessor(FrameProcessor):
 
         # Check for end frames before processing
         if isinstance(frame, (EndFrame, CancelFrame)):
-            logger.debug(f"Received frame:{frame.name}")
+            self.logger.debug(f"Received frame:{frame.name}")
             await self.push_frame(frame, direction)  # Push the frame down the pipeline
             if self._idle_task:
-                logger.debug(f"Stopping idle task")
+                self.logger.debug(f"Stopping idle task")
                 await self._stop()  # Stop the idle task, if it exists
             return
 
@@ -164,9 +164,9 @@ class UserIdleProcessor(FrameProcessor):
     async def cleanup(self) -> None:
         """Cleans up resources when processor is shutting down."""
         await super().cleanup()
-        logger.debug("Cleaning up")
+        self.logger.debug("Cleaning up")
         if self._idle_task:  # Only stop if task exists
-            logger.debug("Idle task exists")
+            self.logger.debug("Idle task exists")
             await self._stop()
 
     async def _idle_task_handler(self) -> None:

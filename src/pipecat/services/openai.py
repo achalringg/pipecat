@@ -178,7 +178,7 @@ class BaseOpenAILLMService(LLMService):
     async def _stream_chat_completions(
         self, context: OpenAILLMContext
     ) -> AsyncStream[ChatCompletionChunk]:
-        logger.debug(f"Generating chat: {context.get_messages_for_logging()}")
+        self.logger.debug(f"Generating chat: {context.get_messages_for_logging()}")
 
         messages: List[ChatCompletionMessageParam] = context.get_messages()
 
@@ -567,7 +567,7 @@ class OpenAIUserContextAggregator(LLMUserContextAggregator):
                     if isinstance(frame.context, str):
                         self._context._user_image_request_context[frame.user_id] = frame.context
                     else:
-                        logger.error(
+                        self.logger.error(
                             f"Unexpected UserImageRequestFrame context type: {type(frame.context)}"
                         )
                         del self._context._user_image_request_context[frame.user_id]
@@ -584,7 +584,7 @@ class OpenAIUserContextAggregator(LLMUserContextAggregator):
                 frame = OpenAIImageMessageFrame(user_image_raw_frame=frame, text=text)
                 await self.push_frame(frame)
         except Exception as e:
-            logger.error(f"Error processing frame: {e}")
+            self.logger.error(f"Error processing frame: {e}")
 
 
 class OpenAIAssistantContextAggregator(LLMAssistantContextAggregator):
@@ -601,17 +601,17 @@ class OpenAIAssistantContextAggregator(LLMAssistantContextAggregator):
             self._function_calls_in_progress.clear()
             self._function_call_finished = None
         elif isinstance(frame, FunctionCallInProgressFrame):
-            logger.debug(f"FunctionCallInProgressFrame: {frame}")
+            self.logger.debug(f"FunctionCallInProgressFrame: {frame}")
             self._function_calls_in_progress[frame.tool_call_id] = frame
         elif isinstance(frame, FunctionCallResultFrame):
-            logger.debug(f"FunctionCallResultFrame: {frame}")
+            self.logger.debug(f"FunctionCallResultFrame: {frame}")
             if frame.tool_call_id in self._function_calls_in_progress:
                 del self._function_calls_in_progress[frame.tool_call_id]
                 self._function_call_result = frame
                 # TODO-CB: Kwin wants us to refactor this out of here but I REFUSE
                 await self.push_aggregation()
             else:
-                logger.warning(
+                self.logger.warning(
                     "FunctionCallResultFrame tool_call_id does not match any function call in progress"
                 )
                 self._function_call_result = None
@@ -695,4 +695,4 @@ class OpenAIAssistantContextAggregator(LLMAssistantContextAggregator):
             await self.push_frame(timestamp_frame)
 
         except Exception as e:
-            logger.error(f"Error processing frame: {e}")
+            self.logger.error(f"Error processing frame: {e}")
