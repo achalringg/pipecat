@@ -32,7 +32,8 @@ async def practo_slots_formatter(response_data, args):
     logger.debug(f"Response: {response_data}")
 
     slots_dict = response_data.get("slots", [])
-
+    amount = response_data.get("amount", "Not Available")
+    
     base_df = pd.DataFrame.from_records(slots_dict)
     base_df_processed_list = []
 
@@ -65,7 +66,13 @@ async def practo_slots_formatter(response_data, args):
     base_df_processed_df = pd.concat(base_df_processed_list, ignore_index=True)
     base_df_processed_df = base_df_processed_df.fillna({"banner_text": "", "relDay": ""})
     filtered_df = base_df_processed_df.query("available == True")
-
-    return filtered_df[
-        ["ts", "procedures_name", "day", "date", "datestamp", "weekDay", "relDay"]
-    ].to_markdown(index=False)
+    filtered_df_subset = filtered_df[["ts", "day", "date",
+                                      "datestamp", "weekDay", "relDay"]]
+    filtered_df_subset["consultation_fee"] = amount
+    
+    if filtered_df_subset.shape[0] > 0:
+        date_filter = sorted(filtered_df.datestamp.unique())[:3]
+        filtered_df = filtered_df[filtered_df.datestamp.isin(date_filter)]
+        return filtered_df_subset.to_markdown(index=False)
+    else:
+        return "No slots available"

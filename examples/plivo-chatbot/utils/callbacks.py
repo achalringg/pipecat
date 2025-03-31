@@ -11,7 +11,10 @@ from pipecat.processors.two_stage_user_idle_processor import (
 )  # noqa: D100
 
 
-async def warning_callback(idle_processor: TwoStageUserIdleProcessor, user_idle, context, logger):
+async def warning_callback(
+    idle_processor: TwoStageUserIdleProcessor, user_idle, context, function_call_monitor, logger
+):
+    function_call_monitor.append("warning_callback_called")
     logger.debug("Idle warning: asking the user if they are present.")
     # await tts.say("I couldn't catch that. Are you still there?")
     if idle_processor.last_speaker == "user":

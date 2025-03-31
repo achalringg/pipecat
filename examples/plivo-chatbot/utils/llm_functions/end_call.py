@@ -128,10 +128,12 @@ async def end_call_function(
     task_references,
     bot_speaking_frame_monitor,
     final_message_done_event,
+    function_call_monitor,
     logger,
     transport: Optional[Any] = None,
 ):
     logger.debug("End call function called")
+    function_call_monitor.append("end_call_called")
     final_message = args["final_message"]
     await llm.push_frame(TTSSpeakFrame(final_message))
 

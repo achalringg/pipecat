@@ -14,8 +14,10 @@ async def query_knowledge_base(
     weaviate_client,
     collection_name,
     result_callback,
+    function_call_monitor,
     logger,
 ):
+    function_call_monitor.append("query_knowledge_base_called")
     phrase = random.choice(pre_query_phrases)
     await tts.say(phrase)
     logger.debug(f"Querying knowledge base for question: {arguments['question']}")

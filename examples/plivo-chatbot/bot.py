@@ -132,6 +132,9 @@ async def run_bot(
         "Give me a moment to find that information!",
     ]
     # Override defaults with call_config if provided
+
+    function_call_monitor = list()
+
     if call_config:
         logger.debug("Overrriding values", call_config)
         pre_query_phrases = call_config.get("pre_query_response_phrases", pre_query_phrases)
@@ -169,6 +172,7 @@ async def run_bot(
         advanced_vad = call_config.get("advanced_vad", advanced_vad)
         telephony_provider = call_config.get("telephony_provider", telephony_provider)
 
+    logger.info(f"Call config: {call_config}")
     # Create the final_message_done_event for synchronization
     final_message_done_event = asyncio.Event()
     vad_params_speaking, vad_params_bot_silent = get_vad_params(advanced_vad)
@@ -218,6 +222,7 @@ async def run_bot(
             task_references,
             bot_speaking_frame_monitor,
             final_message_done_event,
+            function_call_monitor,
             logger,
         ),
     )
@@ -235,6 +240,8 @@ async def run_bot(
                 weaviate_client,
                 collection_name,
                 result_callback,
+                function_call_monitor,
+                logger,
             ),
         )
         base_tools.append(rag_tool)
@@ -260,6 +267,8 @@ async def run_bot(
                         result_callback,
                         cache,
                         response_formatters,
+                        function_call_monitor,
+                        logger,
                     ),
                 )
                 base_tools.append(tool)
@@ -368,7 +377,9 @@ async def run_bot(
             task_references,
             logger,
         ),
-        lambda idle_proc: warning_callback(idle_proc, user_idle, context, logger),
+        lambda idle_proc: warning_callback(
+            idle_proc, user_idle, context, function_call_monitor, logger
+        ),
     )
     pipeline_steps.extend(
         [
@@ -418,7 +429,13 @@ async def run_bot(
         if call_config and call_config.get("user_rag", False):
             await weaviate_client.close()
         await cleanup_connection(
-            callback_call_id, context_aggregator, transcript_handler, task, task_references, logger
+            callback_call_id,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+            function_call_monitor,
+            logger,
         )
 
     runner = PipelineRunner(handle_sigint=False)

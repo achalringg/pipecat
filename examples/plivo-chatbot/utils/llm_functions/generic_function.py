@@ -20,9 +20,11 @@ async def generic_function_handler(
     result_callback,
     cache,
     response_formatters,
+    function_call_monitor,
     logger,
 ):
     logger.debug(f"Generic function handler called for function: {function_name}")
+    function_call_monitor.append(f"{function_name}_called")
     # speak a filler word only 60% of the times
     if random.random() < 0.6:
         phrase = random.choice(pre_query_phrases)

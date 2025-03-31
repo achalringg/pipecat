@@ -37,6 +37,7 @@ class Config(BaseSettings):
     LIVEKIT_URL: str = "livekit_url"
     LIVEKIT_API_KEY: str = "livekit_api_key"
     LIVEKIT_API_SECRET: str = "livekit_api_secret"
+    CALLING_BACKEND_API_KEY: str = "callingbackend_api_key"
 
     class Config:
         env_file: str = _ENV_FILE
