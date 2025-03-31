@@ -4,11 +4,13 @@ import os
 import re
 import traceback
 import urllib.parse
-from contextlib import asynccontextmanager
 from urllib.parse import parse_qs
 
 import aioboto3
 import aiohttp
+
+# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
+from pipecat.utils import logger_config
 import plivo
 import redis.asyncio as redis
 import uvicorn
@@ -23,8 +25,6 @@ from utils.generic_functions.common import call_config_validator
 from utils.transcript import get_transcript_text, get_transcript_url
 from webcall_bot import run_webcall_bot
 
-# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
-from pipecat.utils import logger_config
 
 # Add after the existing imports
 session = aioboto3.Session(

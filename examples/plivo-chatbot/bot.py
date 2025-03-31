@@ -247,6 +247,7 @@ async def run_bot(
             final_message_done_event,
             function_call_monitor,
             bot_logger,
+            None,
         ),
     )
 
@@ -369,6 +370,7 @@ async def run_bot(
             transcript_handler,
             task,
             task_references,
+            function_call_monitor,
             bot_logger,
             None,
             record_locally,
@@ -387,6 +389,7 @@ async def run_bot(
             transcript_handler,
             task,
             task_references,
+            function_call_monitor,
             bot_logger,
             None,
             record_locally,
@@ -408,8 +411,10 @@ async def run_bot(
             transcript_handler,
             task,
             task_references,
-            None,
+            function_call_monitor,
             bot_logger,
+            None,
+            record_locally,
         ),
         lambda idle_proc: warning_callback(
             idle_proc, user_idle, context, function_call_monitor, bot_logger

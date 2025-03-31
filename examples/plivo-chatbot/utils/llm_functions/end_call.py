@@ -41,6 +41,7 @@ async def end_call(
     transcript_handler,
     task,
     task_references,
+    function_call_monitor,
     logger,
     transport: Optional[Any] = None,
     record_locally=False,
@@ -74,6 +75,8 @@ async def end_call(
                     transcript_handler,
                     task,
                     task_references,
+                    function_call_monitor,
+                    logger,
                     record_locally,
                 )
             return True
@@ -86,6 +89,8 @@ async def end_call(
                     transcript_handler,
                     task,
                     task_references,
+                    function_call_monitor,
+                    logger,
                     record_locally,
                 )
             return True
@@ -122,7 +127,9 @@ async def end_call(
                 transcript_handler,
                 task,
                 task_references,
+                function_call_monitor,
                 logger,
+                record_locally,
             )
             logger.info("successfully closed the websocket connection!", call_id=callback_call_id)
 
@@ -195,6 +202,7 @@ async def end_call_function(
         transcript_handler,
         task,
         task_references,
+        function_call_monitor,
         logger,
         transport,
     )

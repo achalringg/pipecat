@@ -121,6 +121,8 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
         "Hang on, I'm checking for that!",
         "Give me a moment to find that information!",
     ]
+    record_locally = False
+    function_call_monitor = list()
     if call_config:
         logger.debug("Overrriding values", call_config)
         pre_query_phrases = call_config.get("pre_query_response_phrases", pre_query_phrases)
@@ -224,6 +226,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
             task_references,
             bot_speaking_frame_monitor,
             final_message_done_event,
+            function_call_monitor,
             logger,
             transport,
         ),
@@ -243,6 +246,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
                 weaviate_client,
                 collection_name,
                 result_callback,
+                function_call_monitor,
                 logger,
             ),
         )
@@ -269,6 +273,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
                         result_callback,
                         cache,
                         response_formatters,
+                        function_call_monitor,
                         logger,
                     ),
                 )
@@ -318,8 +323,10 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
             transcript_handler,
             task,
             task_references,
+            function_call_monitor,
             logger,
             transport,
+            record_locally,
         ),
     )
     initialize_hold_detector(
@@ -335,8 +342,10 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
             transcript_handler,
             task,
             task_references,
+            function_call_monitor,
             logger,
             transport,
+            record_locally,
         ),
         pipeline_steps,
     )
@@ -355,10 +364,14 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
             transcript_handler,
             task,
             task_references,
+            function_call_monitor,
             logger,
             transport,
+            record_locally,
         ),
-        lambda idle_proc: warning_callback(idle_proc, user_idle, context, logger),
+        lambda idle_proc: warning_callback(
+            idle_proc, user_idle, context, function_call_monitor, logger
+        ),
     )
 
     pipeline_steps.extend(
@@ -445,7 +458,14 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
 
         await transport.cleanup()
         await cleanup_connection(
-            call_id, context_aggregator, transcript_handler, task, task_references, logger
+            call_id,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+            function_call_monitor,
+            logger,
+            record_locally,
         )
 
     # make call to backend to clear the data
