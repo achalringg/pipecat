@@ -863,9 +863,9 @@ if __name__ == "__main__":
     print("Executing __main__ block")
     print(f"ENVIRONMENT value: {os.getenv('ENVIRONMENT')}")
 
-    environment = os.getenv("ENVIRONMENT", "production")
-    reload = environment == "development"
-    workers = 1 if environment == "development" else 2
+    environment = os.getenv("ENVIRONMENT", "development")
+    reload = environment == "development" or environment == "local"
+    workers = 2 if environment == "production" else 1
     uvicorn.run(
         "server:app",
         host="0.0.0.0",
