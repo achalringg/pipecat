@@ -1,16 +1,13 @@
+import asyncio
 import json
 import os
 import re
 import traceback
 import urllib.parse
-from contextlib import asynccontextmanager
 from urllib.parse import parse_qs
 
 import aioboto3
 import aiohttp
-
-# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
-from pipecat.utils import logger_config
 import plivo
 import redis.asyncio as redis
 import uvicorn
@@ -18,11 +15,15 @@ from bot import run_bot
 from botocore.exceptions import ClientError
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
-from helpers import call_config_validator
+from loguru import logger
 from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
-from transcript_service import get_transcript_text, get_transcript_url
-from loguru import logger
+from utils.generic_functions.common import call_config_validator
+from utils.transcript import get_transcript_text, get_transcript_url
+from webcall_bot import run_webcall_bot
+
+# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
+from pipecat.utils import logger_config
 
 # Add after the existing imports
 session = aioboto3.Session(
@@ -145,7 +146,10 @@ async def inbound_plivo_hangup_callback(request: Request):
         # Delete call config using helper function
         await delete_call_config(call_sid)
         transcript = get_transcript_url(call_sid)
-        logger.info(f"Status update payload: url {url}; callback_call_id {call_sid}, {call_status}", call_id=call_sid)
+        logger.info(
+            f"Status update payload: url {url}; callback_call_id {call_sid}, {call_status}",
+            call_id=call_sid,
+        )
         async with aiohttp.ClientSession() as session:
             async with session.patch(
                 url,
@@ -158,12 +162,21 @@ async def inbound_plivo_hangup_callback(request: Request):
                 },
             ) as response:
                 logger.info("Got response for plivo_hangup_callback to backend", call_id=call_sid)
-                response_text = await response.text()
+                if response.status == 200:
+                    response_json = await response.json()
+                    res_message = response_json.get("message", "no message found")
+                else:
+                    response_text = await response.text()
+                    res_message = f"{response_text}"
+                res_message = res_message.replace("{", "").replace("}", "")
                 logger.info(
-                    f"Hangup callback Response status: {response.status}, Response body: {response_text}", call_id=call_sid
+                    f"Hangup callback Response status: {response.status}, Response body {res_message}",
+                    call_id=callback_call_id,
                 )
     except HTTPException as e:
-        logger.error(f"HTTPException occurred in inbound_plivo_hangup_callback: {e}", call_id=call_sid)
+        logger.error(
+            f"HTTPException occurred in inbound_plivo_hangup_callback: {e}", call_id=call_sid
+        )
         raise e  # Re-raise the HTTPException to send the same status code and message
     except Exception as e:
         logger.error(f"Exception occurred in inbound_plivo_hangup_callback: {e}", call_id=call_sid)
@@ -182,7 +195,10 @@ async def make_plivo_inbound_call(request: Request):
 
         url = f"{os.getenv('CALLING_BACKEND_URL')}/calling/inbound"
 
-        logger.info(f"Data received: from_number={from_number}, to_number={to_number}, call_sid={call_sid}", call_id=call_sid)
+        logger.info(
+            f"Data received: from_number={from_number}, to_number={to_number}, call_sid={call_sid}",
+            call_id=call_sid,
+        )
 
         async with aiohttp.ClientSession() as session:
             async with session.post(
@@ -191,7 +207,8 @@ async def make_plivo_inbound_call(request: Request):
             ) as response:
                 call_details = await response.json()
                 logger.info(
-                    f"Ringing callback Response status: {response.status}, Response body: {call_details}", call_id=call_sid
+                    "Ringing callback Response status: {}, Response body: {}", response.status, call_details,
+                    call_id=call_sid,
                 )
 
         call_config_validator(call_details.get("call_config"))
@@ -347,7 +364,9 @@ async def ring_call(request: Request):
             # Parse the request body to extract CallUUID
             parsed_body = parse_qs(request_body.decode())
             call_uuid = parsed_body.get("CallUUID", [None])[0]
-            logger.info(f"Update call status URL: {update_call_status_url}", call_id=callback_call_id)
+            logger.info(
+                f"Update call status URL: {update_call_status_url}", call_id=callback_call_id
+            )
             url = update_call_status_url.format(callback_call_id)
             async with aiohttp.ClientSession() as session:
                 async with session.patch(
@@ -359,12 +378,21 @@ async def ring_call(request: Request):
                         "call_provider_call_id": call_uuid,
                     },
                 ) as response:
-                    response_text = await response.text()
+                    if response.status == 200:
+                        response_json = await response.json()
+                        res_message = response_json.get("message", "no message found")
+                    else:
+                        response_text = await response.text()
+                        res_message = f"{response_text}"
+                    res_message = res_message.replace("{", "").replace("}", "")
                     logger.info(
-                        f"Ringing callback Response status: {response.status}, Response body: {response_text}", call_id=callback_call_id
+                        f"Ringing callback Response status: {response.status}, Response body: {res_message}",
+                        call_id=callback_call_id,
                     )
     except Exception as e:
-        logger.error("Exception occurred in updating status call back in ring_call", call_id=callback_call_id)
+        logger.error(
+            "Exception occurred in updating status call back in ring_call", call_id=callback_call_id
+        )
     return PlainTextResponse("", status_code=200)
 
 
@@ -382,9 +410,7 @@ async def websocket_endpoint(
     try:
         # Wait for the initial connection message
         start_event = await websocket.receive_json()
-        logger.info(
-            "Start event received:", start_event, flush=True, call_id=callback_call_id
-        ) 
+        logger.info("Start event received:", start_event, flush=True, call_id=callback_call_id)
         if start_event.get("event") != "start":
             raise ValueError("Expected 'start' event not received")
 
@@ -415,6 +441,26 @@ async def websocket_endpoint(
         # Ensure the WebSocket is removed from the dictionary when closed
         if callback_call_id and callback_call_id in websocket_connections:
             del websocket_connections[callback_call_id]
+
+
+@app.post("/webcall")
+async def webcall_endpoint(request: Request):
+    try:
+        call_details = await request.json()
+        print(f"make_call request body:{call_details}")
+        call_config_validator(call_details.get("call_config"))
+        update_call_status_url = call_details.get("update_call_status_url")
+        call_id = call_details.get("call_id")
+        call_config = call_details.get("call_config")
+        await set_call_config(call_id, call_config)
+        asyncio.create_task(run_webcall_bot(call_id, call_config, update_call_status_url))
+        print("Process started")
+        return {"message": "call started successfully"}
+    except Exception as e:
+        print(traceback.print_exc())
+        print(f"Error in WebSocket connection: {str(e)}", flush=True)
+    finally:
+        print("ok")
 
 
 @app.post("/plivo_hangup_callback")
@@ -459,17 +505,21 @@ async def plivo_hangup_callback(
                         "transcript": transcript,
                     },
                 ) as response:
-                    
-                   if response.status == 200:
-                       response_json = await response.json()
-                       res_message = response_json.get("message", "no message found")
-                   else:
-                       response_text = await response.text()
-                       res_message = f"{response_text}"
-                   logger.info(
-                       f"Hangup callback Response status: {response.status}, Response body {res_message}",
-                       call_id=callback_call_id,
-                   )
+                    if response.status == 200:
+                        response_json = await response.json()
+                        res_message = response_json.get("message", "no message found")
+                    else:
+                        response_text = await response.text()
+                        res_message = f"{response_text}"
+
+                    # Remove curly braces from the message
+                    res_message = res_message.replace("{", "").replace("}", "")
+
+                    logger.info(
+                        f"Hangup callback Response status: {response.status}, Response body {res_message}",
+                        call_id=callback_call_id,
+                    )
+
 
     except Exception as e:
         logger.error("Error in hangup callback", flush=True, call_id=callback_call_id)
@@ -629,7 +679,9 @@ async def make_call(request: Request):
                     response_json = await response.json()
                     logger.info(f"Exotel API response: {response_json}", call_id=call_id)
                     call_sid = response_json["Call"]["Sid"]
-                    logger.info(f"Exotel call initiated successfully. Call SID: {call_sid}", call_id=call_id)
+                    logger.info(
+                        f"Exotel call initiated successfully. Call SID: {call_sid}", call_id=call_id
+                    )
                     return {"status": "success", "call_sid": call_sid}
                 else:
                     error_message = await response.text()
@@ -692,7 +744,9 @@ async def exotel_websocket_endpoint(
         await run_bot(websocket, call_id, stream_id, callback_call_id, call_config)
 
     except Exception as e:
-        logger.error(f"Error in WebSocket connection: {str(e)}", flush=True, call_id=callback_call_id)
+        logger.error(
+            f"Error in WebSocket connection: {str(e)}", flush=True, call_id=callback_call_id
+        )
         await websocket.close()
     finally:
         # Ensure the WebSocket is removed from the dictionary when closed
@@ -733,8 +787,14 @@ async def exotel_hangup_callback(
     """
     # add any post call hangup processing
     request_form = await request.form()
-    logger.info(f"Exotel callback request body for call_id: {callback_call_id} is {request_form}", call_id=callback_call_id)
-    logger.info(f"Query params: {request.query_params} \n {update_call_status_url} \n {callback_call_id}", call_id=callback_call_id)
+    logger.info(
+        f"Exotel callback request body for call_id: {callback_call_id} is {request_form}",
+        call_id=callback_call_id,
+    )
+    logger.info(
+        f"Query params: {request.query_params} \n {update_call_status_url} \n {callback_call_id}",
+        call_id=callback_call_id,
+    )
     try:
         if update_call_status_url:
             url = update_call_status_url.format(callback_call_id)
@@ -744,7 +804,8 @@ async def exotel_hangup_callback(
             await delete_call_config(callback_call_id)
             transcript = get_transcript_url(callback_call_id)
             logger.info(
-                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_sid}", call_id=callback_call_id
+                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_sid}",
+                call_id=callback_call_id,
             )
             async with aiohttp.ClientSession() as session:
                 async with session.patch(
@@ -757,10 +818,20 @@ async def exotel_hangup_callback(
                         "transcript": transcript,
                     },
                 ) as response:
-                    logger.info("Got response for exotel_hangup_callback to backend", call_id=callback_call_id)
-                    response_text = await response.text()
                     logger.info(
-                        f"Hangup callback Response status: {response.status}, Response body: {response_text}", call_id=callback_call_id
+                        "Got response for exotel_hangup_callback to backend",
+                        call_id=callback_call_id,
+                    )
+                    if response.status == 200:
+                        response_json = await response.json()
+                        res_message = response_json.get("message", "no message found")
+                    else:
+                        response_text = await response.text()
+                        res_message = f"{response_text}"
+                    res_message = res_message.replace("{", "").replace("}", "")
+                    logger.info(
+                        f"Hangup callback Response status: {response.status}, Response body {res_message}",
+                        call_id=callback_call_id,
                     )
     except Exception as e:
         logger.error("Error in hangup callback", flush=True, call_id=callback_call_id)
@@ -770,7 +841,10 @@ async def exotel_hangup_callback(
             websocket = websocket_connections.get(callback_callid)
             if websocket:
                 await websocket.close()
-                logger.info(f"WebSocket connection closed for callback_call_id: {callback_call_id}", call_id=callback_call_id)
+                logger.info(
+                    f"WebSocket connection closed for callback_call_id: {callback_call_id}",
+                    call_id=callback_call_id,
+                )
                 del websocket_connections[callback_call_id]
     except Exception as e:
         logger.error("Websocket might be already closed", call_id=callback_call_id)
@@ -780,7 +854,8 @@ async def exotel_hangup_callback(
 
 @app.get("/healthcheck")
 async def healthcheck():
-    logger.info("health check ok")
+    msg = {"message": "hello"}
+    logger.info("Message content: {} .", msg, call_id="test")
     return {"status": "ok"}
 
 
@@ -788,9 +863,9 @@ if __name__ == "__main__":
     print("Executing __main__ block")
     print(f"ENVIRONMENT value: {os.getenv('ENVIRONMENT')}")
 
-    environment = os.getenv("ENVIRONMENT", "production")
-    reload = environment == "development"
-    workers = 1 if environment == "development" else 2
+    environment = os.getenv("ENVIRONMENT", "development")
+    reload = environment == "development" or environment == "local"
+    workers = 2 if environment == "production" else 1
     uvicorn.run(
         "server:app",
         host="0.0.0.0",
