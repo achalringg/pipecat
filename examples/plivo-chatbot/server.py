@@ -8,9 +8,6 @@ from urllib.parse import parse_qs
 
 import aioboto3
 import aiohttp
-
-# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
-from pipecat.utils import logger_config
 import plivo
 import redis.asyncio as redis
 import uvicorn
@@ -25,6 +22,8 @@ from utils.generic_functions.common import call_config_validator
 from utils.transcript import get_transcript_text, get_transcript_url
 from webcall_bot import run_webcall_bot
 
+# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
+from pipecat.utils import logger_config
 
 # Add after the existing imports
 session = aioboto3.Session(
@@ -208,7 +207,7 @@ async def make_plivo_inbound_call(request: Request):
             ) as response:
                 call_details = await response.json()
                 logger.info(
-                    f"Ringing callback Response status: {response.status}, Response body: {call_details}",
+                    "Ringing callback Response status: {}, Response body: {}", response.status, call_details,
                     call_id=call_sid,
                 )
 
@@ -855,7 +854,8 @@ async def exotel_hangup_callback(
 
 @app.get("/healthcheck")
 async def healthcheck():
-    logger.info("health check ok")
+    msg = {"message": "hello"}
+    logger.info("Message content: {} .", msg, call_id="test")
     return {"status": "ok"}
 
 

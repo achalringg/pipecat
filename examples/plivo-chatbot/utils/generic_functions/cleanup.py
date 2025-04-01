@@ -17,7 +17,7 @@ async def fetch_column_value(table_name: str, primary_id: str, column_name: list
             async with session.post(url, json=payload, headers=headers) as response:
                 if response.status != 200:
                     logger.error(
-                        f"Failed API call. Status: {response.status}, Response: {await response.text()}"
+                        "Failed API call. Status: {}, Response: {}", response.status, await response.text()
                     )
                     return {}
                 response_data = await response.json()
@@ -81,7 +81,7 @@ async def cleanup_connection(
         function_call_monitor_dict = {i: True for i in list(set(function_call_monitor))}
         print("function_call_monitor_dict", function_call_monitor_dict)
         logger.info(
-            f"updating db for all function calls {function_call_monitor_dict}"
+            "updating db for all function calls: {}", function_call_monitor_dict
         )
         current_analysis_value = await fetch_column_value("calls", callback_call_id, ["analysis"])
         if current_analysis_value.get("data"):
@@ -91,7 +91,7 @@ async def cleanup_connection(
                 "calls", callback_call_id, {"analysis": current_analysis_value}
             )
             logger.info(
-                f"Update db response for id {callback_call_id}: {update_db_response}"
+                "Update db response for id: {}", update_db_response, call_id=callback_call_id
             )
         else:
             logger.error(f"Failed to fetch column value for id {callback_call_id} ")

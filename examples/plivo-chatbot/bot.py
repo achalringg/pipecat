@@ -205,7 +205,7 @@ async def run_bot(
 
     # Create transcript processor and handler
     transcript = TranscriptProcessor()
-    transcript_handler = TranscriptHandler()
+    transcript_handler = TranscriptHandler(bot_logger)
 
     transport = FastAPIWebsocketTransport(
         websocket=websocket_client,

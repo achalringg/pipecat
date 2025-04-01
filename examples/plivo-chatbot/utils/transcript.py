@@ -44,9 +44,10 @@ class TranscriptHandler:
         messages: List of all processed transcript messages
     """
 
-    def __init__(self):
+    def __init__(self, logger):
         """Initialize handler with log output."""
         self.messages: List[TranscriptionMessage] = []
+        self.logger=logger
 
     async def on_transcript_update(
         self, processor: TranscriptProcessor, frame: TranscriptionUpdateFrame
@@ -57,7 +58,7 @@ class TranscriptHandler:
             processor: The TranscriptProcessor that emitted the update
             frame: TranscriptionUpdateFrame containing new messages
         """
-        logger.debug(f"Received transcript update with {len(frame.messages)} new messages")
+        self.logger.debug(f"Received transcript update with {len(frame.messages)} new messages")
 
         for msg in frame.messages:
             self.messages.append(msg)
@@ -261,8 +262,7 @@ async def get_transcript_text(call_id: str):
 
 
 def get_transcript_url(call_id: str) -> str:
-    """
-    Returns the S3 URL for the transcript
+    """Returns the S3 URL for the transcript
     """
     region = api_config.AWS_REGION
     return f"https://{BUCKET_NAME}.s3.{region}.amazonaws.com/{TRANSCRIPT_FOLDER}/{call_id}.json"
