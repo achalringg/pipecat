@@ -170,7 +170,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
 
     # Create transcript processor and handler
     transcript = TranscriptProcessor()
-    transcript_handler = TranscriptHandler()
+    transcript_handler = TranscriptHandler(logger)
 
     # initialize the transcript
     transport = LiveKitTransport(
