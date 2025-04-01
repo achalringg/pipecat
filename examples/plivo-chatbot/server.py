@@ -163,10 +163,15 @@ async def inbound_plivo_hangup_callback(request: Request):
                 },
             ) as response:
                 logger.info("Got response for plivo_hangup_callback to backend", call_id=call_sid)
-                response_text = await response.text()
+                if response.status == 200:
+                    response_json = await response.json()
+                    res_message = response_json.get("message", "no message found")
+                else:
+                    response_text = await response.text()
+                    res_message = f"{response_text}"
                 logger.info(
-                    f"Hangup callback Response status: {response.status}, Response body: {response_text}",
-                    call_id=call_sid,
+                    f"Hangup callback Response status: {response.status}, Response body {res_message}",
+                    call_id=callback_call_id,
                 )
     except HTTPException as e:
         logger.error(
@@ -373,9 +378,14 @@ async def ring_call(request: Request):
                         "call_provider_call_id": call_uuid,
                     },
                 ) as response:
-                    response_text = await response.text()
+                    if response.status == 200:
+                        response_json = await response.json()
+                        res_message = response_json.get("message", "no message found")
+                    else:
+                        response_text = await response.text()
+                        res_message = f"{response_text}"
                     logger.info(
-                        f"Ringing callback Response status: {response.status}, Response body: {response_text}",
+                        f"Ringing callback Response status: {response.status}, Response body: {res_message}",
                         call_id=callback_call_id,
                     )
     except Exception as e:
@@ -806,9 +816,14 @@ async def exotel_hangup_callback(
                         "Got response for exotel_hangup_callback to backend",
                         call_id=callback_call_id,
                     )
-                    response_text = await response.text()
+                    if response.status == 200:
+                        response_json = await response.json()
+                        res_message = response_json.get("message", "no message found")
+                    else:
+                        response_text = await response.text()
+                        res_message = f"{response_text}"
                     logger.info(
-                        f"Hangup callback Response status: {response.status}, Response body: {response_text}",
+                        f"Hangup callback Response status: {response.status}, Response body {res_message}",
                         call_id=callback_call_id,
                     )
     except Exception as e:
