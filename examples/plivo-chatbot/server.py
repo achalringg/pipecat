@@ -169,6 +169,7 @@ async def inbound_plivo_hangup_callback(request: Request):
                 else:
                     response_text = await response.text()
                     res_message = f"{response_text}"
+                res_message = res_message.replace("{", "").replace("}", "")
                 logger.info(
                     f"Hangup callback Response status: {response.status}, Response body {res_message}",
                     call_id=callback_call_id,
@@ -384,6 +385,7 @@ async def ring_call(request: Request):
                     else:
                         response_text = await response.text()
                         res_message = f"{response_text}"
+                    res_message = res_message.replace("{", "").replace("}", "")
                     logger.info(
                         f"Ringing callback Response status: {response.status}, Response body: {res_message}",
                         call_id=callback_call_id,
@@ -510,10 +512,15 @@ async def plivo_hangup_callback(
                     else:
                         response_text = await response.text()
                         res_message = f"{response_text}"
+
+                    # Remove curly braces from the message
+                    res_message = res_message.replace("{", "").replace("}", "")
+
                     logger.info(
                         f"Hangup callback Response status: {response.status}, Response body {res_message}",
                         call_id=callback_call_id,
                     )
+
 
     except Exception as e:
         logger.error("Error in hangup callback", flush=True, call_id=callback_call_id)
@@ -822,6 +829,7 @@ async def exotel_hangup_callback(
                     else:
                         response_text = await response.text()
                         res_message = f"{response_text}"
+                    res_message = res_message.replace("{", "").replace("}", "")
                     logger.info(
                         f"Hangup callback Response status: {response.status}, Response body {res_message}",
                         call_id=callback_call_id,
