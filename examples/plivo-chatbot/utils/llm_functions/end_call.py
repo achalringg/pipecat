@@ -12,6 +12,7 @@ from pipecat.frames.frames import (
 )
 
 from ..generic_functions.cleanup import cleanup_connection
+from ..api_calls import update_webcall_status
 
 
 def create_plivo_auth_headers(call_id, stream_id):
@@ -96,30 +97,13 @@ async def end_call(
             return True
         elif provider == "livekit":
             # make a call to calling backend with status as completed
-            async with aiohttp.ClientSession() as session:
-                call_request_body = {
-                    "call_id": call_id,
-                    "status": "completed",
-                    "call_provider": "livekit",
-                }
-                request_headers = {
-                    "Content-Type": "application/json",
-                }
-                async with session.patch(
-                    f"{api_config.CALLING_BACKEND_URL}/calling/webcall/status",
-                    headers=request_headers,
-                    json=call_request_body,
-                ) as response:
-                    if response.status == 200:
-                        logger.info(
-                            "status updated successfully for webcall with call_id",
-                            call_id=callback_call_id,
-                        )
-                        # Return success
-                    else:
-                        raise HTTPException(
-                            status_code=500, detail="Failed to update webcall status"
-                        )
+            await update_webcall_status(
+                call_id=call_id,
+                callback_call_id=callback_call_id,
+                status="completed",
+                sub_status="completed",
+                logger=logger,
+            )
             await transport.cleanup()
             await cleanup_connection(
                 callback_call_id,
@@ -131,7 +115,7 @@ async def end_call(
                 logger,
                 record_locally,
             )
-            logger.info("successfully closed the websocket connection!", call_id=callback_call_id)
+            logger.info("successfully closed the webrtc connection!", call_id=callback_call_id)
 
     except Exception as e:
         print(e)

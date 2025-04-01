@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from livekit import api
 from loguru import logger
 from rag.weaviate_script import get_weaviate_client
+from utils.api_calls import update_webcall_status
 from utils.callbacks import end_callback, warning_callback
 from utils.frames_monitor import BotSpeakingFrameMonitor
 from utils.generic_functions.cleanup import cleanup_connection
@@ -30,10 +31,8 @@ from utils.llm_functions.generic_function import generic_function_handler
 from utils.llm_functions.query_kb import query_knowledge_base
 from utils.pipeline import (
     initialize_filler_config,
-    initialize_hold_detector,
     initialize_stt_mute_strategy,
     initialize_user_idle,
-    initialize_voicemail_detector,
 )
 from utils.stt import initialize_stt_service
 from utils.tools import base_tools, rag_tool
@@ -306,49 +305,6 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
             stt,
         ]
     )
-    initialize_voicemail_detector(
-        mute_during_intro,
-        mute_while_bot_speaking,
-        voicemail_detect,
-        pipeline_steps,
-        vad_params_bot_silent,
-        lambda idle_proc: end_callback(
-            idle_proc,
-            telephony_provider,
-            call_id,
-            None,
-            None,
-            call_id,
-            context_aggregator,
-            transcript_handler,
-            task,
-            task_references,
-            function_call_monitor,
-            logger,
-            transport,
-            record_locally,
-        ),
-    )
-    initialize_hold_detector(
-        call_hold_config,
-        lambda idle_proc: end_callback(
-            idle_proc,
-            telephony_provider,
-            call_id,
-            None,
-            None,
-            call_id,
-            context_aggregator,
-            transcript_handler,
-            task,
-            task_references,
-            function_call_monitor,
-            logger,
-            transport,
-            record_locally,
-        ),
-        pipeline_steps,
-    )
     initialize_filler_config(call_config, transport, tts_voice, language, pipeline_steps)
     user_idle = initialize_user_idle(
         idle_timeout_warning,
@@ -430,43 +386,35 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
     async def on_transcript_update(processor, frame):
         await transcript_handler.on_transcript_update(processor, frame)
 
-    @transport.event_handler("on_disconnected")
-    async def on_disconnected(transport):
-        # logger.info(f"Received data from participant {participant_id}: {data}")
-        if call_config and call_config.get("user_rag", False):
-            await weaviate_client.close()
+    @transport.event_handler("on_call_state_updated")
+    async def on_call_state_updated(transport, state):
+        logger.info(f"here is the call state", {state})
 
-        async with aiohttp.ClientSession() as session:
-            call_request_body = {
-                "call_id": call_id,
-                "status": "failed",
-                "call_provider": "livekit",
-            }
-            request_headers = {
-                "Content-Type": "application/json",
-            }
-            async with session.patch(
-                f"{api_config.CALLING_BACKEND_URL}/calling/webcall/status",
-                headers=request_headers,
-                json=call_request_body,
-            ) as response:
-                if response.status == 200:
-                    logger.info("status updated successfully for webcall with call_id", call_id)
-                    # Return success
-                else:
-                    raise HTTPException(status_code=500, detail="Failed to update webcall status")
+    # @transport.event_handler("on_disconnected")
+    # async def on_disconnected(transport):
+    #     # logger.info(f"Received data from participant {participant_id}: {data}")
+    #     if call_config and call_config.get("user_rag", False):
+    #         await weaviate_client.close()
 
-        await transport.cleanup()
-        await cleanup_connection(
-            call_id,
-            context_aggregator,
-            transcript_handler,
-            task,
-            task_references,
-            function_call_monitor,
-            logger,
-            record_locally,
-        )
+    #     await update_webcall_status(
+    #         call_id=call_id,
+    #         callback_call_id=call_id,
+    #         status="failed",
+    #         sub_status="user_did_not_join",
+    #         logger=logger,
+    #     )
+
+    #     await transport.cleanup()
+    #     await cleanup_connection(
+    #         call_id,
+    #         context_aggregator,
+    #         transcript_handler,
+    #         task,
+    #         task_references,
+    #         function_call_monitor,
+    #         logger,
+    #         record_locally,
+    #     )
 
     # make call to backend to clear the data
 
