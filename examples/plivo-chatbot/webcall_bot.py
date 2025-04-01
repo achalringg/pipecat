@@ -26,7 +26,7 @@ from utils.generic_functions.common import (
 )
 from utils.generic_functions.response_handler import response_formatters
 from utils.llm import initialize_llm_service
-from utils.llm_functions.end_call import end_call_function
+from utils.llm_functions.end_call_handler import end_call_function
 from utils.llm_functions.generic_function import generic_function_handler
 from utils.llm_functions.query_kb import query_knowledge_base
 from utils.pipeline import (
@@ -390,31 +390,57 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
     async def on_call_state_updated(transport, state):
         logger.info(f"here is the call state", {state})
 
-    # @transport.event_handler("on_disconnected")
-    # async def on_disconnected(transport):
-    #     # logger.info(f"Received data from participant {participant_id}: {data}")
-    #     if call_config and call_config.get("user_rag", False):
-    #         await weaviate_client.close()
+    @transport.event_handler("on_participant_disconnected")
+    async def on_participant_disconnected(transport, participant_id: str):
+        logger.info("here is the participant id", participant_id)
+        if call_config and call_config.get("user_rag", False):
+            await weaviate_client.close()
 
-    #     await update_webcall_status(
-    #         call_id=call_id,
-    #         callback_call_id=call_id,
-    #         status="failed",
-    #         sub_status="user_did_not_join",
-    #         logger=logger,
-    #     )
+        await update_webcall_status(
+            call_id=call_id,
+            callback_call_id=call_id,
+            status="completed",
+            sub_status="user_left",
+            logger=logger,
+        )
 
-    #     await transport.cleanup()
-    #     await cleanup_connection(
-    #         call_id,
-    #         context_aggregator,
-    #         transcript_handler,
-    #         task,
-    #         task_references,
-    #         function_call_monitor,
-    #         logger,
-    #         record_locally,
-    #     )
+        await transport.cleanup()
+        await cleanup_connection(
+            call_id,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+            function_call_monitor,
+            logger,
+            record_locally,
+        )
+
+    @transport.event_handler("on_disconnected")
+    async def on_disconnected(transport):
+        # logger.info(f"Received data from participant {participant_id}: {data}")
+        if call_config and call_config.get("user_rag", False):
+            await weaviate_client.close()
+
+        await update_webcall_status(
+            call_id=call_id,
+            callback_call_id=call_id,
+            status="failed",
+            sub_status="user_did_not_join",
+            logger=logger,
+        )
+
+        # await transport.cleanup()
+        await cleanup_connection(
+            call_id,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+            function_call_monitor,
+            logger,
+            record_locally,
+        )
 
     # make call to backend to clear the data
 

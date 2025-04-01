@@ -11,8 +11,8 @@ from pipecat.frames.frames import (
     TTSSpeakFrame,
 )
 
-from ..generic_functions.cleanup import cleanup_connection
 from ..api_calls import update_webcall_status
+from ..generic_functions.cleanup import cleanup_connection
 
 
 def create_plivo_auth_headers(call_id, stream_id):
@@ -104,7 +104,7 @@ async def end_call(
                 sub_status="completed",
                 logger=logger,
             )
-            await transport.cleanup()
+            # await transport.cleanup()
             await cleanup_connection(
                 callback_call_id,
                 context_aggregator,

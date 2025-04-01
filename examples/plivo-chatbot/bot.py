@@ -24,7 +24,7 @@ from utils.generic_functions.common import (
 )
 from utils.generic_functions.response_handler import response_formatters
 from utils.llm import initialize_llm_service
-from utils.llm_functions.end_call import end_call_function
+from utils.llm_functions.end_call_handler import end_call_function
 from utils.llm_functions.generic_function import generic_function_handler
 from utils.llm_functions.query_kb import query_knowledge_base
 from utils.pipeline import (

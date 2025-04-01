@@ -1,6 +1,6 @@
 from typing import Any, Optional, Union
 
-from utils.llm_functions import end_call
+from utils.llm_functions.end_call_handler import end_call
 
 from pipecat.frames.frames import (  # noqa: D100
     LLMMessagesFrame,
