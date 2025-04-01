@@ -1,6 +1,7 @@
 # logger_config.py - MUST be imported before any other module that imports loguru
 
 import contextvars
+import datetime
 import functools
 import logging
 import os
@@ -11,7 +12,6 @@ from typing import Any, Dict, Optional
 from loguru import logger
 from loki_logger_handler.formatters.loguru_formatter import LoguruFormatter
 from loki_logger_handler.loki_logger_handler import LokiLoggerHandler
-import datetime
 
 # Set up log directory
 log_directory = os.getenv("LOG_DIRECTORY", "/tmp/logs")
@@ -31,8 +31,7 @@ except ValueError:
 
 
 def format_timestamp(ts=None):
-    """
-    Convert a timestamp to a formatted string with milliseconds.
+    """Convert a timestamp to a formatted string with milliseconds.
 
     Args:
         ts (float, optional): Unix timestamp in seconds. If None, uses current time.
