@@ -51,7 +51,7 @@ class BackchannelProcessor(FrameProcessor):
     async def _play_backchannel(self):
         """Play a random backchannel audio file for the current voice."""
         if not self._words:
-            logger.info("No filler words provided.")
+            self.logger.info("No filler words provided.")
             return
 
         # Decide whether to play a filler word based on filler_frequency
@@ -66,7 +66,7 @@ class BackchannelProcessor(FrameProcessor):
             with open(path, "rb") as f:
                 audio_data = f.read()
         except Exception as e:
-            logger.error(f"Error reading backchannel audio file {path}: {e}")
+            self.logger.error(f"Error reading backchannel audio file {path}: {e}")
             return
 
         # Create a TTSAudioRawFrame with the audio data

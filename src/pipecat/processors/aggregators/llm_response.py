@@ -291,7 +291,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
 
     async def _handle_user_started_speaking(self, _: UserStartedSpeakingFrame):
         if len(self._aggregation) > 0:
-            logger.debug(f"Dropping {self._aggregation}")
+            self.logger.debug(f"Dropping {self._aggregation}")
             self._aggregation = ""
         self._last_user_speaking_time = time.time()
         self._user_speaking = True
@@ -302,7 +302,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         if not self._seen_interim_results:
             await self.push_aggregation()
         else:
-            logger.debug("Interim Transcript in progress")
+            self.logger.debug("Interim Transcript in progress")
 
     async def _handle_transcription(self, frame: TranscriptionFrame):
         text = frame.text
@@ -318,6 +318,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
             if (time.time() - self._last_user_speaking_time < self._late_transcription_timeout) or (
                 frame.metadata.get("push_aggregation", False)
             ):
+                self.logger.debug("Late final transcript")
                 await self.push_aggregation()
         # Reset aggregation timer.
         # self._aggregation_event.set()
@@ -374,7 +375,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
             #     # Reset time so we don't interrupt again right away.
             #     self._last_user_speaking_time = time.time()
             if diff_time < self._aggregation_timeout:
-                logger.debug("Pushing aggregation")
+                self.logger.debug("Pushing aggregation")
                 await self.push_aggregation()
 
 

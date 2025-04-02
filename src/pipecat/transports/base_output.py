@@ -221,14 +221,14 @@ class BaseOutputTransport(FrameProcessor):
 
     async def _bot_started_speaking(self):
         if not self._bot_speaking:
-            logger.debug("Bot started speaking")
+            self.logger.debug("Bot started speaking")
             await self.push_frame(BotStartedSpeakingFrame())
             await self.push_frame(BotStartedSpeakingFrame(), FrameDirection.UPSTREAM)
             self._bot_speaking = True
 
     async def _bot_stopped_speaking(self):
         if self._bot_speaking:
-            logger.debug("Bot stopped speaking")
+            self.logger.debug("Bot stopped speaking")
             await self.push_frame(BotStoppedSpeakingFrame())
             await self.push_frame(BotStoppedSpeakingFrame(), FrameDirection.UPSTREAM)
             self._bot_speaking = False
@@ -294,7 +294,7 @@ class BaseOutputTransport(FrameProcessor):
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                logger.exception(f"{self} error processing sink clock queue: {e}")
+                self.logger.exception(f"{self} error processing sink clock queue: {e}")
 
     def _next_frame(self) -> AsyncGenerator[Frame, None]:
         async def without_mixer(vad_stop_secs: float) -> AsyncGenerator[Frame, None]:
@@ -379,7 +379,7 @@ class BaseOutputTransport(FrameProcessor):
         if frame.size != desired_size:
             image = Image.frombytes(frame.format, frame.size, frame.image)
             resized_image = image.resize(desired_size)
-            logger.warning(f"{frame} does not have the expected size {desired_size}, resizing")
+            self.logger.warning(f"{frame} does not have the expected size {desired_size}, resizing")
             frame = OutputImageRawFrame(
                 resized_image.tobytes(), resized_image.size, resized_image.format
             )

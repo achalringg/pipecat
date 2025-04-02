@@ -1,34 +1,67 @@
-import asyncio
+import asyncio  # noqa: D100
 import io
 import json
-import os
-import sys
 import wave
 from pathlib import Path
+from typing import List
 
 import aioboto3
 import aiofiles
 from botocore.exceptions import ClientError
 from dotenv import load_dotenv
+from env_config import api_config
 from loguru import logger
 from pydub import AudioSegment
+
+from pipecat.frames.frames import TranscriptionMessage, TranscriptionUpdateFrame
+from pipecat.processors.transcript_processor import TranscriptProcessor, UserTranscriptProcessor
 
 load_dotenv(override=True)
 
 # Initialize aioboto3 session
 session = aioboto3.Session(
-    aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
-    aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
-    region_name=os.getenv("AWS_REGION", "ap-south-1"),
+    aws_access_key_id=api_config.AWS_ACCESS_KEY_ID,
+    aws_secret_access_key=api_config.AWS_SECRET_ACCESS_KEY,
+    region_name=api_config.AWS_REGION,
 )
 
-BUCKET_NAME = os.getenv("S3_BUCKET_NAME")
+BUCKET_NAME = api_config.S3_BUCKET_NAME
 TRANSCRIPT_FOLDER = "call-transcripts"
 RECORDING_FOLDER = "call-recordings"
 LOCAL_STORAGE_DIR = Path("/tmp/call-recordings")
 
 # Ensure local storage directory exists
 LOCAL_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+
+
+class TranscriptHandler:
+    """Handles real-time transcript processing and output.
+
+    Maintains a list of conversation messages and outputs them to a log
+    as they are received. Each message includes its timestamp and role.
+
+    Attributes:
+        messages: List of all processed transcript messages
+    """
+
+    def __init__(self, logger):
+        """Initialize handler with log output."""
+        self.messages: List[TranscriptionMessage] = []
+        self.logger=logger
+
+    async def on_transcript_update(
+        self, processor: TranscriptProcessor, frame: TranscriptionUpdateFrame
+    ):
+        """Handle new transcript messages.
+
+        Args:
+            processor: The TranscriptProcessor that emitted the update
+            frame: TranscriptionUpdateFrame containing new messages
+        """
+        self.logger.debug(f"Received transcript update with {len(frame.messages)} new messages")
+
+        for msg in frame.messages:
+            self.messages.append(msg)
 
 
 async def save_audio_to_file(
@@ -72,7 +105,7 @@ async def save_to_s3(
                 ContentType=content_type,
             )
         logger.info(f"Successfully uploaded to S3 for call {call_id}")
-        recording_url = f"https://{BUCKET_NAME}.s3.{os.getenv('AWS_REGION', 'us-east-1')}.amazonaws.com/{folder}/{call_id}.{file_extension}"
+        recording_url = f"https://{BUCKET_NAME}.s3.{api_config.AWS_REGION}.amazonaws.com/{folder}/{call_id}.{file_extension}"
         return recording_url
     except Exception as e:
         logger.error(f"Error saving to S3: {str(e)}")
@@ -229,12 +262,13 @@ async def get_transcript_text(call_id: str):
 
 
 def get_transcript_url(call_id: str) -> str:
-    """Returns the S3 URL for the transcript."""
-    region = os.getenv("AWS_REGION", "ap-south-1")
+    """Returns the S3 URL for the transcript
+    """
+    region = api_config.AWS_REGION
     return f"https://{BUCKET_NAME}.s3.{region}.amazonaws.com/{TRANSCRIPT_FOLDER}/{call_id}.json"
 
 
 def get_recording_url(call_id: str) -> str:
     """Returns the S3 URL for the recording."""
-    region = os.getenv("AWS_REGION", "ap-south-1")
+    region = api_config.AWS_REGION
     return f"https://{BUCKET_NAME}.s3.{region}.amazonaws.com/{RECORDING_FOLDER}/{call_id}.mp3"

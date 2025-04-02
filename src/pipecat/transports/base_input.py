@@ -50,7 +50,7 @@ class BaseInputTransport(FrameProcessor):
         self._audio_task = None
 
     def enable_audio_in_stream_on_start(self, enabled: bool) -> None:
-        logger.debug(f"Enabling audio on start. {enabled}")
+        self.logger.debug(f"Enabling audio on start. {enabled}")
         self._params.audio_in_stream_on_start = enabled
 
     def start_audio_in_streaming(self):
@@ -116,10 +116,10 @@ class BaseInputTransport(FrameProcessor):
         elif isinstance(frame, BotInterruptionFrame):
             await self._handle_bot_interruption(frame)
         elif isinstance(frame, EmulateUserStartedSpeakingFrame):
-            logger.debug("Emulating user started speaking")
+            self.logger.debug("Emulating user started speaking")
             await self._handle_user_interruption(UserStartedSpeakingFrame())
         elif isinstance(frame, EmulateUserStoppedSpeakingFrame):
-            logger.debug("Emulating user stopped speaking")
+            self.logger.debug("Emulating user stopped speaking")
             await self._handle_user_interruption(UserStoppedSpeakingFrame())
         # All other system frames
         elif isinstance(frame, VADParamsUpdateFrame):
@@ -144,14 +144,14 @@ class BaseInputTransport(FrameProcessor):
     #
 
     async def _handle_bot_interruption(self, frame: BotInterruptionFrame):
-        logger.debug("Bot interruption")
+        self.logger.debug("Bot interruption")
         if self.interruptions_allowed:
             await self._start_interruption()
             await self.push_frame(StartInterruptionFrame())
 
     async def _handle_user_interruption(self, frame: Frame):
         if isinstance(frame, UserStartedSpeakingFrame):
-            logger.debug("User started speaking")
+            self.logger.debug("User started speaking")
             # Make sure we notify about interruptions quickly out-of-band.
             if self.interruptions_allowed:
                 await self._start_interruption()
@@ -160,7 +160,7 @@ class BaseInputTransport(FrameProcessor):
                 # transport.
                 await self.push_frame(StartInterruptionFrame())
         elif isinstance(frame, UserStoppedSpeakingFrame):
-            logger.debug("User stopped speaking")
+            self.logger.debug("User stopped speaking")
             if self.interruptions_allowed:
                 await self._stop_interruption()
                 await self.push_frame(StopInterruptionFrame())

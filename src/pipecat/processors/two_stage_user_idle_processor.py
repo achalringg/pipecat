@@ -31,20 +31,20 @@ class TwoStageUserIdleProcessor(UserIdleProcessor):
         self.last_speaker = None
 
     async def _internal_callback(self, idle_processor: UserIdleProcessor, retry_count: int):
-        logger.debug("_internal_callback called")
+        self.logger.debug("_internal_callback called")
         if self.stage == 0:
             # First stage timeout - trigger warning
             await self.warning_callback(self)
             self.stage = 1
-            logger.debug("Stage set to 1")
+            self.logger.debug("Stage set to 1")
             # Calculate remaining time and update timeout
             self._timeout = max(0, self.end_timeout - self.warning_timeout)
-            logger.debug(f"Setting timeout of {self._timeout}")
+            self.logger.debug(f"Setting timeout of {self._timeout}")
             self._idle_event.set()  # Interrupt wait to apply new timeout
             return True
         else:
             # Final timeout - trigger end callback
-            logger.debug("User Idle, calling end callback")
+            self.logger.debug("User Idle, calling end callback")
             await self.end_callback(self)
             return False
 
@@ -61,7 +61,7 @@ class TwoStageUserIdleProcessor(UserIdleProcessor):
                 isinstance(frame, (InterimTranscriptionFrame, TranscriptionFrame))
                 and frame.text.strip()
             ):
-                logger.debug("Resetting stage to 0")
+                self.logger.debug("Resetting stage to 0")
                 self.stage = 0
                 self._timeout = self.original_timeout
                 self._idle_event.set()  # Apply timeout reset immediately

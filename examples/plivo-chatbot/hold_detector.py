@@ -19,7 +19,7 @@ class HoldDetector(FrameProcessor):
             text = frame.text.lower()
             if any(phrase in text for phrase in self.hold_phrases):
                 self.hold_count += 1
-                logger.debug(f"Hold phrase detected. Count: {self.hold_count}")
+                self.logger.debug(f"Hold phrase detected. Count: {self.hold_count}")
                 if self.hold_count >= self.end_count:
-                    logger.info(f"Hold count exceeded. Ending call.")
+                    self.logger.info(f"Hold count exceeded. Ending call.")
                     await self.end_callback(None)

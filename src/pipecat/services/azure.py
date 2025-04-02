@@ -580,12 +580,12 @@ class AzureTTSService(AzureBaseTTSService):
 
     def _handle_canceled(self, evt):
         """Handle synthesis cancellation"""
-        logger.error(f"Speech synthesis canceled: {evt.result.cancellation_details.reason}")
+        self.logger.error(f"Speech synthesis canceled: {evt.result.cancellation_details.reason}")
         self._audio_queue.put_nowait(None)
 
     async def clear_azure_audio(self):
         """Flushes the current audio synthesis, stopping any ongoing generation and clearing buffered audio."""
-        logger.debug("Flushing audio")
+        self.logger.debug("Flushing audio")
         self._clear_audio = True
         if self._speech_synthesizer is not None:
             # Get the ResultFuture
@@ -618,12 +618,12 @@ class AzureTTSService(AzureBaseTTSService):
 
     async def run_tts(self, text: str) -> AsyncGenerator[Frame, None]:
         text = text.lstrip()
-        logger.debug(f"Generating TTS: [{text}]")
+        self.logger.debug(f"Generating TTS: [{text}]")
 
         try:
             if self._speech_synthesizer is None:
                 error_msg = "Speech synthesizer not initialized."
-                logger.error(error_msg)
+                self.logger.error(error_msg)
                 yield ErrorFrame(error_msg)
                 return
 
@@ -649,17 +649,17 @@ class AzureTTSService(AzureBaseTTSService):
                         sample_rate=self.sample_rate,
                         num_channels=1,
                     )
-                logger.debug(f"Ending TTS:[{text}]")
+                self.logger.debug(f"Ending TTS:[{text}]")
                 yield TTSStoppedFrame()
 
             except Exception as e:
-                logger.error(f"{self} error during synthesis: {e}")
+                self.logger.error(f"{self} error during synthesis: {e}")
                 yield TTSStoppedFrame()
                 # Could add reconnection logic here if needed
                 return
 
         except Exception as e:
-            logger.error(f"{self} exception: {e}")
+            self.logger.error(f"{self} exception: {e}")
 
 
 class AzureHttpTTSService(AzureBaseTTSService):
@@ -687,7 +687,7 @@ class AzureHttpTTSService(AzureBaseTTSService):
         )
 
     async def run_tts(self, text: str) -> AsyncGenerator[Frame, None]:
-        logger.debug(f"Generating TTS: [{text}]")
+        self.logger.debug(f"Generating TTS: [{text}]")
 
         await self.start_ttfb_metrics()
 
@@ -708,9 +708,9 @@ class AzureHttpTTSService(AzureBaseTTSService):
             yield TTSStoppedFrame()
         elif result.reason == ResultReason.Canceled:
             cancellation_details = result.cancellation_details
-            logger.warning(f"Speech synthesis canceled: {cancellation_details.reason}")
+            self.logger.warning(f"Speech synthesis canceled: {cancellation_details.reason}")
             if cancellation_details.reason == CancellationReason.Error:
-                logger.error(f"{self} error: {cancellation_details.error_details}")
+                self.logger.error(f"{self} error: {cancellation_details.error_details}")
 
 
 class AzureSTTService(STTService):
