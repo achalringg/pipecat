@@ -35,6 +35,7 @@ def initialize_stt_service(stt_provider, language, logger, record_locally=False)
         stt = DeepgramSTTService(
             api_key=api_config.DEEPGRAM_API_KEY,
             live_options=live_options,
+            audio_passthrough=record_locally,
             # metrics=SentryMetrics(),
         )
     elif stt_provider == "google":
@@ -56,6 +57,7 @@ def initialize_stt_service(stt_provider, language, logger, record_locally=False)
             api_key=api_config.AZURE_SPEECH_API_KEY,
             region=api_config.AZURE_SPEECH_REGION,
             language=Language(language),
+            audio_passthrough=record_locally,
             # metrics=SentryMetrics(),
             # multi_lingual=[Language(language), Language.EN_IN],
         )
@@ -64,7 +66,8 @@ def initialize_stt_service(stt_provider, language, logger, record_locally=False)
         stt = GladiaSTTService(
             api_key=api_config.GLADIA_API_KEY,
             params=params,
-            metrics=SentryMetrics(),
+            audio_passthrough=record_locally,
+            # metrics=SentryMetrics(),
         )
 
     return stt

@@ -166,7 +166,7 @@ async def run_bot(
                 sample_rate=8000,
                 num_channels=1,  # Mono
                 buffer_size=0,  # Only trigger at end of recording
-                user_continuous_stream=True,
+                user_continuous_stream=False,
             )
 
             # Register event handler
