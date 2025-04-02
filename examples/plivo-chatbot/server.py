@@ -205,6 +205,7 @@ async def make_plivo_inbound_call(request: Request):
                 url,
                 json={"from_number": from_number, "to_number": to_number, "call_sid": call_sid},
             ) as response:
+                response.raise_for_status()
                 call_details = await response.json()
                 logger.info(
                     "Ringing callback Response status: {}, Response body: {}", response.status, call_details,
