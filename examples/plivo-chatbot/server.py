@@ -171,7 +171,7 @@ async def inbound_plivo_hangup_callback(request: Request):
                 res_message = res_message.replace("{", "").replace("}", "")
                 logger.info(
                     f"Hangup callback Response status: {response.status}, Response body {res_message}",
-                    call_id=callback_call_id,
+                    call_id=call_sid,
                 )
     except HTTPException as e:
         logger.error(
