@@ -855,8 +855,6 @@ async def exotel_hangup_callback(
 
 @app.get("/healthcheck")
 async def healthcheck():
-    msg = {"message": "hello"}
-    logger.info("Message content: {} .", msg, call_id="test")
     return {"status": "ok"}
 
 
