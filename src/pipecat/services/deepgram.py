@@ -266,6 +266,7 @@ class DeepgramSTTService(STTService):
                 await self.push_frame(
                     TranscriptionFrame(transcript, "", time_now_iso8601(), language)
                 )
+                self.logger.debug(f"Final transcript: {transcript}")
                 await self.stop_processing_metrics()
             else:
                 await self.push_frame(
