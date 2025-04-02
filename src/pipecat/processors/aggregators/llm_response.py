@@ -318,6 +318,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
             if (time.time() - self._last_user_speaking_time < self._late_transcription_timeout) or (
                 frame.metadata.get("push_aggregation", False)
             ):
+                self.logger.debug("Late final transcript")
                 await self.push_aggregation()
         # Reset aggregation timer.
         # self._aggregation_event.set()
