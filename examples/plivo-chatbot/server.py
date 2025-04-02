@@ -244,10 +244,10 @@ async def make_plivo_inbound_call(request: Request):
         return HTMLResponse(formated_xml, media_type="application/xml")
 
     except HTTPException as e:
-        logger.error(f"HTTPException occurred in make_inbound_call: {e}", call_id=call_sid)
+        logger.exception(f"HTTPException occurred in make_inbound_call", call_id=call_sid)
         raise e  # Re-raise the HTTPException to send the same status code and message
     except Exception as e:
-        logger.error(f"Exception occurred in make_inbound_call: {e}", call_id=call_sid)
+        logger.exception(f"Exception occurred in make_inbound_call", call_id=call_sid)
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
