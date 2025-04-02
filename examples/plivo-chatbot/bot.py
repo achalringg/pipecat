@@ -172,6 +172,7 @@ async def run_bot(
             # Register event handler
             @audio_buffer.event_handler("on_audio_data")
             async def on_audio_data(buffer, audio, sample_rate, num_channels):
+                logger.debug("on_audio_data event")
                 await save_audio_to_file(
                     audio, sample_rate, num_channels, callback_call_id or call_id
                 )
