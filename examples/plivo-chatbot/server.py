@@ -16,14 +16,14 @@ from botocore.exceptions import ClientError
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
+
+# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
+from pipecat.utils import logger_config
 from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from utils.generic_functions.common import call_config_validator
 from utils.transcript import get_transcript_text, get_transcript_url
 from webcall_bot import run_webcall_bot
-
-# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
-from pipecat.utils import logger_config
 
 # Add after the existing imports
 session = aioboto3.Session(
@@ -208,7 +208,80 @@ async def make_plivo_inbound_call(request: Request):
                 response.raise_for_status()
                 call_details = await response.json()
                 logger.info(
-                    "Ringing callback Response status: {}, Response body: {}", response.status, call_details,
+                    "Ringing callback Response status: {}, Response body: {}",
+                    response.status,
+                    call_details,
+                    call_id=call_sid,
+                )
+
+        call_config_validator(call_details.get("call_config"))
+        max_call_length = call_details.get("call_config").get("max_call_length", 240)
+        encoded_call_sid = urllib.parse.quote(call_sid)
+
+        # Using call_sid instead of call_id because the hangup url doesn't send call_id
+        await set_call_config(call_sid, call_details.get("call_config"))
+
+        wss_ngrok_url = ngrok_url.replace("https:", "wss:") + "/ws"
+        if not max_call_length:
+            # Note this case would arise only if the user passes 0 in the  max_call_length in the call_config.
+            max_call_length = 240
+
+        wss_ngrok_url += f"?callback_call_id={encoded_call_sid}"
+
+        logger.info(f"Encoded wss_ngrok_url: {wss_ngrok_url}", call_id=call_sid)
+
+        # Get record setting from call_config
+        record_locally = call_details.get("call_config", {}).get("record", False)
+
+        # If recording locally, disable Plivo's recording
+        record_session = "false" if record_locally else "true"
+
+        with open("templates/streams.xml") as f:
+            formated_xml = f.read().format(
+                ngrok_url=wss_ngrok_url,
+                max_call_length=max_call_length,
+                record_session=record_session,
+            )
+
+        # get_call_config_url.format(callback_call_id)
+        return HTMLResponse(formated_xml, media_type="application/xml")
+
+    except HTTPException as e:
+        logger.exception(f"HTTPException occurred in make_inbound_call", call_id=call_sid)
+        raise e  # Re-raise the HTTPException to send the same status code and message
+    except Exception as e:
+        logger.exception(f"Exception occurred in make_inbound_call", call_id=call_sid)
+        raise HTTPException(status_code=500, detail="Internal Server Error")
+
+
+@app.post("/practo/inbound_call")
+async def make_plivo_inbound_call(request: Request):
+    try:
+        request_body = await request.body()
+        body_str = request_body.decode("utf-8")
+        parsed_params = parse_qs(body_str)
+        from_number = parsed_params.get("From", [None])[0]
+        to_number = parsed_params.get("To", [None])[0]
+        call_sid = parsed_params.get("CallUUID", [None])[0]
+
+        url = f"{os.getenv('CALLING_BACKEND_URL')}/calling/practo/inbound"
+
+        logger.info(
+            f"Data received: from_number={from_number}, to_number={to_number}, call_sid={call_sid}",
+            call_id=call_sid,
+        )
+
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                url,
+                json={"from_number": from_number, "to_number": to_number, "call_sid": call_sid},
+            ) as response:
+                response.raise_for_status()
+                call_details = await response.json()
+                logger.info(
+                    "Ringing callback Response status: {}, Response body: {}",
+                    response.status,
+                    call_details,
                     call_id=call_sid,
                 )
 
@@ -520,7 +593,6 @@ async def plivo_hangup_callback(
                         f"Hangup callback Response status: {response.status}, Response body {res_message}",
                         call_id=callback_call_id,
                     )
-
 
     except Exception as e:
         logger.error("Error in hangup callback", flush=True, call_id=callback_call_id)
