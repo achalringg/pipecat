@@ -4,6 +4,7 @@ import os
 import re
 import traceback
 import urllib.parse
+from typing import Optional
 from urllib.parse import parse_qs
 
 import aioboto3
@@ -184,7 +185,7 @@ async def inbound_plivo_hangup_callback(request: Request):
 
 
 @app.post("/inbound_call")
-async def make_plivo_inbound_call(request: Request, client: Optional[str] = Query(None)):
+async def make_plivo_inbound_call(request: Request):
     try:
         request_body = await request.body()
         body_str = request_body.decode("utf-8")
@@ -192,6 +193,7 @@ async def make_plivo_inbound_call(request: Request, client: Optional[str] = Quer
         from_number = parsed_params.get("From", [None])[0]
         to_number = parsed_params.get("To", [None])[0]
         call_sid = parsed_params.get("CallUUID", [None])[0]
+        client = parsed_params.get("client", [None])[0]
 
         if client == "practo":
             url = f"{os.getenv('CALLING_BACKEND_URL')}/calling/inbound?client=practo"
