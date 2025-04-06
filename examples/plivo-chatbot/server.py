@@ -184,7 +184,7 @@ async def inbound_plivo_hangup_callback(request: Request):
 
 
 @app.post("/inbound_call")
-async def make_plivo_inbound_call(request: Request):
+async def make_plivo_inbound_call(request: Request, client: Optional[str] = Query(None)):
     try:
         request_body = await request.body()
         body_str = request_body.decode("utf-8")
@@ -193,78 +193,10 @@ async def make_plivo_inbound_call(request: Request):
         to_number = parsed_params.get("To", [None])[0]
         call_sid = parsed_params.get("CallUUID", [None])[0]
 
-        url = f"{os.getenv('CALLING_BACKEND_URL')}/calling/inbound"
-
-        logger.info(
-            f"Data received: from_number={from_number}, to_number={to_number}, call_sid={call_sid}",
-            call_id=call_sid,
-        )
-
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                url,
-                json={"from_number": from_number, "to_number": to_number, "call_sid": call_sid},
-            ) as response:
-                response.raise_for_status()
-                call_details = await response.json()
-                logger.info(
-                    "Ringing callback Response status: {}, Response body: {}",
-                    response.status,
-                    call_details,
-                    call_id=call_sid,
-                )
-
-        call_config_validator(call_details.get("call_config"))
-        max_call_length = call_details.get("call_config").get("max_call_length", 240)
-        encoded_call_sid = urllib.parse.quote(call_sid)
-
-        # Using call_sid instead of call_id because the hangup url doesn't send call_id
-        await set_call_config(call_sid, call_details.get("call_config"))
-
-        wss_ngrok_url = ngrok_url.replace("https:", "wss:") + "/ws"
-        if not max_call_length:
-            # Note this case would arise only if the user passes 0 in the  max_call_length in the call_config.
-            max_call_length = 240
-
-        wss_ngrok_url += f"?callback_call_id={encoded_call_sid}"
-
-        logger.info(f"Encoded wss_ngrok_url: {wss_ngrok_url}", call_id=call_sid)
-
-        # Get record setting from call_config
-        record_locally = call_details.get("call_config", {}).get("record", False)
-
-        # If recording locally, disable Plivo's recording
-        record_session = "false" if record_locally else "true"
-
-        with open("templates/streams.xml") as f:
-            formated_xml = f.read().format(
-                ngrok_url=wss_ngrok_url,
-                max_call_length=max_call_length,
-                record_session=record_session,
-            )
-
-        # get_call_config_url.format(callback_call_id)
-        return HTMLResponse(formated_xml, media_type="application/xml")
-
-    except HTTPException as e:
-        logger.exception(f"HTTPException occurred in make_inbound_call", call_id=call_sid)
-        raise e  # Re-raise the HTTPException to send the same status code and message
-    except Exception as e:
-        logger.exception(f"Exception occurred in make_inbound_call", call_id=call_sid)
-        raise HTTPException(status_code=500, detail="Internal Server Error")
-
-
-@app.post("/practo/inbound_call")
-async def make_plivo_inbound_call(request: Request):
-    try:
-        request_body = await request.body()
-        body_str = request_body.decode("utf-8")
-        parsed_params = parse_qs(body_str)
-        from_number = parsed_params.get("From", [None])[0]
-        to_number = parsed_params.get("To", [None])[0]
-        call_sid = parsed_params.get("CallUUID", [None])[0]
-
-        url = f"{os.getenv('CALLING_BACKEND_URL')}/calling/practo/inbound"
+        if client == "practo":
+            url = f"{os.getenv('CALLING_BACKEND_URL')}/calling/inbound?client=practo"
+        else:
+            url = f"{os.getenv('CALLING_BACKEND_URL')}/calling/inbound"
 
         logger.info(
             f"Data received: from_number={from_number}, to_number={to_number}, call_sid={call_sid}",
