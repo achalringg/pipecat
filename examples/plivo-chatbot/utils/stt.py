@@ -53,13 +53,19 @@ def initialize_stt_service(stt_provider, language, logger, record_locally=False)
         )
         logger.debug("Google STT initiaised")
     elif stt_provider == "azure":
+        logger.debug(
+            f"Initializing Azure STT. Received language parameter: '{language}' (type: {type(language)})"
+        )  # ADDED LOG
+        # Explicitly check the condition and log the result
+        is_telugu = language == "te-IN"
+        additional_langs = [Language.EN_IN] if is_telugu else []
         stt = AzureSTTService(
             api_key=api_config.AZURE_SPEECH_API_KEY,
             region=api_config.AZURE_SPEECH_REGION,
             language=Language(language),
+            additional_languages=additional_langs,
             audio_passthrough=record_locally,
             # metrics=SentryMetrics(),
-            # multi_lingual=[Language(language), Language.EN_IN],
         )
     elif stt_provider == "gladia":
         params = GladiaSTTService.InputParams(language=Language(language))
