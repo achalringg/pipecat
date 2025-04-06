@@ -720,13 +720,18 @@ class AzureSTTService(STTService):
         api_key: str,
         region: str,
         language: Language = Language.EN_US,
+        additional_languages: list[Language] = None,
         sample_rate: Optional[int] = None,
         **kwargs,
     ):
         super().__init__(sample_rate=sample_rate, **kwargs)
 
         self._speech_config = SpeechConfig(subscription=api_key, region=region)
-        self._speech_config.speech_recognition_language = language
+        # Store primary and additional languages separately for potential use in detection setup
+        self._primary_language = language
+        self._additional_languages = additional_languages
+        # Set the primary language on the config initially
+        self._speech_config.speech_recognition_language = language_to_azure_language(language)
 
         self._audio_stream = None
         self._speech_recognizer = None
@@ -749,11 +754,49 @@ class AzureSTTService(STTService):
 
         audio_config = AudioConfig(stream=self._audio_stream)
 
-        self._speech_recognizer = SpeechRecognizer(
-            speech_config=self._speech_config, audio_config=audio_config
-        )
-        # phrase_list_grammar = .PhraseListGrammar.from_recognizer(self._speech_recognizer)
+        # Set up auto language detection if additional languages specified
+        if self._additional_languages:
+            from azure.cognitiveservices.speech import AutoDetectSourceLanguageConfig
+
+            # Convert language enum values to Azure language codes
+            # Start with the primary language
+            azure_primary_lang = language_to_azure_language(self._primary_language)
+            all_languages = [azure_primary_lang] if azure_primary_lang else []
+            # Add additional languages, ensuring no duplicates
+            for lang in self._additional_languages:
+                azure_lang = language_to_azure_language(lang)
+                if azure_lang and azure_lang not in all_languages:
+                    all_languages.append(azure_lang)
+
+            self.logger.debug(f"Setting up Azure STT with language detection for: {all_languages}")
+            # Create auto-detect language config with all languages
+            self._auto_detect_source_language_config = AutoDetectSourceLanguageConfig(
+                languages=all_languages
+            )
+            # Configure for "at-start" detection
+            self._speech_config.set_property(
+                property_id=PropertyId.SpeechServiceConnection_LanguageIdMode,
+                value="AtStart",
+            )
+
+            # Create speech recognizer with auto language detection
+            self._speech_recognizer = SpeechRecognizer(
+                speech_config=self._speech_config,
+                auto_detect_source_language_config=self._auto_detect_source_language_config,
+                audio_config=audio_config,
+            )
+        else:
+            # Create standard speech recognizer with primary language only
+            self.logger.debug(
+                f"Setting up Azure STT for primary language: {self._speech_config.speech_recognition_language}"
+            )
+            self._speech_recognizer = SpeechRecognizer(
+                speech_config=self._speech_config, audio_config=audio_config
+            )
+
+        # Connect events and start recognition
         self._speech_recognizer.recognized.connect(self._on_handle_recognized)
+        # self._speech_recognizer.recognizing.connect(self._on_handle_recognizing) # Uncomment if interim results needed
         self._speech_recognizer.start_continuous_recognition_async()
 
     async def stop(self, frame: EndFrame):
