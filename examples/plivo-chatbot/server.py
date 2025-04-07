@@ -4,6 +4,7 @@ import os
 import re
 import traceback
 import urllib.parse
+from typing import Optional
 from urllib.parse import parse_qs
 
 import aioboto3
@@ -16,14 +17,14 @@ from botocore.exceptions import ClientError
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
-
-# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
-from pipecat.utils import logger_config
 from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from utils.generic_functions.common import call_config_validator
 from utils.transcript import get_transcript_text, get_transcript_url
 from webcall_bot import run_webcall_bot
+
+# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
+from pipecat.utils import logger_config
 
 # Add after the existing imports
 session = aioboto3.Session(
