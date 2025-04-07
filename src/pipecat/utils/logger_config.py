@@ -145,11 +145,11 @@ elif GRAFANA_HOST:
     )
 
     # Configure Loguru to send logs to Loki
-    logger.add(loki_handler, serialize=True, level="DEBUG", catch=True)
+    # logger.add(loki_handler, serialize=True, level="DEBUG", catch=True)
 
-    # logger.configure(
-    #     handlers=[{"sink": loki_handler, "serialize": True, "level": "DEBUG", "catch": True}]
-    # )
+    logger.configure(
+        handlers=[{"sink": loki_handler, "serialize": True, "level": "DEBUG", "catch": True}]
+    )
 else:
     # If not in development and no Grafana host, add a basic console handler
     # This ensures logs are visible somewhere
