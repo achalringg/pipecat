@@ -29,11 +29,10 @@ from pipecat.frames.frames import (
 )
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.ai_services import ImageGenService, STTService, TTSService
-from pipecat.services.openai import (
-    OpenAILLMService,
-)
+from pipecat.services.openai import OpenAILLMService
 from pipecat.transcriptions.language import Language
 from pipecat.utils.time import time_now_iso8601
+from pipecat.utils.utils import detect_language_from_script
 
 # See .env.example for Azure configuration needed
 try:
@@ -453,18 +452,30 @@ class AzureBaseTTSService(TTSService):
         *,
         api_key: str,
         region: str,
-        voice="en-US-SaraNeural",
+        voice: str = "en-US-SaraNeural",
+        language: Optional[Language] = None,  # Primary language setting
+        additional_languages: list[str] | None = None,  # e.g., ["te-IN"]
+        additional_voices: dict[str, str] | None = None,  # e.g., {"te-IN": "te-IN-MohanNeural"}
         sample_rate: Optional[int] = None,
-        params: InputParams = InputParams(),
+        params: InputParams = InputParams(),  # For SSML prosody/style settings ONLY
         **kwargs,
     ):
         super().__init__(sample_rate=sample_rate, **kwargs)
 
+        # 1. Set Primary Language/Voice (use direct params, ignore params.language here)
+        primary_lang_code = self.language_to_service_language(language or params.language)
+        if not primary_lang_code:
+            logger.warning(f"Could not map primary language {language}, defaulting to en-US.")
+            primary_lang_code = "en-US"
+        self._primary_language = primary_lang_code
+        self._primary_voice_id = voice
+        logger.debug(
+            f"Primary TTS language set to: {self._primary_language}, voice: {self._primary_voice_id}"
+        )
+
+        # 2. Store SSML settings from InputParams (excluding language)
         self._settings = {
             "emphasis": params.emphasis,
-            "language": self.language_to_service_language(params.language)
-            if params.language
-            else "en-US",
             "pitch": params.pitch,
             "rate": params.rate,
             "role": params.role,
@@ -475,8 +486,35 @@ class AzureBaseTTSService(TTSService):
 
         self._api_key = api_key
         self._region = region
-        self._voice_id = voice
         self._speech_synthesizer = None
+
+        # 3. Build the additional language map { "2_letter_code": (full_code, voice_name) }
+        self._additional_lang_map = {}
+        if additional_languages and additional_voices:
+            for full_lang_code in additional_languages:
+                # Ensure it's a valid-looking code before splitting
+                if isinstance(full_lang_code, str) and "-" in full_lang_code:
+                    two_letter_code = full_lang_code.split("-")[0].lower()
+                    if full_lang_code in additional_voices:
+                        voice_name = additional_voices[full_lang_code]
+                        self._additional_lang_map[two_letter_code] = (full_lang_code, voice_name)
+                        logger.debug(
+                            f"Mapping '{two_letter_code}' to ({full_lang_code}, {voice_name})"
+                        )
+                    else:
+                        logger.warning(
+                            f"No voice provided in additional_voices for language '{full_lang_code}', skipping."
+                        )
+                else:
+                    logger.warning(
+                        f"Invalid format in additional_languages: '{full_lang_code}', skipping."
+                    )
+        elif additional_languages or additional_voices:
+            logger.warning(
+                "Both 'additional_languages' (e.g., ['te-IN']) and 'additional_voices' (e.g., {{'te-IN': 'voice-name'}}) must be provided for multilingual TTS."
+            )
+
+        logger.debug(f"Final additional language map: {self._additional_lang_map}")
 
     def can_generate_metrics(self) -> bool:
         return True
@@ -485,12 +523,29 @@ class AzureBaseTTSService(TTSService):
         return language_to_azure_language(language)
 
     def _construct_ssml(self, text: str) -> str:
-        language = self._settings["language"]
+        # 1. Detect language based on script heuristic
+        detected_code = detect_language_from_script(text)  # Returns "te" or "en"
+
+        # 2. Determine target language and voice
+        target_language = self._primary_language
+        target_voice = self._primary_voice_id
+
+        # Check if the detected 2-letter code has a mapping configured
+        if detected_code in self._additional_lang_map:
+            # Retrieve the full language code and voice name from the map
+            mapped_language, mapped_voice = self._additional_lang_map[detected_code]
+            target_language = mapped_language
+            target_voice = mapped_voice
+            self.logger.debug(
+                f"Detected language code '{detected_code}', using mapped voice: {target_voice} ({target_language})"
+            )
+
+        # 3. Construct SSML with the selected language and voice
         ssml = (
-            f"<speak version='1.0' xml:lang='{language}' "
+            f"<speak version='1.0' xml:lang='{target_language}' "
             "xmlns='http://www.w3.org/2001/10/synthesis' "
             "xmlns:mstts='http://www.w3.org/2001/mstts'>"
-            f"<voice name='{self._voice_id}'>"
+            f"<voice name='{target_voice}'>"
             "<mstts:silence type='Sentenceboundary' value='20ms' />"
         )
 
@@ -515,7 +570,12 @@ class AzureBaseTTSService(TTSService):
         if self._settings["emphasis"]:
             ssml += f"<emphasis level='{self._settings['emphasis']}'>"
 
-        ssml += text
+        if "Multilingual" in target_voice:
+            ssml += f"<lang xml:lang='{target_language}'>"
+            ssml += text
+            ssml += "</lang>"
+        else:
+            ssml += text
 
         if self._settings["emphasis"]:
             ssml += "</emphasis>"
@@ -548,7 +608,9 @@ class AzureTTSService(AzureBaseTTSService):
         self._speech_config = SpeechConfig(
             subscription=self._api_key,
             region=self._region,
-            speech_recognition_language=self._settings["language"],
+            # Set recognition language based on primary language - might not be strictly necessary for synthesis config
+            # but aligns with how STT service might be configured.
+            speech_recognition_language=self._primary_language,
         )
         # self._speech_config.set_property(PropertyId.Speech_SegmentationSilenceTimeoutMs, "300")
         self._speech_config.set_speech_synthesis_output_format(
@@ -560,6 +622,8 @@ class AzureTTSService(AzureBaseTTSService):
             ServicePropertyChannel.UriQueryParameter,
         )
 
+        # IMPORTANT: Speech synthesis language/voice are set dynamically within run_tts via SSML,
+        # so we don't set them globally on the config here.
         self._speech_synthesizer = SpeechSynthesizer(
             speech_config=self._speech_config, audio_config=None
         )
@@ -776,7 +840,7 @@ class AzureSTTService(STTService):
             # Configure for "at-start" detection
             self._speech_config.set_property(
                 property_id=PropertyId.SpeechServiceConnection_LanguageIdMode,
-                value="AtStart",
+                value="Continuous",
             )
 
             # Create speech recognizer with auto language detection
@@ -819,6 +883,7 @@ class AzureSTTService(STTService):
 
     def _on_handle_recognized(self, event):
         if event.result.reason == ResultReason.RecognizedSpeech and len(event.result.text) > 0:
+            self.logger.debug(f"Transcript: {event.result.text}")
             frame = TranscriptionFrame(event.result.text, "", time_now_iso8601())
             asyncio.run_coroutine_threadsafe(self.push_frame(frame), self.get_event_loop())
 

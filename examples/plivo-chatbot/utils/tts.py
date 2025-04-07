@@ -38,12 +38,40 @@ def initialize_tts_service(
         A configured TTSService instance.
     """
     if tts_provider == "azure":
-        input_params = AzureTTSService.InputParams(language=Language(language), rate="1.25")
+        # Determine primary language enum
+        try:
+            primary_language_enum = Language(language)
+        except ValueError:
+            logger.warning(f"Invalid primary language code '{language}', defaulting to en-IN.")
+            primary_language_enum = Language.EN_IN
+            language = "en-IN"  # Ensure language string matches the default enum
+
+        additional_langs = None
+        additional_voices = None
+
+        # Conditionally set additional languages/voices based on the primary language string
+        if language.startswith("te"):
+            additional_langs = ["en-IN"]
+            # Using a common default voice, can be made configurable if needed
+            additional_voices = {"en-IN": voice}
+            logger.info(
+                "Primary language is Telugu (te-IN), adding en-IN as additional TTS language."
+            )
+
+        # Initialize AzureTTSService with primary and additional languages
+        # Note: We pass the primary language enum and voice directly.
+        # Create InputParams specifically for non-language SSML settings like rate.
+        input_params = AzureTTSService.InputParams(
+            rate=kwargs.get("voice_config", {}).get("speed", "1.25")
+        )  # Re-added default rate
         tts = AzureTTSService(
             api_key=kwargs.get("azure_api_key"),
             region=kwargs.get("azure_region"),
+            params=input_params,  # Pass the SSML params
+            language=primary_language_enum,
             voice=voice,
-            params=input_params,
+            additional_languages=additional_langs,
+            additional_voices=additional_voices,
             text_formatter=text_formatter,
         )
     elif tts_provider == "elevenlabs":
@@ -58,7 +86,9 @@ def initialize_tts_service(
             text_formatter=text_formatter,
         )
     elif tts_provider == "google":
-        input_params = GoogleTTSService.InputParams(language=Language(language), rate="1.25")
+        input_params = GoogleTTSService.InputParams(
+            language=Language(language), rate=kwargs.get("voice_config", {}).get("speed", "1.25")
+        )
         tts = GoogleTTSService(
             credentials_path=kwargs.get("google_credentials_path"),
             voice_id=voice,
@@ -72,7 +102,9 @@ def initialize_tts_service(
             text_formatter=text_formatter,
         )
     elif tts_provider == "cartesia":
-        input_params = CartesiaTTSService.InputParams(language=Language(language))
+        input_params = CartesiaTTSService.InputParams(
+            language=Language(language), speed=kwargs.get("voice_config", {}).get("speed", "1.0")
+        )
         tts_model = kwargs.get("tts_model", "sonic")
         if language == "hi":
             tts = CartesiaHttpTTSService(
