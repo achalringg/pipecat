@@ -12,6 +12,8 @@ from typing import List
 from loguru import logger
 
 from pipecat.frames.frames import (
+    BotStartedSpeakingFrame,
+    BotStoppedSpeakingFrame,
     CancelFrame,
     EmulateUserStartedSpeakingFrame,
     EmulateUserStoppedSpeakingFrame,
@@ -229,10 +231,13 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         super().__init__(context=context, role="user", **kwargs)
         self._aggregation_timeout = aggregation_timeout
         self._bot_interruption_timeout = bot_interruption_timeout
-        self._late_transcription_timeout: float = 2.0
+        # Note: _late_transcription_timeout is no longer directly used in the primary push logic,
+        # but keeping it for potential future use or other logic paths.
+        self._late_transcription_timeout: float = 1.0  # Adjusted as per initial request
 
         self._seen_interim_results = False
         self._user_speaking = False
+        self._bot_speaking = False
         self._last_user_speaking_time = 0
         self._emulating_vad = False
 
@@ -266,6 +271,12 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
             await self.push_frame(frame, direction)
         elif isinstance(frame, UserStoppedSpeakingFrame):
             await self._handle_user_stopped_speaking(frame)
+            await self.push_frame(frame, direction)
+        elif isinstance(frame, BotStartedSpeakingFrame):
+            self._bot_speaking = True
+            await self.push_frame(frame, direction)
+        elif isinstance(frame, BotStoppedSpeakingFrame):
+            self._bot_speaking = False
             await self.push_frame(frame, direction)
         elif isinstance(frame, TranscriptionFrame):
             await self._handle_transcription(frame)
@@ -314,14 +325,31 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         self._aggregation += f" {text}" if self._aggregation else text
         # We just got a final result, so let's reset interim results.
         self._seen_interim_results = False
+
+        # New aggregation push logic
         if not self._user_speaking:
-            if (time.time() - self._last_user_speaking_time < self._late_transcription_timeout) or (
-                frame.metadata.get("push_aggregation", False)
-            ):
-                self.logger.debug("Late final transcript")
+            time_since_stopped = time.time() - self._last_user_speaking_time
+            should_push = False
+
+            # Condition 1: Not user speaking and time since stopped < 1 second
+            if time_since_stopped < 1.0:
+                self.logger.debug(
+                    f"Pushing aggregation: User stopped speaking {time_since_stopped:.2f}s ago (< 1s)."
+                )
+                should_push = True
+            # Condition 2: Not user speaking, not bot speaking, and time since stopped < 3 seconds
+            elif not self._bot_speaking and time_since_stopped < 3.0:
+                self.logger.debug(
+                    f"Pushing aggregation: User stopped speaking {time_since_stopped:.2f}s ago (< 3s) and bot is silent."
+                )
+                should_push = True
+            # Optional: Keep the metadata override
+            elif frame.metadata.get("push_aggregation", False):
+                self.logger.debug("Pushing aggregation due to frame metadata flag.")
+                should_push = True
+
+            if should_push:
                 await self.push_aggregation()
-        # Reset aggregation timer.
-        # self._aggregation_event.set()
 
     # This is for the case where you get an interim transcription (with a valid text) but never end up getting the final transcription.I've never seen empty transcriptions. We actually check for that in the Deepgram STT service here https://github.com/pipecat-ai/pipecat/blob/main/src/pipecat/services/deepgram.py#L262. So never do self._aggregation_event.set() here
     async def _handle_interim_transcription(self, _: InterimTranscriptionFrame):

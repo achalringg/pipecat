@@ -25,7 +25,7 @@ ENVIRONMENT = os.getenv("ENVIRONMENT", "prod").strip()
 
 # Remove default handler
 try:
-    logger.remove(0)
+    logger.remove()
 except ValueError:
     pass
 
@@ -69,7 +69,7 @@ def formatter(record: Dict[str, Any]) -> str:
     }
 
     # Base format
-    format_str = "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | [{call_id}] | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>"
+    format_str = "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | [{call_id}] | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>\n"
 
     # Replace {call_id} with the actual value
     return format_str.replace("{call_id}", call_id)
@@ -86,33 +86,40 @@ logger.add(
     catch=True,
 )
 
-# Add Loki handler if GRAFANA_HOST is set
-if GRAFANA_HOST:
+# Add console handler for development environment
+if ENVIRONMENT.lower() == "development":
+    # Add console handler
+    logger.add(
+        sys.stderr,
+        level="DEBUG",
+        format=formatter,
+        colorize=True,
+        catch=True,
+    )
+# Add Loki handler if GRAFANA_HOST is set and not in development mode
+elif GRAFANA_HOST:
     LOKI_URL = f"http://{GRAFANA_HOST}:3100/loki/api/v1/push"
-    
+
     # Static labels
-    static_labels = {
-        "application": "pipecat",
-        "environment": ENVIRONMENT
-    }
+    static_labels = {"application": "pipecat", "environment": ENVIRONMENT}
 
     class CustomLoguruFormatter(LoguruFormatter):
         def format(self, record):
             try:
                 # Get the formatted record and metadata from parent
                 result = super().format(record)
-                
+
                 if isinstance(result, tuple) and len(result) == 2:
                     formatted, loki_metadata = result
                 else:
                     formatted = result
                     loki_metadata = {}
-                
-                original_message = formatted.get('message', 'No message available')
-                
+
+                original_message = formatted.get("message", "No message available")
+
                 if formatted is None:
                     formatted = {}
-                
+
                 # Build new message with safe gets for all fields
                 formatted["message"] = (
                     f"{formatted.get('level', 'INFO'):<8} |"
@@ -120,14 +127,14 @@ if GRAFANA_HOST:
                     f" {formatted.get('name', 'unknown')}:{formatted.get('function', 'unknown')}:{formatted.get('line', '')} - "
                     f" {original_message}"
                 )
-                
+
                 return formatted, loki_metadata
             except Exception as e:
                 return {"message": f"Logging error: {str(e)}"}, {}
 
     # Define a custom formatter instance
     custom_formatter = CustomLoguruFormatter()
-    
+
     # Configure the Loki handler - NOT using label_keys for environment
     loki_handler = LokiLoggerHandler(
         url=LOKI_URL,
@@ -136,10 +143,22 @@ if GRAFANA_HOST:
         timeout=10,
         default_formatter=custom_formatter,
     )
-    
+
     # Configure Loguru to send logs to Loki
-    logger.configure(
-        handlers=[{"sink": loki_handler, "serialize": True, "level": "DEBUG", "catch": True}]
+    logger.add(loki_handler, serialize=True, level="DEBUG", catch=True)
+
+    # logger.configure(
+    #     handlers=[{"sink": loki_handler, "serialize": True, "level": "DEBUG", "catch": True}]
+    # )
+else:
+    # If not in development and no Grafana host, add a basic console handler
+    # This ensures logs are visible somewhere
+    logger.add(
+        sys.stderr,
+        level="INFO",  # Using INFO level for non-development environments
+        format=formatter,
+        colorize=True,
+        catch=True,
     )
 
 # Export these for use in other modules

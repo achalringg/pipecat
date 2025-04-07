@@ -36,7 +36,9 @@ if git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
         'src/pipecat/processors/filters/idle_frame_processor.py' \
         'src/pipecat/processors/filters/transcript_processor.py' \
         'src/pipecat/processors/filters/user_idle_processor.py' \
+        'src/pipecat/processors/filters/two_stage_user_idle_processor.py' \
         'src/pipecat/serializers/plivo.py' \
+        'src/pipecat/serializers/exotel.py' \
         'src/pipecat/utils/**'
     )
 
