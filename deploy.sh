@@ -18,7 +18,7 @@ sudo docker build  -t plivo-chatbot -f examples/plivo-chatbot/Dockerfile .
 # else
 #     echo "No existing container found for plivo-chatbot."
 # fi
-sudo docker stop -t 60 $(sudo docker ps -q)
+sudo docker stop -t 240 $(sudo docker ps -q)
 if [ -n "$container_id" ]; then
     echo "deleting the current container (ID: $container_id)..."
     echo "Saving logs to /tmp/plivo-chatbot-logs.txt"

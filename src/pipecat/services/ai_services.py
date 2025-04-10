@@ -54,6 +54,7 @@ class AIService(FrameProcessor):
         self._model_name: str = ""
         self._settings: Dict[str, Any] = {}
         self._session_properties: Dict[str, Any] = {}
+
     @property
     def model_name(self) -> str:
         return self._model_name
@@ -221,11 +222,13 @@ class TTSService(AIService):
         # TTS output sample rate
         sample_rate: Optional[int] = None,
         text_filter: Optional[BaseTextFilter] = None,
-        text_formatter: Optional[Callable[[str], str]] = None,
+        # Updated type hint to reflect two string arguments (text, lang_code)
+        text_formatter: Optional[Callable[[str, str], str]] = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
-        self._text_formatter: Optional[Callable[[str], str]] = text_formatter
+        # Updated type hint to reflect two string arguments (text, lang_code)
+        self._text_formatter: Optional[Callable[[str, str], str]] = text_formatter
         self._aggregate_sentences: bool = aggregate_sentences
         self._push_text_frames: bool = push_text_frames
         self._push_stop_frames: bool = push_stop_frames
@@ -418,7 +421,20 @@ class TTSService(AIService):
             text = self._text_filter.filter(text)
         self.logger.debug(f"Before formatting:{text}")
         if self._text_formatter is not None:
-            text = self._text_formatter(text)
+            # Get language from settings, default to en-IN if not found
+            language_setting = self._settings.get("language", Language.EN_IN)
+            # Ensure we have a string language code
+            if isinstance(language_setting, Language):
+                language_string = language_setting.value
+            elif isinstance(language_setting, str):
+                language_string = language_setting
+            else:
+                self.logger.warning(
+                    f"Unexpected language type in settings: {type(language_setting)}, defaulting to en-IN"
+                )
+                language_string = Language.EN_IN.value
+
+            text = self._text_formatter(text, language_string)
         await self.process_generator(self.run_tts(text))
         await self.stop_processing_metrics()
         if self._push_text_frames:
@@ -774,11 +790,13 @@ class STTService(AIService):
     async def _update_settings(self, settings: Mapping[str, Any]):
         self.logger.info(f"Updating STT settings: {self._settings}")
         for key, value in settings.items():
-            if key in self._settings:
+            if key == "language":  # Add specific handling for language
+                self.logger.info(f"Updating STT language setting to: [{value}]")
+                await self.set_language(value)
+                self._settings["language"] = value
+            elif key in self._settings:
                 self.logger.info(f"Updating STT setting {key} to: [{value}]")
                 self._settings[key] = value
-                if key == "language":
-                    await self.set_language(value)
             elif key == "model":
                 self.set_model_name(value)
             else:

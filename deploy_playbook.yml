@@ -3,6 +3,7 @@
 - name: Deploy to target servers
   hosts: target_servers
   become: no
+  serial: "50%"
 
   tasks:
   - name: Change to dv-pipecat directory and execute deployment script

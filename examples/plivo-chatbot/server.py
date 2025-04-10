@@ -2,8 +2,10 @@ import asyncio
 import json
 import os
 import re
+import time
 import traceback
 import urllib.parse
+from contextlib import asynccontextmanager
 from typing import Optional
 from urllib.parse import parse_qs
 
@@ -35,21 +37,45 @@ session = aioboto3.Session(
 BUCKET_NAME = os.getenv("S3_BUCKET_NAME")
 
 REDIS_URL = os.getenv("REDIS_URL")
-redis_pool = redis.ConnectionPool.from_url(REDIS_URL, decode_responses=True)
-redis_client = redis.Redis.from_pool(redis_pool)
-print("Redis connection pool initialized")
+redis_pool = None
+redis_client = None
+is_shutting_down = False  # Default to not shutting down
+DOCKER_KILL_TIMEOUT = 240
 
 
-# @asynccontextmanager
-# async def lifespan(app: FastAPI):
-#     # Initialize connection
-#     await weaviate_client_manager.connect()
-#     yield
-#     # Cleanup connection
-#     await weaviate_client_manager.close()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Initialize connection
+    global redis_pool, redis_client, is_shutting_down
+
+    # Initialize connections
+    redis_pool = redis.ConnectionPool.from_url(REDIS_URL, decode_responses=True)
+    redis_client = redis.Redis.from_pool(redis_pool)
+    logger.info("Redis connection pool initialized")
+    is_shutting_down = False
+    yield
+    is_shutting_down = True
+    logger.info("Application is shutting down, waiting for active calls to complete...")
+    # Wait for active websocket connections to finish (with timeout)
+    if websocket_connections:
+        logger.info(f"Waiting for {len(websocket_connections)} active connections to complete...")
+        timeout = DOCKER_KILL_TIMEOUT - 30  # seconds (less than Docker's stop timeout)
+        start_time = time.time()
+
+        while websocket_connections and (time.time() - start_time < timeout):
+            active_calls = ", ".join(websocket_connections.keys())
+            logger.info(
+                f"Still waiting for {len(websocket_connections)} connections: {active_calls}"
+            )
+            await asyncio.sleep(10)
+    # Clean up resources
+    if redis_client:
+        await redis_client.close()
+    logger.info("Graceful shutdown completed")
+    # Wait for active websocket connections to finish (with timeout)
 
 
-app = FastAPI()
+app = FastAPI(lifespan=lifespan)
 ngrok_url = os.getenv("NGROK_URL")
 print("ngrok_url:", ngrok_url)
 app.add_middleware(
@@ -845,7 +871,7 @@ async def exotel_hangup_callback(
         traceback.print_exc()
     try:
         if callback_call_id:
-            websocket = websocket_connections.get(callback_callid)
+            websocket = websocket_connections.get(callback_call_id)
             if websocket:
                 await websocket.close()
                 logger.info(
@@ -861,6 +887,8 @@ async def exotel_hangup_callback(
 
 @app.get("/healthcheck")
 async def healthcheck():
+    if is_shutting_down:
+        return JSONResponse(content={"status": "shutting_down"}, status_code=503)
     return {"status": "ok"}
 
 
@@ -877,5 +905,5 @@ if __name__ == "__main__":
         port=8765,
         reload=reload,
         workers=workers,
-        timeout_graceful_shutdown=10,
+        timeout_graceful_shutdown=DOCKER_KILL_TIMEOUT - 10,
     )
