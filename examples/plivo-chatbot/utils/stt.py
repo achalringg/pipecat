@@ -57,13 +57,13 @@ def initialize_stt_service(stt_provider, language, logger, record_locally=False)
             f"Initializing Azure STT. Received language parameter: '{language}' (type: {type(language)})"
         )  # ADDED LOG
         # Explicitly check the condition and log the result
-        is_telugu = language == "te-IN"
-        additional_langs = [Language.EN_IN] if is_telugu else []
+        # is_telugu = language == "te-IN"
+        # additional_langs = [Language.EN_IN] if is_telugu else []
         stt = AzureSTTService(
             api_key=api_config.AZURE_SPEECH_API_KEY,
             region=api_config.AZURE_SPEECH_REGION,
             language=Language(language),
-            additional_languages=additional_langs,
+            # additional_languages=additional_langs,
             audio_passthrough=record_locally,
             # metrics=SentryMetrics(),
         )

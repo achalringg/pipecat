@@ -27,6 +27,7 @@ from utils.llm import initialize_llm_service
 from utils.llm_functions.end_call_handler import end_call_function
 from utils.llm_functions.generic_function import generic_function_handler
 from utils.llm_functions.query_kb import query_knowledge_base
+from utils.llm_functions.switch_language import switch_language_handler, switch_language_tool
 from utils.pipeline import (
     initialize_filler_config,
     initialize_hold_detector,
@@ -43,6 +44,7 @@ from utils.tts import format_tts_text, initialize_tts_service
 from pipecat.frames.frames import (
     BotStoppedSpeakingFrame,
     Frame,
+    STTUpdateSettingsFrame,  # Keep this if needed elsewhere, or remove if only for switch_language
 )
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
@@ -61,6 +63,8 @@ from pipecat.transports.network.fastapi_websocket import (
     FastAPIWebsocketParams,
     FastAPIWebsocketTransport,
 )
+
+# from pipecat.transcriptions.language import Language # Moved to switch_language.py
 from pipecat.vad.silero import SileroVADAnalyzer
 
 # Initialize Environment Variables
@@ -270,6 +274,27 @@ async def run_bot(
         )
         base_tools.append(rag_tool)
 
+    # Add the switch_language tool
+    if "switch_language" in prompt:
+        base_tools.append(switch_language_tool)
+        llm.register_function(
+            "switch_language",
+            lambda fn,
+            tool_call_id,
+            args,
+            llm_svc,
+            context,
+            result_callback: switch_language_handler(
+                fn,
+                tool_call_id,
+                args,
+                llm_svc,
+                context,
+                result_callback,
+                bot_logger,
+            ),
+        )
+
     if call_config and call_config.get("tools"):
         for tool in call_config.get("tools"):
             if tool["name"] != "end_call":  # Avoid duplicate registration
@@ -295,6 +320,7 @@ async def run_bot(
                         bot_logger,
                     ),
                 )
+
                 base_tools.append(tool)
 
     # Convert to provider-specific format
@@ -311,7 +337,8 @@ async def run_bot(
         tts_provider=tts_provider,
         language=language,
         voice=tts_voice,
-        text_formatter=lambda text: format_tts_text(text, language),
+        # Pass the function directly, the base TTSService will call it with dynamic lang_code
+        text_formatter=format_tts_text,
         azure_api_key=api_config.AZURE_SPEECH_API_KEY,
         azure_region=api_config.AZURE_SPEECH_REGION,
         elevenlabs_api_key=api_config.ELEVENLABS_API_KEY,

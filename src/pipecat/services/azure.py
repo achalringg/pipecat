@@ -476,6 +476,7 @@ class AzureBaseTTSService(TTSService):
         # 2. Store SSML settings from InputParams (excluding language)
         self._settings = {
             "emphasis": params.emphasis,
+            "language": primary_lang_code,
             "pitch": params.pitch,
             "rate": params.rate,
             "role": params.role,
@@ -491,6 +492,8 @@ class AzureBaseTTSService(TTSService):
         # 3. Build the additional language map { "2_letter_code": (full_code, voice_name) }
         self._additional_lang_map = {}
         if additional_languages and additional_voices:
+            additional_languages.append(primary_lang_code)
+            additional_voices[primary_lang_code] = voice
             for full_lang_code in additional_languages:
                 # Ensure it's a valid-looking code before splitting
                 if isinstance(full_lang_code, str) and "-" in full_lang_code:
@@ -886,6 +889,58 @@ class AzureSTTService(STTService):
             self.logger.debug(f"Transcript: {event.result.text}")
             frame = TranscriptionFrame(event.result.text, "", time_now_iso8601())
             asyncio.run_coroutine_threadsafe(self.push_frame(frame), self.get_event_loop())
+
+    async def set_language(self, language: Language):
+        """Updates the primary recognition language for Azure STT service."""
+        self.logger.info(f"Switching STT language to: [{language}]")
+
+        # Convert to Azure's language code format
+        azure_language = language_to_azure_language(language)
+        if not azure_language:
+            self.logger.warning(f"Could not map language {language}, keeping current setting.")
+            return
+
+        # Update primary language
+        self._primary_language = language
+
+        # Update the speech config
+        self._speech_config.speech_recognition_language = azure_language
+
+        # If we have an active recognizer, we need to recreate it with the new language settings
+        if self._speech_recognizer:
+            # Stop current recognition - making sure to properly handle the ResultFuture
+            stop_future = self._speech_recognizer.stop_continuous_recognition_async()
+            await asyncio.to_thread(stop_future.get)  # Wait for stop to complete
+
+            # Close the existing audio stream
+            if self._audio_stream:
+                self._audio_stream.close()
+
+        # Create a new audio stream with same settings
+        stream_format = AudioStreamFormat(samples_per_second=self.sample_rate, channels=1)
+        self._audio_stream = PushAudioInputStream(stream_format)
+        audio_config = AudioConfig(stream=self._audio_stream)
+
+        # Create new speech recognizer with updated primary language
+        self.logger.debug(
+            f"Reconfiguring Azure STT for language: {self._speech_config.speech_recognition_language}"
+        )
+        self._speech_recognizer = SpeechRecognizer(
+            speech_config=self._speech_config, audio_config=audio_config
+        )
+
+        # Add session events for logging
+        self._speech_recognizer.session_started.connect(
+            lambda evt: self.logger.info(
+                f"Azure STT session started with language: {azure_language}"
+            )
+        )
+        self._speech_recognizer.session_stopped.connect(
+            lambda evt: self.logger.info("Azure STT session stopped")
+        )
+        # Reconnect events and restart recognition
+        self._speech_recognizer.recognized.connect(self._on_handle_recognized)
+        self._speech_recognizer.start_continuous_recognition_async()
 
 
 class AzureImageGenServiceREST(ImageGenService):
