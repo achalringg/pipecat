@@ -7,6 +7,7 @@ import logging
 import os
 import sys
 import traceback
+import socket
 from typing import Any, Dict, Optional
 
 from loguru import logger
@@ -56,8 +57,25 @@ def format_timestamp(ts=None):
     return f"{formatted_time}.{millis}"
 
 
+
+
+def get_private_ip():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
+
+# Get the host IP once at module load time
+HOST_IP = get_private_ip()
+
 def formatter(record: Dict[str, Any]) -> str:
-    """Format log record with call_id, ensuring it exists."""
+    """Format log record with call_id and host IP, ensuring they exist."""
     if "extra" not in record:
         record["extra"] = {}
 
@@ -66,13 +84,14 @@ def formatter(record: Dict[str, Any]) -> str:
         "application": "pipecat",
         "call_id": call_id,
         "level": record["level"].name.lower(),
+        "host_ip": HOST_IP,
     }
 
-    # Base format
-    format_str = "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | [{call_id}] | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>\n"
+    # Updated format string to include host IP
+    format_str = "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | [{call_id}] | {host_ip} | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>\n"
 
-    # Replace {call_id} with the actual value
-    return format_str.replace("{call_id}", call_id)
+    # Replace placeholders with actual values
+    return format_str.replace("{call_id}", call_id).replace("{host_ip}", HOST_IP)
 
 
 # Add file handler with custom formatter
@@ -106,7 +125,6 @@ elif GRAFANA_HOST:
     class CustomLoguruFormatter(LoguruFormatter):
         def format(self, record):
             try:
-                # Get the formatted record and metadata from parent
                 result = super().format(record)
 
                 if isinstance(result, tuple) and len(result) == 2:
@@ -120,10 +138,11 @@ elif GRAFANA_HOST:
                 if formatted is None:
                     formatted = {}
 
-                # Build new message with safe gets for all fields
+                # Updated message format to include host IP
                 formatted["message"] = (
                     f"{formatted.get('level', 'INFO'):<8} |"
-                    f" [{formatted.get('call_id', 'unknown')}] | "
+                    f" [{formatted.get('call_id', 'unknown')}] |"
+                    f" {HOST_IP} |"
                     f" {formatted.get('name', 'unknown')}:{formatted.get('function', 'unknown')}:{formatted.get('line', '')} - "
                     f" {original_message}"
                 )
