@@ -1,6 +1,5 @@
 from env_config import api_config
 
-from pipecat.processors.metrics.sentry import SentryMetrics
 from pipecat.services.google import (
     GoogleLLMOpenAIBetaService,
 )
@@ -13,7 +12,7 @@ def initialize_llm_service(llm_provider, llm_model):
         llm = GroqLLMService(
             api_key=api_config.GROQ_API_KEY,
             model=llm_model,
-            metrics=SentryMetrics(),
+            # metrics=SentryMetrics(),
         )
     elif llm_provider == "google":
         llm = GoogleLLMOpenAIBetaService(api_key=api_config.GEMINI_API_KEY, model=llm_model)

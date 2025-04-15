@@ -11,7 +11,7 @@ WORKDIR /app
 # Copy the requirements file and install dependencies
 # COPY examples/plivo-chatbot/requirements.txt /app/
 COPY . /app/
-RUN pip install --no-cache-dir -r /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/remote-requirements.txt
 
 # Copy application files
 # COPY examples/plivo-chatbot/ /app/
