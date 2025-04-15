@@ -5,6 +5,9 @@ metadata:
   labels:
     {{- include "dv-pipecat.labels" . | nindent 4 }} # Standard Helm include for labels
 spec:
+  timeoutSec: 1800 # 30 minutes
+  connectionDraining:
+    drainingTimeoutSec: 1800 # Optional, for graceful draining
   healthCheck:
     checkIntervalSec: 60 # How often to health check
     timeoutSec: 15       # How long to wait for a response
