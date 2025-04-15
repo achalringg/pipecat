@@ -1,9 +1,13 @@
 apiVersion: cloud.google.com/v1
 kind: BackendConfig
 metadata:
-  name: {{ include "dv-pipecat.fullname" . }}-backendconfig
+  name: "{{ include "dv-pipecat.fullname" . }}-backendconfig"
+  annotations:
+    meta.helm.sh/release-name: {{ .Release.Name | quote }}
+    meta.helm.sh/release-namespace: {{ .Release.Namespace | quote }}
   labels:
-    {{- include "dv-pipecat.labels" . | nindent 4 }} # Standard Helm include for labels
+    app.kubernetes.io/managed-by: Helm
+    {{- include "dv-pipecat.labels" . | nindent 4 }}
 spec:
   timeoutSec: 1800 # 30 minutes
   connectionDraining:
