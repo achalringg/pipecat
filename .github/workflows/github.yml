@@ -3,7 +3,7 @@ name: Build and Deploy to Kubernetes
 on:
   push:
     branches:
-      - feat/move_to_k8s # Trigger only on pushes to this specific branch.
+      - dv-stage # Trigger only on pushes to this specific branch.
 
 env:
   PROJECT_ID: desivocalprod01
