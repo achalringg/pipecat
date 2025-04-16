@@ -914,6 +914,8 @@ async def healthcheck():
     return {"status": "ok"}
 
 
+# Include the router without the prefix for backward compatibility
+app.include_router(router)
 # Include the router with the /pc/v1 prefix
 app.include_router(router, prefix="/pc/v1")
 
