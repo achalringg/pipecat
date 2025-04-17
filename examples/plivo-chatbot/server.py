@@ -2,7 +2,7 @@ import asyncio
 import json
 import os
 import re
-import time
+import time  # Import time for sleep
 import traceback
 import urllib.parse
 from contextlib import asynccontextmanager
@@ -16,11 +16,12 @@ import redis.asyncio as redis
 import uvicorn
 from bot import run_bot
 from botocore.exceptions import ClientError
-from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
 from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from starlette.status import HTTP_503_SERVICE_UNAVAILABLE  # Import status code
 from utils.generic_functions.common import call_config_validator
 from utils.transcript import get_transcript_text, get_transcript_url
 from webcall_bot import run_webcall_bot
@@ -39,7 +40,7 @@ BUCKET_NAME = os.getenv("S3_BUCKET_NAME")
 REDIS_URL = os.getenv("REDIS_URL")
 redis_pool = None
 redis_client = None
-is_shutting_down = False  # Default to not shutting down
+is_shutting_down = False
 DOCKER_KILL_TIMEOUT = 240
 
 
@@ -76,6 +77,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+router = APIRouter()
+
 ngrok_url = os.getenv("NGROK_URL")
 print("ngrok_url:", ngrok_url)
 app.add_middleware(
@@ -90,7 +93,7 @@ websocket_connections = {}
 redis_prefix = "pc_"
 
 
-@app.get("/data")
+@router.get("/data")
 def handle_schema():
     from rag.helpers import agent
 
@@ -153,10 +156,10 @@ async def delete_call_config(call_id: str):
         if await redis_client.exists(redis_key):
             await redis_client.delete(redis_key)
     except Exception as e:
-        print(f"Error deleting call config for call_id {call_id}: {e}")
+        logger.error(f"Error deleting call config for call_id {call_id}: {e}", call_id=call_id)
 
 
-@app.post("/inbound_plivo_hangup")
+@router.post("/inbound_plivo_hangup")
 async def inbound_plivo_hangup_callback(request: Request):
     try:
         request_body = await request.body()
@@ -210,7 +213,7 @@ async def inbound_plivo_hangup_callback(request: Request):
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
-@app.post("/inbound_call")
+@router.post("/inbound_call")
 async def make_plivo_inbound_call(request: Request):
     try:
         request_body = await request.body()
@@ -252,7 +255,9 @@ async def make_plivo_inbound_call(request: Request):
         # Using call_sid instead of call_id because the hangup url doesn't send call_id
         await set_call_config(call_sid, call_details.get("call_config"))
 
-        wss_ngrok_url = ngrok_url.replace("https:", "wss:") + "/ws"
+        # Add /pc prefix to the WebSocket URL path
+        # Construct the WebSocket URL with the new prefix
+        wss_ngrok_url = ngrok_url.replace("https:", "wss:") + "/pc/v1/ws"
         if not max_call_length:
             # Note this case would arise only if the user passes 0 in the  max_call_length in the call_config.
             max_call_length = 240
@@ -285,7 +290,7 @@ async def make_plivo_inbound_call(request: Request):
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
-@app.post("/call")
+@router.post("/call")
 async def make_call(request: Request):
     try:
         call_details = await request.json()
@@ -298,19 +303,24 @@ async def make_call(request: Request):
         max_call_length = call_details.get("call_config").get("max_call_length", 240)
         encoded_call_id = urllib.parse.quote(call_id)
         record = call_details.get("call_config", {}).get("record", False)
+        # Add /pc prefix to callback URLs
         if update_call_status_url:
             encoded_update_call_status_url = urllib.parse.quote(update_call_status_url)
             await set_call_config(call_id, call_details.get("call_config"))
-            answer_url = f"{ngrok_url}/start_call?callback_call_id={encoded_call_id}&max_call_length={max_call_length}&record={record}"
-            hangup_url = f"{ngrok_url}/plivo_hangup_callback?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
-            ring_url = f"{ngrok_url}/ring_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
+            # Construct callback URLs with the new prefix
+            answer_url = f"{ngrok_url}/pc/v1/start_call?callback_call_id={encoded_call_id}&max_call_length={max_call_length}&record={record}"
+            hangup_url = f"{ngrok_url}/pc/v1/plivo_hangup_callback?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
+            ring_url = f"{ngrok_url}/pc/v1/ring_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
         else:
             await set_call_config(call_id, call_details.get("call_config"))
             answer_url = (
-                f"{ngrok_url}/start_call?callback_call_id={encoded_call_id}&record={record}"
+                # Construct callback URLs with the new prefix
+                f"{ngrok_url}/pc/v1/start_call?callback_call_id={encoded_call_id}&record={record}"
             )
-            hangup_url = f"{ngrok_url}/plivo_hangup_callback?callback_call_id={encoded_call_id}"
-            ring_url = f"{ngrok_url}/ring_call?callback_call_id={encoded_call_id}"
+            hangup_url = (
+                f"{ngrok_url}/pc/v1/plivo_hangup_callback?callback_call_id={encoded_call_id}"
+            )
+            ring_url = f"{ngrok_url}/pc/v1/ring_call?callback_call_id={encoded_call_id}"
 
         plivo_client.calls.create(
             from_=call_details.get("from"),
@@ -336,7 +346,7 @@ async def make_call(request: Request):
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
-@app.post("/start_call")
+@router.post("/start_call")
 async def start_call(
     request: Request,
 ):
@@ -348,7 +358,9 @@ async def start_call(
     """
     Request body: b'ALegRequestUUID=38cb006a-e25d-4455-9862-27550dbea7e9&ALegUUID=38cb006a-e25d-4455-9862-27550dbea7e9&BillRate=0.005&CallStatus=in-progress&CallUUID=38cb006a-e25d-4455-9862-27550dbea7e9&CountryCode=IN&Direction=outbound&Event=StartApp&From=918035735900&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=38cb006a-e25d-4455-9862-27550dbea7e9&RouteType=Domestic_Anchored&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-25+14%3A13%3A37.779297&To=919494865411'
     """
-    wss_ngrok_url = ngrok_url.replace("https:", "wss:") + "/ws"
+    # Add /pc prefix to the WebSocket URL path
+    # Construct the WebSocket URL with the new prefix
+    wss_ngrok_url = ngrok_url.replace("https:", "wss:") + "/pc/v1/ws"
     if not max_call_length:
         # Note this case would arise only if the user passes 0 in the  max_call_length in the call_config.
         max_call_length = 240
@@ -381,7 +393,7 @@ async def start_call(
     return HTMLResponse(formatted_xml, media_type="application/xml")
 
 
-@app.post("/ring_call")
+@router.post("/ring_call")
 async def ring_call(request: Request):
     request_body = await request.body()
     update_call_status_url: str = request.query_params.get("update_call_status_url", None)
@@ -430,7 +442,7 @@ async def ring_call(request: Request):
     return PlainTextResponse("", status_code=200)
 
 
-@app.websocket("/ws")
+@router.websocket("/ws")
 async def websocket_endpoint(
     websocket: WebSocket,
     update_call_status_url: str = Query(None),
@@ -438,10 +450,10 @@ async def websocket_endpoint(
 ):
     await websocket.accept()
     logger.info("WebSocket connection accepted", call_id=callback_call_id)
-    if callback_call_id:
-        websocket_connections[callback_call_id] = websocket
-
     try:
+        if callback_call_id:
+            websocket_connections[callback_call_id] = websocket
+
         # Wait for the initial connection message
         start_event = await websocket.receive_json()
         logger.info("Start event received:", start_event, flush=True, call_id=callback_call_id)
@@ -475,9 +487,12 @@ async def websocket_endpoint(
         # Ensure the WebSocket is removed from the dictionary when closed
         if callback_call_id and callback_call_id in websocket_connections:
             del websocket_connections[callback_call_id]
+            logger.info(
+                f"Removed connection {callback_call_id} from tracking.", call_id=callback_call_id
+            )
 
 
-@app.post("/webcall")
+@router.post("/webcall")
 async def webcall_endpoint(request: Request):
     try:
         call_details = await request.json()
@@ -494,10 +509,10 @@ async def webcall_endpoint(request: Request):
         print(traceback.print_exc())
         print(f"Error in WebSocket connection: {str(e)}", flush=True)
     finally:
-        print("ok")
+        logger.info("ok", call_id=call_id)
 
 
-@app.post("/plivo_hangup_callback")
+@router.post("/plivo_hangup_callback")
 async def plivo_hangup_callback(
     request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
 ):
@@ -573,32 +588,32 @@ async def plivo_hangup_callback(
     return PlainTextResponse("", status_code=200)
     """
     User cut the call: b'AnswerTime=&BillDuration=0&BillRate=0.005&CallStatus=busy&CallUUID=672b0b3f-e4b9-46e7-8fa9-3b48c7da8683&Direction=outbound&Duration=0&EndTime=2024-10-22+16%3A41%3A21&Event=Hangup&From=%2B918035735900&HangupCause=USER_BUSY&HangupCauseCode=3010&HangupCauseName=Busy+Line&HangupSource=Carrier&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=672b0b3f-e4b9-46e7-8fa9-3b48c7da8683&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-22+11%3A10%3A48.129660&StartTime=2024-10-22+16%3A40%3A48&To=919494865411&TotalCost=0.00000'
-    We eneded the call due to timeout: b'ALegRequestUUID=cc32f844-e376-4dd7-b514-d55553f8f854&ALegUUID=cc32f844-e376-4dd7-b514-d55553f8f854&AnswerTime=2024-10-22+18%3A01%3A01&BillDuration=60&BillRate=0.005&CallStatus=completed&CallUUID=cc32f844-e376-4dd7-b514-d55553f8f854&Direction=outbound&Duration=8&EndTime=2024-10-22+18%3A01%3A09&Event=Hangup&From=918035735900&HangupCause=NORMAL_CLEARING&HangupCauseCode=4010&HangupCauseName=End+Of+XML+Instructions&HangupSource=Plivo&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=cc32f844-e376-4dd7-b514-d55553f8f854&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-22+12%3A30%3A58.640040&StartTime=2024-10-22+18%3A00%3A57&To=919494865411&TotalCost=0.00500'
-    Call Statuses: 
-    in-progress	
-The call was answered and is in progress. Calls with this status can be terminated using the Hangup API.
+    We ended the call due to timeout: b'ALegRequestUUID=cc32f844-e376-4dd7-b514-d55553f8f854&ALegUUID=cc32f844-e376-4dd7-b514-d55553f8f854&AnswerTime=2024-10-22+18%3A01%3A01&BillDuration=60&BillRate=0.005&CallStatus=completed&CallUUID=cc32f844-e376-4dd7-b514-d55553f8f854&Direction=outbound&Duration=8&EndTime=2024-10-22+18%3A01%3A09&Event=Hangup&From=918035735900&HangupCause=NORMAL_CLEARING&HangupCauseCode=4010&HangupCauseName=End+Of+XML+Instructions&HangupSource=Plivo&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=cc32f844-e376-4dd7-b514-d55553f8f854&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-22+12%3A30%3A58.640040&StartTime=2024-10-22+18%3A00%3A57&To=919494865411&TotalCost=0.00500'
+    Call Statuses:
+    in-progress
+    The call was answered and is in progress. Calls with this status can be terminated using the Hangup API.
 
-completed	
-The call was completed, terminated either by the Hangup API or by one of the parties in the call.
+    completed
+    The call was completed, terminated either by the Hangup API or by one of the parties in the call.
 
-ringing	
-The call is ringing. This status is sent to the Ring URL.
+    ringing
+    The call is ringing. This status is sent to the Ring URL.
 
-no-answer	
-The call was not answered.
+    no-answer
+    The call was not answered.
 
-busy	
-The called line is busy.
+    busy
+    The called line is busy.
 
-cancel	
-The call was canceled by the caller.
+    cancel
+    The call was canceled by the caller.
 
-timeout	
-There was a timeout while connecting your call, caused by either an issue with one of the terminating carriers or network lag in our system
+    timeout
+    There was a timeout while connecting your call, caused by either an issue with one of the terminating carriers or network lag in our system
     """
 
 
-@app.get("/transcript/{call_id}")
+@router.get("/transcript/{call_id}")
 async def get_call_transcript(call_id: str):
     try:
         transcript = await get_transcript_text(call_id)
@@ -610,7 +625,7 @@ async def get_call_transcript(call_id: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/transcript_url/{call_id}")
+@router.get("/transcript_url/{call_id}")
 async def get_call_transcript_url(call_id: str):
     try:
         transcript_url = get_transcript_url(call_id)
@@ -623,13 +638,11 @@ async def get_call_transcript_url(call_id: str):
 
 
 # This is for external clients
-@app.websocket("/api/v1/ws")
+@router.websocket("/ext/ws")
 async def external_websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
     logger.info("WebSocket connection accepted")
-    # if callback_id:
-    #     websocket_connections[callback_id] = websocket
-
+    call_id = None  # Initialize call_id
     try:
         # Wait for the initial connection message
         start_event = await websocket.receive_json()
@@ -666,10 +679,11 @@ async def external_websocket_endpoint(websocket: WebSocket):
         # Ensure the WebSocket is removed from the dictionary when closed
         if call_id and call_id in websocket_connections:
             del websocket_connections[call_id]
+            logger.info(f"Removed connection {call_id} from tracking.", call_id=call_id)
 
 
-@app.post("/exotel/call")
-async def make_call(request: Request):
+@router.post("/exotel/call")
+async def make_exotel_call(request: Request):  # Renamed function to avoid conflict
     try:
         call_details = await request.json()
         call_id = call_details.get("call_id")
@@ -698,7 +712,9 @@ async def make_call(request: Request):
             "CallerId": call_details.get("from"),
             "Url": exotel_flow_url,  # Assuming you have a field for the Exotel flow URL
             "TimeLimit": time_limit,  # Optional
-            "StatusCallback": f"{ngrok_url}/exotel/callback?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}",
+            # Add /pc prefix to callback URL
+            # Construct callback URL with the new prefix
+            "StatusCallback": f"{ngrok_url}/pc/v1/exotel/callback?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}",
             "CustomField": call_id,  # Optional
         }
         logger.info(f"Payload: {payload}", call_id=call_id)
@@ -729,7 +745,7 @@ async def make_call(request: Request):
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
-@app.websocket("/exotel/ws")
+@router.websocket("/exotel/ws")
 async def exotel_websocket_endpoint(
     websocket: WebSocket,
     update_call_status_url: str = Query(None),
@@ -737,15 +753,15 @@ async def exotel_websocket_endpoint(
 ):
     await websocket.accept()
     logger.info("WebSocket connection accepted", call_id=callback_call_id)
-    # print("Query Parameters:")
-    # print("callback_call_id:", callback_call_id)
-    # query_params = websocket.query_params
-    # for key, value in query_params.items():
-    #     print(f"{key}: {value}")
-    # if callback_call_id:
-    #     websocket_connections[callback_call_id] = websocket
-
     try:
+        # print("Query Parameters:")
+        # print("callback_call_id:", callback_call_id)
+        # query_params = websocket.query_params
+        # for key, value in query_params.items():
+        #     print(f"{key}: {value}")
+        # if callback_call_id:
+        #     websocket_connections[callback_call_id] = websocket
+
         # Wait for the initial connection message
         connected_event = await websocket.receive_json()
         if connected_event.get("event") != "connected":
@@ -785,17 +801,20 @@ async def exotel_websocket_endpoint(
         # Ensure the WebSocket is removed from the dictionary when closed
         if callback_call_id and callback_call_id in websocket_connections:
             del websocket_connections[callback_call_id]
+            logger.info(
+                f"Removed connection {callback_call_id} from tracking.", call_id=callback_call_id
+            )
 
 
 # TODO: We have optimised. So delete this. Call now directly has the websocket connection.
-# @app.get("/exotel/start_call")
-# async def start_call(
+# @app.get("/pc/exotel/start_call") # Added /pc prefix if this were to be used
+# async def start_exotel_call( # Renamed function
 #     request: Request,
 #     update_call_status_url: str = Query(None),
 #     callback_call_id: str = Query(None, alias="CustomField"),
 # ):
-#     # Request body: /exotel/start_call?CallSid=5979a54734e3bf7505cb8e41b96e1917&CallFrom=09494865411&CallTo=08047113155&Direction=outbound-dial&Created=Tue%2C+07+Jan+2025+15%3A51%3A06&DialWhomNumber=&HangupLatencyStartTimeExocc=&HangupLatencyStartTime=&From=09494865411&To=09513886363&CustomField=7e9095cd-b91d-4df0-945b-6b851-ss69-ex1&CurrentTime=2025-01-07+15%3A51%3A06
-#     wss_ngrok_url = ngrok_url.replace("https:", "wss:") + "/exotel/ws"
+#     # Request body: /pc/exotel/start_call?CallSid=5979a54734e3bf7505cb8e41b96e1917&CallFrom=09494865411&CallTo=08047113155&Direction=outbound-dial&Created=Tue%2C+07+Jan+2025+15%3A51%3A06&DialWhomNumber=&HangupLatencyStartTimeExocc=&HangupLatencyStartTime=&From=09494865411&To=09513886363&CustomField=7e9095cd-b91d-4df0-945b-6b851-ss69-ex1&CurrentTime=2025-01-07+15%3A51%3A06
+#     wss_ngrok_url = ngrok_url.replace("https:", "wss:") + "/pc/exotel/ws" # Added /pc prefix
 
 #     if callback_call_id:
 #         encoded_call_id = urllib.parse.quote(callback_call_id)
@@ -808,7 +827,7 @@ async def exotel_websocket_endpoint(
 
 
 # TODO: Handle this properly.
-@app.post("/exotel/callback")
+@router.post("/exotel/callback")
 async def exotel_hangup_callback(
     request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
 ):
@@ -885,12 +904,20 @@ async def exotel_hangup_callback(
     return PlainTextResponse("", status_code=200)
 
 
-@app.get("/healthcheck")
+@router.get("/healthcheck")
 async def healthcheck():
     if is_shutting_down:
-        return JSONResponse(content={"status": "shutting_down"}, status_code=503)
+        logger.warning("Health check returning 503 due to shutdown")
+        return JSONResponse(
+            content={"status": "shutting down"}, status_code=HTTP_503_SERVICE_UNAVAILABLE
+        )
     return {"status": "ok"}
 
+
+# Include the router without the prefix for backward compatibility
+app.include_router(router)
+# Include the router with the /pc/v1 prefix
+app.include_router(router, prefix="/pc/v1")
 
 if __name__ == "__main__":
     print("Executing __main__ block")

@@ -342,7 +342,7 @@ async def run_bot(
         azure_api_key=api_config.AZURE_SPEECH_API_KEY,
         azure_region=api_config.AZURE_SPEECH_REGION,
         elevenlabs_api_key=api_config.ELEVENLABS_API_KEY,
-        google_credentials_path="creds.json",
+        google_credentials_path="creds.json",  # Pass the relative path for Google creds
         deepgram_api_key=api_config.DEEPGRAM_API_KEY,
         cartesia_api_key=api_config.CARTESIA_API_KEY,
         tts_model=call_config.get(
