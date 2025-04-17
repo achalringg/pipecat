@@ -62,14 +62,14 @@ class SileroVAD(FrameProcessor):
         if self.interruptions_allowed:
             # Make sure we notify about interruptions quickly out-of-band.
             if isinstance(frame, UserStartedSpeakingFrame):
-                logger.debug("User started speaking")
+                self.logger.debug("User started speaking")
                 await self._start_interruption()
                 # Push an out-of-band frame (i.e. not using the ordered push
                 # frame task) to stop everything, specially at the output
                 # transport.
                 await self.push_frame(StartInterruptionFrame())
             elif isinstance(frame, UserStoppedSpeakingFrame):
-                logger.debug("User stopped speaking")
+                self.logger.debug("User stopped speaking")
                 await self._stop_interruption()
                 await self.push_frame(StopInterruptionFrame())
 

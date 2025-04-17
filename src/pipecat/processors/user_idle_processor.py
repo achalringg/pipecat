@@ -8,11 +8,14 @@ import asyncio
 import inspect
 from typing import Awaitable, Callable, Union
 
+from loguru import logger
+
 from pipecat.frames.frames import (
     BotSpeakingFrame,
     CancelFrame,
     EndFrame,
     Frame,
+    InputDTMFFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
 )
@@ -113,8 +116,10 @@ class UserIdleProcessor(FrameProcessor):
     async def _stop(self) -> None:
         """Stops and cleans up the idle monitoring task."""
         if self._idle_task:
+            self.logger.debug("Stopping idle task")
             await self.cancel_task(self._idle_task)
             self._idle_task = None
+            self.logger.debug("Idle task stopped")
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         """Processes incoming frames and manages idle monitoring state.
@@ -127,10 +132,10 @@ class UserIdleProcessor(FrameProcessor):
 
         # Check for end frames before processing
         if isinstance(frame, (EndFrame, CancelFrame)):
-            # Stop the idle task, if it exists
-            await self._stop()
             # Push the frame down the pipeline
             await self.push_frame(frame, direction)
+            # Stop the idle task, if it exists
+            await self._stop()
             return
 
         await self.push_frame(frame, direction)
@@ -154,11 +159,15 @@ class UserIdleProcessor(FrameProcessor):
                 self._idle_event.set()
             elif isinstance(frame, BotSpeakingFrame):
                 self._idle_event.set()
+            elif isinstance(frame, InputDTMFFrame):
+                self._idle_event.set()
 
     async def cleanup(self) -> None:
         """Cleans up resources when processor is shutting down."""
         await super().cleanup()
+        self.logger.debug("Cleaning up")
         if self._idle_task:  # Only stop if task exists
+            self.logger.debug("Idle task exists")
             await self._stop()
 
     async def _idle_task_handler(self) -> None:

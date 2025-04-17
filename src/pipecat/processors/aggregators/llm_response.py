@@ -5,12 +5,14 @@
 #
 
 import asyncio
+import time
 from abc import abstractmethod
 from typing import Dict, List, Literal, Set
 
 from loguru import logger
 
 from pipecat.frames.frames import (
+    BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
     CancelFrame,
     EmulateUserStartedSpeakingFrame,
@@ -235,9 +237,10 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
     ):
         super().__init__(context=context, role="user", **kwargs)
         self._aggregation_timeout = aggregation_timeout
-
         self._seen_interim_results = False
         self._user_speaking = False
+        self._bot_speaking = False
+        self._last_user_speaking_time = 0
         self._emulating_vad = False
         self._waiting_for_aggregation = False
 
@@ -273,6 +276,12 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
             await self.push_frame(frame, direction)
         elif isinstance(frame, UserStoppedSpeakingFrame):
             await self._handle_user_stopped_speaking(frame)
+            await self.push_frame(frame, direction)
+        elif isinstance(frame, BotStartedSpeakingFrame):
+            self._bot_speaking = True
+            await self.push_frame(frame, direction)
+        elif isinstance(frame, BotStoppedSpeakingFrame):
+            self._bot_speaking = False
             await self.push_frame(frame, direction)
         elif isinstance(frame, TranscriptionFrame):
             await self._handle_transcription(frame)
@@ -312,22 +321,29 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         await self._cancel_aggregation_task()
 
     async def _handle_user_started_speaking(self, frame: UserStartedSpeakingFrame):
+        if len(self._aggregation) > 0:
+            self.logger.debug(f"Dropping {self._aggregation}")
+            self._aggregation = ""
+        self._last_user_speaking_time = time.time()
         self._user_speaking = True
-        self._waiting_for_aggregation = True
+        # self._waiting_for_aggregation = True
 
         # If we get a non-emulated UserStartedSpeakingFrame but we are in the
         # middle of emulating VAD, let's stop emulating VAD (i.e. don't send the
         # EmulateUserStoppedSpeakingFrame).
-        if not frame.emulated and self._emulating_vad:
-            self._emulating_vad = False
+        # if not frame.emulated and self._emulating_vad:
+        #     self._emulating_vad = False
 
     async def _handle_user_stopped_speaking(self, _: UserStoppedSpeakingFrame):
+        self._last_user_speaking_time = time.time()
         self._user_speaking = False
         # We just stopped speaking. Let's see if there's some aggregation to
         # push. If the last thing we saw is an interim transcription, let's wait
         # pushing the aggregation as we will probably get a final transcription.
         if not self._seen_interim_results:
             await self.push_aggregation()
+        else:
+            self.logger.debug("Interim Transcript in progress")
 
     async def _handle_transcription(self, frame: TranscriptionFrame):
         text = frame.text
@@ -339,15 +355,40 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         self._aggregation += f" {text}" if self._aggregation else text
         # We just got a final result, so let's reset interim results.
         self._seen_interim_results = False
-        # Reset aggregation timer.
-        self._aggregation_event.set()
 
+        # New aggregation push logic
+        if not self._user_speaking:
+            time_since_stopped = time.time() - self._last_user_speaking_time
+            should_push = False
+
+            # Condition 1: Not user speaking and time since stopped < 1 second
+            if time_since_stopped < 1.0:
+                self.logger.debug(
+                    f"Pushing aggregation: User stopped speaking {time_since_stopped:.2f}s ago (< 1s)."
+                )
+                should_push = True
+            # Condition 2: Not user speaking, not bot speaking, and time since stopped < 3 seconds
+            elif not self._bot_speaking and time_since_stopped < 3.0:
+                self.logger.debug(
+                    f"Pushing aggregation: User stopped speaking {time_since_stopped:.2f}s ago (< 3s) and bot is silent."
+                )
+                should_push = True
+            # Optional: Keep the metadata override
+            elif frame.metadata.get("push_aggregation", False):
+                self.logger.debug("Pushing aggregation due to frame metadata flag.")
+                should_push = True
+
+            if should_push:
+                await self.push_aggregation()
+
+    # This is for the case where you get an interim transcription (with a valid text) but never end up getting the final transcription.I've never seen empty transcriptions. We actually check for that in the Deepgram STT service here https://github.com/pipecat-ai/pipecat/blob/main/src/pipecat/services/deepgram.py#L262. So never do self._aggregation_event.set() here
     async def _handle_interim_transcription(self, _: InterimTranscriptionFrame):
         self._seen_interim_results = True
 
     def _create_aggregation_task(self):
-        if not self._aggregation_task:
-            self._aggregation_task = self.create_task(self._aggregation_task_handler())
+        pass
+        # if not self._aggregation_task:
+        #     self._aggregation_task = self.create_task(self._aggregation_task_handler())
 
     async def _cancel_aggregation_task(self):
         if self._aggregation_task:
@@ -378,13 +419,11 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         frame we might want to interrupt the bot.
 
         """
-        if not self._user_speaking and not self._waiting_for_aggregation:
-            # If we reach this case we received a transcription but VAD was not
-            # able to detect voice (e.g. when you whisper a short
-            # utterance). So, we need to emulate VAD (i.e. user start/stopped
-            # speaking).
-            await self.push_frame(EmulateUserStartedSpeakingFrame(), FrameDirection.UPSTREAM)
-            self._emulating_vad = True
+        if not self._user_speaking:
+            diff_time = time.time() - self._last_user_speaking_time
+            if diff_time < self._aggregation_timeout:
+                self.logger.debug("Pushing aggregation")
+                await self.push_aggregation()
 
 
 class LLMAssistantContextAggregator(LLMContextResponseAggregator):

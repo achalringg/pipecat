@@ -108,7 +108,7 @@ class STTMuteFilter(FrameProcessor):
     async def _handle_mute_state(self, should_mute: bool):
         """Handles both STT muting and interruption control."""
         if should_mute != self.is_muted:
-            logger.debug(f"STTMuteFilter {'muting' if should_mute else 'unmuting'}")
+            self.logger.debug(f"STTMuteFilter {'muting' if should_mute else 'unmuting'}")
             self._is_muted = should_mute
             await self.push_frame(STTMuteFrame(mute=should_mute))
 
@@ -165,6 +165,9 @@ class STTMuteFilter(FrameProcessor):
             if not self._first_speech_handled:
                 self._first_speech_handled = True
             should_mute = await self._should_mute()
+            self.logger.debug(f"BotStoppedSpeaking: should mute={should_mute}")
+        elif isinstance(frame, STTMuteFrame):
+            should_mute = frame.mute
 
         # Then push the original frame
         if isinstance(
@@ -181,7 +184,7 @@ class STTMuteFilter(FrameProcessor):
             if not self.is_muted:
                 await self.push_frame(frame, direction)
             else:
-                logger.trace(f"{frame.__class__.__name__} suppressed - STT currently muted")
+                self.logger.trace(f"{frame.__class__.__name__} suppressed - STT currently muted")
         else:
             # Pass all other frames through
             await self.push_frame(frame, direction)

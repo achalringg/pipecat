@@ -6,7 +6,7 @@
 
 import asyncio
 from abc import abstractmethod
-from typing import Any, AsyncGenerator, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, AsyncGenerator, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from loguru import logger
 
@@ -65,6 +65,8 @@ class TTSService(AIService):
         # Text filter executed after text has been aggregated.
         text_filters: Sequence[BaseTextFilter] = [],
         text_filter: Optional[BaseTextFilter] = None,
+        # Updated type hint to reflect two string arguments (text, lang_code)
+        text_formatter: Optional[Callable[[str, str], str]] = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -91,6 +93,8 @@ class TTSService(AIService):
                     DeprecationWarning,
                 )
             self._text_filters = [text_filter]
+        # Updated type hint to reflect two string arguments (text, lang_code)
+        self._text_formatter: Optional[Callable[[str, str], str]] = text_formatter
 
         self._stop_frame_task: Optional[asyncio.Task] = None
         self._stop_frame_queue: asyncio.Queue = asyncio.Queue()
@@ -254,12 +258,29 @@ class TTSService(AIService):
 
         # Don't send only whitespace. This causes problems for some TTS models. But also don't
         # strip all whitespace, as whitespace can influence prosody.
-        if not text.strip():
+        # Also skip single double-quote (common hallucination)
+        if not text.strip() or text == '"':
             return
 
-        # This is just a flag that indicates if we sent something to the TTS
-        # service. It will be cleared if we sent text because of a TTSSpeakFrame
-        # or when we received an LLMFullResponseEndFrame
+        # Log the text before formatting (for debugging)
+        self.logger.debug(f"Before formatting: {text}")
+
+        # Apply text formatter if present, with language support
+        if hasattr(self, "_text_formatter") and self._text_formatter is not None:
+            # Get language from settings, default to en-IN if not found
+            language_setting = self._settings.get("language", Language.EN_IN)
+            # Ensure we have a string language code
+            if isinstance(language_setting, Language):
+                language_string = language_setting.value
+            elif isinstance(language_setting, str):
+                language_string = language_setting
+            else:
+                self.logger.warning(
+                    f"Unexpected language type in settings: {type(language_setting)}, defaulting to en-IN"
+                )
+                language_string = Language.EN_IN.value
+            text = self._text_formatter(text, language_string)
+
         self._processing_text = True
 
         await self.start_processing_metrics()

@@ -99,13 +99,13 @@ class DeepgramSTTService(STTService):
 
     async def set_model(self, model: str):
         await super().set_model(model)
-        logger.info(f"Switching STT model to: [{model}]")
+        self.logger.info(f"Switching STT model to: [{model}]")
         self._settings["model"] = model
         await self._disconnect()
         await self._connect()
 
     async def set_language(self, language: Language):
-        logger.info(f"Switching STT language to: [{language}]")
+        self.logger.info(f"Switching STT language to: [{language}]")
         self._settings["language"] = language
         await self._disconnect()
         await self._connect()
@@ -128,7 +128,7 @@ class DeepgramSTTService(STTService):
         yield None
 
     async def _connect(self):
-        logger.debug("Connecting to Deepgram")
+        self.logger.debug("Connecting to Deepgram")
 
         self._connection: AsyncListenWebSocketClient = self._client.listen.asyncwebsocket.v("1")
 
@@ -148,11 +148,11 @@ class DeepgramSTTService(STTService):
             )
 
         if not await self._connection.start(options=self._settings, addons=self._addons):
-            logger.error(f"{self}: unable to connect to Deepgram")
+            self.logger.error(f"{self}: unable to connect to Deepgram")
 
     async def _disconnect(self):
         if self._connection.is_connected:
-            logger.debug("Disconnecting from Deepgram")
+            self.logger.debug("Disconnecting from Deepgram")
             await self._connection.finish()
 
     async def start_metrics(self):
@@ -161,7 +161,7 @@ class DeepgramSTTService(STTService):
 
     async def _on_error(self, *args, **kwargs):
         error: ErrorResponse = kwargs["error"]
-        logger.warning(f"{self} connection error, will retry: {error}")
+        self.logger.warning(f"{self} connection error, will retry: {error}")
         await self.stop_all_metrics()
         # NOTE(aleix): we don't disconnect (i.e. call finish on the connection)
         # because this triggers more errors internally in the Deepgram SDK. So,
@@ -185,12 +185,14 @@ class DeepgramSTTService(STTService):
         if result.channel.alternatives[0].languages:
             language = result.channel.alternatives[0].languages[0]
             language = Language(language)
+            self.logger.debug(f"Language:{language}")
         if len(transcript) > 0:
             await self.stop_ttfb_metrics()
             if is_final:
                 await self.push_frame(
                     TranscriptionFrame(transcript, "", time_now_iso8601(), language)
                 )
+                self.logger.debug(f"Final transcript: {transcript}")
                 await self.stop_processing_metrics()
             else:
                 await self.push_frame(
@@ -206,4 +208,4 @@ class DeepgramSTTService(STTService):
         elif isinstance(frame, UserStoppedSpeakingFrame):
             # https://developers.deepgram.com/docs/finalize
             await self._connection.finalize()
-            logger.trace(f"Triggered finalize event on: {frame.name=}, {direction=}")
+            self.logger.trace(f"Triggered finalize event on: {frame.name=}, {direction=}")

@@ -3,7 +3,7 @@ requires = ["setuptools>=64", "setuptools_scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "pipecat-ai"
+name = "dv-pipecat-ai"
 dynamic = ["version"]
 description = "An open source framework for voice (and multimodal) assistants"
 license = { text = "BSD 2-Clause License" }
@@ -117,7 +117,7 @@ select = [
 ]
 # We ignore D107 because class docstrings already document __init__ parameters
 # and our Sphinx configuration uses napoleon_include_init_with_doc=True
-ignore = ["D107"]
+ignore = ["D101", "D103", "D102", "D107"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
