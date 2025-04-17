@@ -9,12 +9,12 @@ from fastapi import HTTPException
 from loguru import logger
 from num_to_words import num_to_word as num2words
 
-from pipecat.services.ai_services import TTSService
-from pipecat.services.azure import AzureTTSService
-from pipecat.services.cartesia import CartesiaHttpTTSService, CartesiaTTSService
-from pipecat.services.deepgram import DeepgramTTSService
-from pipecat.services.elevenlabs import ElevenLabsTTSService
-from pipecat.services.google import GoogleTTSService
+from pipecat.services.azure.tts import AzureTTSService
+from pipecat.services.cartesia.tts import CartesiaHttpTTSService, CartesiaTTSService
+from pipecat.services.deepgram.tts import DeepgramTTSService
+from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
+from pipecat.services.google.tts import GoogleTTSService
+from pipecat.services.tts_service import TTSService
 from pipecat.transcriptions.language import Language
 
 

@@ -7,9 +7,22 @@ from fastapi import HTTPException
 from loguru import logger
 from openai.types.chat import ChatCompletionToolParam
 
+from pipecat.adapters.schemas.function_schema import FunctionSchema
+from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.audio.vad.vad_analyzer import VADParams
 
 from .response_handler import response_formatters
+
+# Convert JSON tools to FunctionSchema objects for registration
+
+
+def tool_json_to_function_schema(tool_json):
+    return FunctionSchema(
+        name=tool_json["name"],
+        description=tool_json.get("description", ""),
+        properties=tool_json["parameters"].get("properties", {}),
+        required=tool_json["parameters"].get("required", []),
+    )
 
 
 def validate_vad_input(vad_input):  # noqa: D417

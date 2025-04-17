@@ -1,12 +1,10 @@
 from deepgram import LiveOptions  # noqa: D100
 from env_config import api_config
 
-from pipecat.services.azure import AzureSTTService
-from pipecat.services.deepgram import DeepgramSTTService
-from pipecat.services.gladia import GladiaSTTService
-from pipecat.services.google import (
-    GoogleSTTService,
-)
+from pipecat.services.azure.stt import AzureSTTService
+from pipecat.services.deepgram.stt import DeepgramSTTService
+from pipecat.services.gladia.stt import GladiaSTTService
+from pipecat.services.google.stt import GoogleSTTService
 from pipecat.transcriptions.language import Language
 
 

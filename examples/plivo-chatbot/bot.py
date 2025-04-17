@@ -21,6 +21,7 @@ from utils.generic_functions.cleanup import cleanup_connection
 from utils.generic_functions.common import (
     convert_tools_for_llm_provider,
     get_vad_params,
+    tool_json_to_function_schema,
 )
 from utils.generic_functions.response_handler import response_formatters
 from utils.llm import initialize_llm_service
@@ -39,6 +40,11 @@ from utils.stt import initialize_stt_service
 from utils.tools import base_tools, rag_tool
 from utils.transcript import TranscriptHandler, save_audio_to_file
 from utils.tts import format_tts_text, initialize_tts_service
+
+from pipecat.adapters.schemas.tools_schema import ToolsSchema
+
+# from pipecat.transcriptions.language import Language # Moved to switch_language.py
+from pipecat.audio.vad.silero import SileroVADAnalyzer
 
 # First-Party Imports
 from pipecat.frames.frames import (
@@ -63,9 +69,6 @@ from pipecat.transports.network.fastapi_websocket import (
     FastAPIWebsocketParams,
     FastAPIWebsocketTransport,
 )
-
-# from pipecat.transcriptions.language import Language # Moved to switch_language.py
-from pipecat.vad.silero import SileroVADAnalyzer
 
 # Initialize Environment Variables
 load_dotenv(override=True)
@@ -230,7 +233,21 @@ async def run_bot(
     # In the run_bot function, before defining end_call_function
     task_references = []
 
-    # Register the end_call function
+    # Build the list of all tools as FunctionSchema
+    all_tools = list(base_tools)
+    if call_config and call_config.get("use_rag", False):
+        all_tools.append(rag_tool)
+    if call_config and call_config.get("tools"):
+        for tool in call_config["tools"]:
+            if tool["name"] != "end_call":
+                all_tools.append(tool)
+    if "switch_language" in prompt:
+        all_tools.append(switch_language_tool)
+
+    function_schemas = [tool_json_to_function_schema(tool) for tool in all_tools]
+    tools_schema = ToolsSchema(standard_tools=function_schemas)
+
+    # Register function handlers (keep as before, but registration is now decoupled from tool JSON)
     llm.register_function(
         "end_call",
         lambda fn, tool_call_id, args, llm, context, result_callback: end_call_function(
@@ -254,7 +271,6 @@ async def run_bot(
             None,
         ),
     )
-
     if call_config and call_config.get("use_rag", False):
         llm.register_function(
             "query_knowledge_base",
@@ -272,11 +288,7 @@ async def run_bot(
                 bot_logger,
             ),
         )
-        base_tools.append(rag_tool)
-
-    # Add the switch_language tool
     if "switch_language" in prompt:
-        base_tools.append(switch_language_tool)
         llm.register_function(
             "switch_language",
             lambda fn,
@@ -294,10 +306,9 @@ async def run_bot(
                 bot_logger,
             ),
         )
-
     if call_config and call_config.get("tools"):
-        for tool in call_config.get("tools"):
-            if tool["name"] != "end_call":  # Avoid duplicate registration
+        for tool in call_config["tools"]:
+            if tool["name"] != "end_call":
                 llm.register_function(
                     tool["name"],
                     lambda fn,
@@ -321,10 +332,8 @@ async def run_bot(
                     ),
                 )
 
-                base_tools.append(tool)
-
-    # Convert to provider-specific format
-    tools = convert_tools_for_llm_provider(base_tools, llm_provider)
+    # Convert tools to provider-specific format using ToolsSchema (not JSON list)
+    # tools = convert_tools_for_llm_provider(function_schemas, llm_provider)
 
     stt = initialize_stt_service(
         stt_provider=stt_provider,
@@ -363,7 +372,7 @@ async def run_bot(
     #     context = OpenAILLMContext(messages, tools)
     #     context = GoogleLLMContext.upgrade_to_google(context)
     # else:
-    context = OpenAILLMContext(messages, tools)
+    context = OpenAILLMContext(messages, tools_schema)
 
     # Add call_id and stream_id to context for end_call function
     context.call_id = call_id
