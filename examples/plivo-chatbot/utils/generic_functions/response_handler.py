@@ -77,7 +77,7 @@ async def practo_slots_formatter(response_data, args):
         ].drop_duplicates()
 
         llm_df["consultation_fee"] = amount
-        print(llm_df.to_markdown(index=False))
+        logger.debug(llm_df.to_markdown(index=False))
         return llm_df.to_markdown(index=False)
     else:
         return "No slots available"
