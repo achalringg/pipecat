@@ -69,9 +69,12 @@ async def practo_slots_formatter(response_data, args):
     if filtered_df.shape[0] > 0:
         date_filter = sorted(filtered_df.datestamp.unique())[:3]
         filtered_df = filtered_df[filtered_df.datestamp.isin(date_filter)]
-        filtered_df["hour"] = filtered_df["ts"].astype("datetime64[ns]").dt.hour.astype(str) + ":00"
-        filtered_df.drop(columns=["ts", "datestamp"], inplace=True)
-        llm_df = filtered_df[["date", "hour", "day", "weekDay", "relDay"]].drop_duplicates()
+        filtered_df["hour"] = filtered_df["ts"].astype("datetime64[ns]").dt.hour.astype(str)
+        filtered_df["exact_time"] = filtered_df["ts"].astype("datetime64[ns]").dt.time.astype(str)
+        filtered_df.drop(columns=["ts"], inplace=True)
+        llm_df = filtered_df[
+            ["date", "hour", "exact_time", "day", "weekDay", "relDay"]
+        ].drop_duplicates()
 
         llm_df["consultation_fee"] = amount
         print(llm_df.to_markdown(index=False))
