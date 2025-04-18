@@ -25,6 +25,8 @@ from utils.generic_functions.common import (
 )
 from utils.generic_functions.response_handler import response_formatters
 from utils.llm import initialize_llm_service
+from utils.llm_functions.call_transfer import call_transfer_handler, call_transfer_tool
+from utils.llm_functions.dtmf_output import dtmf_output_handler, dtmf_output_tool  # Import DTMF
 from utils.llm_functions.end_call_handler import end_call_function
 from utils.llm_functions.generic_function import generic_function_handler
 from utils.llm_functions.query_kb import query_knowledge_base
@@ -233,107 +235,74 @@ async def run_bot(
     # In the run_bot function, before defining end_call_function
     task_references = []
 
-    # Build the list of all tools as FunctionSchema
-    all_tools = list(base_tools)
+    # --- Expert Tool Registration and Appending ---
+    # Build a list of (tool_dict, tool_name, handler_func or None) tuples
+    tool_candidates = []
+    dedup_names = set()
+
+    # Base tool(s)
+    for t in base_tools:
+        tool_candidates.append((t, t["name"], "end_call" if t["name"] == "end_call" else None))
+        dedup_names.add(t["name"])
+
+    # RAG tool
     if call_config and call_config.get("use_rag", False):
-        all_tools.append(rag_tool)
+        tool_candidates.append((rag_tool, rag_tool["name"], "query_knowledge_base"))
+        dedup_names.add(rag_tool["name"])
+
+    # Switch language tool
+    if "switch_language" in prompt:
+        tool_candidates.append((switch_language_tool, switch_language_tool["name"], "switch_language"))
+        dedup_names.add(switch_language_tool["name"])
+
+    # Call transfer tool
+    if "call_transfer" in prompt:
+        tool_candidates.append((call_transfer_tool, call_transfer_tool["name"], "call_transfer"))
+        dedup_names.add(call_transfer_tool["name"])
+
+    # DTMF output tool
+    if "dtmf_output" in prompt:
+        tool_candidates.append((dtmf_output_tool, dtmf_output_tool["name"], "dtmf_output"))
+        dedup_names.add(dtmf_output_tool["name"])
+
+    # Custom tools from call_config
     if call_config and call_config.get("tools"):
         for tool in call_config["tools"]:
-            if tool["name"] != "end_call":
-                all_tools.append(tool)
-    if "switch_language" in prompt:
-        all_tools.append(switch_language_tool)
+            if tool["name"] not in dedup_names:
+                tool_candidates.append((tool, tool["name"], "generic_function"))
+                dedup_names.add(tool["name"])
+
+    # Handler mapping
+    handler_map = {
+        "end_call": lambda fn, tool_call_id, args, llm, context, result_callback: end_call_function(
+            fn, tool_call_id, args, llm, telephony_provider, call_id, stream_id, websocket_client, callback_call_id, context_aggregator, transcript_handler, task, task_references, bot_speaking_frame_monitor, final_message_done_event, function_call_monitor, bot_logger, None
+        ),
+        "query_knowledge_base": lambda fn, tool_call_id, args, llm, context, result_callback: query_knowledge_base(
+            fn, tool_call_id, args, tts, pre_query_phrases, kb_name_to_id_map, weaviate_client, collection_name, result_callback, function_call_monitor, bot_logger
+        ),
+        "switch_language": lambda fn, tool_call_id, args, llm_svc, context, result_callback: switch_language_handler(
+            fn, tool_call_id, args, llm_svc, context, result_callback, bot_logger
+        ),
+        "call_transfer": lambda fn, tool_call_id, args, llm_svc, context, result_callback: call_transfer_handler(
+            fn, tool_call_id, args, context, result_callback, telephony_provider, call_id, bot_logger
+        ),
+        "dtmf_output": lambda fn, tool_call_id, args, llm_svc, context, result_callback: dtmf_output_handler(
+            fn, tool_call_id, args, context, result_callback, telephony_provider, call_id, bot_logger
+        ),
+        "generic_function": lambda fn, tool_call_id, args, llm, context, result_callback: generic_function_handler(
+            fn, tool_call_id, args, llm, call_config, tts, pre_query_phrases, result_callback, cache, response_formatters, function_call_monitor, bot_logger
+        ),
+    }
+
+    # Final tool list and registration
+    all_tools = []
+    for tool_dict, tool_name, handler_key in tool_candidates:
+        all_tools.append(tool_dict)
+        if handler_key:
+            llm.register_function(tool_name, handler_map[handler_key])
 
     function_schemas = [tool_json_to_function_schema(tool) for tool in all_tools]
     tools_schema = ToolsSchema(standard_tools=function_schemas)
-
-    # Register function handlers (keep as before, but registration is now decoupled from tool JSON)
-    llm.register_function(
-        "end_call",
-        lambda fn, tool_call_id, args, llm, context, result_callback: end_call_function(
-            fn,
-            tool_call_id,
-            args,
-            llm,
-            telephony_provider,
-            call_id,
-            stream_id,
-            websocket_client,
-            callback_call_id,
-            context_aggregator,
-            transcript_handler,
-            task,
-            task_references,
-            bot_speaking_frame_monitor,
-            final_message_done_event,
-            function_call_monitor,
-            bot_logger,
-            None,
-        ),
-    )
-    if call_config and call_config.get("use_rag", False):
-        llm.register_function(
-            "query_knowledge_base",
-            lambda fn, tool_call_id, args, llm, context, result_callback: query_knowledge_base(
-                fn,
-                tool_call_id,
-                args,
-                tts,
-                pre_query_phrases,
-                kb_name_to_id_map,
-                weaviate_client,
-                collection_name,
-                result_callback,
-                function_call_monitor,
-                bot_logger,
-            ),
-        )
-    if "switch_language" in prompt:
-        llm.register_function(
-            "switch_language",
-            lambda fn,
-            tool_call_id,
-            args,
-            llm_svc,
-            context,
-            result_callback: switch_language_handler(
-                fn,
-                tool_call_id,
-                args,
-                llm_svc,
-                context,
-                result_callback,
-                bot_logger,
-            ),
-        )
-    if call_config and call_config.get("tools"):
-        for tool in call_config["tools"]:
-            if tool["name"] != "end_call":
-                llm.register_function(
-                    tool["name"],
-                    lambda fn,
-                    tool_call_id,
-                    args,
-                    llm,
-                    context,
-                    result_callback: generic_function_handler(
-                        fn,
-                        tool_call_id,
-                        args,
-                        llm,
-                        call_config,
-                        tts,
-                        pre_query_phrases,
-                        result_callback,
-                        cache,
-                        response_formatters,
-                        function_call_monitor,
-                        bot_logger,
-                    ),
-                )
-
-    # Convert tools to provider-specific format using ToolsSchema (not JSON list)
-    # tools = convert_tools_for_llm_provider(function_schemas, llm_provider)
 
     stt = initialize_stt_service(
         stt_provider=stt_provider,

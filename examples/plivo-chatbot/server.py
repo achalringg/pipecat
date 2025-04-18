@@ -1,7 +1,7 @@
 import asyncio
 import json
 import os
-import re
+import re  # Import re for regex matching
 import time  # Import time for sleep
 import traceback
 import urllib.parse
@@ -440,6 +440,34 @@ async def ring_call(request: Request):
             "Exception occurred in updating status call back in ring_call", call_id=callback_call_id
         )
     return PlainTextResponse("", status_code=200)
+
+
+@router.get("/plivo/transfer_xml")
+async def plivo_transfer_xml(target: str = Query(...)):
+    """
+    Generates Plivo XML to dial a number or SIP endpoint for call transfer.
+    """
+    logger.info(f"Generating transfer XML for target: {target}")
+    # Basic check for SIP URI format (adjust regex as needed)
+    if re.match(r"^sip:.*@.*", target):
+        xml_content = f"""
+<Response>
+    <Dial>
+        <Sip>{target}</Sip>
+    </Dial>
+</Response>
+"""
+    else:
+        # Assume it's a PSTN number
+        xml_content = f"""
+<Response>
+    <Dial>
+        <Number>{target}</Number>
+    </Dial>
+</Response>
+"""
+    logger.debug(f"Generated XML: {xml_content}")
+    return HTMLResponse(xml_content.strip(), media_type="application/xml")
 
 
 @router.websocket("/ws")

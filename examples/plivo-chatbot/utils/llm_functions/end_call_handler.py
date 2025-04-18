@@ -13,23 +13,7 @@ from pipecat.frames.frames import (
 
 from ..api_calls import update_webcall_status
 from ..generic_functions.cleanup import cleanup_connection
-
-
-def create_plivo_auth_headers(call_id, stream_id):
-    auth_id = api_config.PLIVO_AUTH_ID
-    auth_token = api_config.PLIVO_AUTH_TOKEN
-
-    # Create the Basic Auth token
-    auth_string = f"{auth_id}:{auth_token}"
-    auth_bytes = auth_string.encode("ascii")
-    base64_bytes = base64.b64encode(auth_bytes)
-    base64_auth = base64_bytes.decode("ascii")
-    plivo_url = f"https://api.plivo.com/v1/Account/{auth_id}/Call/{call_id}/Stream/{stream_id}/"
-    headers = {
-        "Authorization": f"Basic {base64_auth}",
-        "Content-Type": "application/json",
-    }
-    return plivo_url, headers
+from ..plivo_utils import create_plivo_basic_auth_header  # Import the utility function
 
 
 async def end_call(
@@ -49,13 +33,22 @@ async def end_call(
 ):
     try:
         if provider == "plivo":
+            # Construct the specific URL for ending the stream
+            auth_id = api_config.PLIVO_AUTH_ID
+            plivo_url = "https://api.plivo.com/v1/Account/{}/Call/{}/Stream/{}/".format(
+                auth_id, call_id, stream_id
+            )
+
+            # Get headers from the utility function
+            headers = create_plivo_basic_auth_header()
             async with aiohttp.ClientSession() as session:
-                plivo_url, headers = create_plivo_auth_headers(call_id, stream_id)
                 logger.debug(
-                    f"Making call to Plivo URL to end call:{plivo_url}", call_id=callback_call_id
+                    "Making DELETE call to Plivo URL to end stream: {}".format(plivo_url),
+                    call_id=callback_call_id,
                 )
 
                 async with session.delete(plivo_url, headers=headers) as response:
+                    # Plivo returns 204 No Content on successful stream deletion
                     if response.status == 204:
                         logger.info(
                             "Successfully informed Plivo to end the call.", call_id=callback_call_id
@@ -63,7 +56,7 @@ async def end_call(
                         return True
                     else:
                         logger.error(
-                            f"Failed to end the call with Plivo. Status: {response.status}",
+                            "Failed to end the call with Plivo. Status: {}".format(response.status),
                             call_id=callback_call_id,
                         )
                         return False
