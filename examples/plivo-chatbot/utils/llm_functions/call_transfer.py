@@ -44,9 +44,7 @@ async def call_transfer_handler(
     if not target:
         error_message = "Missing required parameter: target"
         bot_logger.error(error_message)
-        await result_callback(
-            tool_call_id, {"status": "error", "message": "Target number not present."}
-        )
+        await result_callback({"status": "error", "message": "Target number not present."})
         return
 
     if telephony_provider == "plivo":
@@ -60,7 +58,6 @@ async def call_transfer_handler(
                 error_message = "Plivo credentials or NGROK URL not configured in api_config."
                 bot_logger.error(error_message)
                 await result_callback(
-                    tool_call_id,
                     {"status": "error", "message": "Unable to transfer call currently."},
                 )
                 return
@@ -98,32 +95,26 @@ async def call_transfer_handler(
                         )
 
                         await result_callback(
-                            tool_call_id,
                             {"status": "success", "message": "Call transfer initiated."},
                         )
                     else:
                         error_message = f"Plivo transfer API call failed (Status: {response.status}). Response: {response_text}"
                         bot_logger.error(error_message)
-                        await result_callback(
-                            tool_call_id, {"status": "error", "message": error_message}
-                        )
+                        await result_callback({"status": "error", "message": error_message})
 
         except Exception as e:
             bot_logger.exception(e)
-            await result_callback(
-                tool_call_id, {"status": "error", "message": "Unable to transfer call."}
-            )
+            await result_callback({"status": "error", "message": "Unable to transfer call."})
 
     elif telephony_provider == "exotel":
         # Placeholder for Exotel implementation
         message = "Call transfer for Exotel is not yet implemented."
         bot_logger.warning(message)
-        await result_callback(tool_call_id, {"status": "skipped", "message": message})
+        await result_callback({"status": "skipped", "message": message})
         pass  # Do nothing for Exotel for now
     else:
         message = f"Call transfer not supported for telephony provider: {telephony_provider}"
         bot_logger.warning(message)
         await result_callback(
-            tool_call_id,
             {"status": "skipped", "message": "Call Transfer failed due to technical issues."},
         )

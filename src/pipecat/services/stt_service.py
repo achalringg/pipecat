@@ -68,7 +68,7 @@ class STTService(AIService):
     async def start(self, frame: StartFrame):
         await super().start(frame)
         self._sample_rate = self._init_sample_rate or frame.audio_in_sample_rate
-        if hasattr(frame, 'metadata') and "voicemail_detect" in frame.metadata:
+        if hasattr(frame, "metadata") and "voicemail_detect" in frame.metadata:
             self._voicemail_detect = frame.metadata["voicemail_detect"]
 
     async def _update_settings(self, settings: Mapping[str, Any]):
@@ -91,7 +91,7 @@ class STTService(AIService):
         if self._muted and ((not self._voicemail_detect) or self._first_speech_handled):
             return
         await self.process_generator(self.run_stt(frame.audio))
-        if hasattr(self, '_audio_passthrough') and self._audio_passthrough:
+        if hasattr(self, "_audio_passthrough") and self._audio_passthrough:
             await self.push_frame(frame, direction)
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
@@ -111,7 +111,7 @@ class STTService(AIService):
             self._muted = frame.mute
             self.logger.debug(f"STT service {'muted' if frame.mute else 'unmuted'}")
             await self.push_frame(frame, direction)
-        elif hasattr(frame, 'BotStoppedSpeakingFrame'):
+        elif hasattr(frame, "BotStoppedSpeakingFrame"):
             if not self._first_speech_handled:
                 self._first_speech_handled = True
             await self.push_frame(frame, direction)
