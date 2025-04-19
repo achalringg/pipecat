@@ -43,9 +43,7 @@ async def dtmf_output_handler(
         error_message = "Missing required parameter: digits"
         bot_logger.error(error_message)
         # Use a more generic message for the callback
-        await result_callback(
-            tool_call_id, {"status": "error", "message": "DTMF digits not provided."}
-        )
+        await result_callback({"status": "error", "message": "DTMF digits not provided."})
         return
 
     # Basic validation for allowed DTMF characters (optional but recommended)
@@ -56,9 +54,7 @@ async def dtmf_output_handler(
         )
         bot_logger.error(error_message)
         # Use a more generic message for the callback
-        await result_callback(
-            tool_call_id, {"status": "error", "message": "Invalid DTMF digits provided."}
-        )
+        await result_callback({"status": "error", "message": "Invalid DTMF digits provided."})
         return
 
     if telephony_provider == "plivo":
@@ -72,7 +68,6 @@ async def dtmf_output_handler(
                 bot_logger.error(error_message)
                 # Use generic callback message like in call_transfer
                 await result_callback(
-                    tool_call_id,
                     {"status": "error", "message": "DTMF failed due to configuration issue."},
                 )
                 return
@@ -90,7 +85,6 @@ async def dtmf_output_handler(
                 bot_logger.error(error_message)
                 # Use a more generic message for the callback
                 await result_callback(
-                    tool_call_id,
                     {"status": "error", "message": "DTMF failed due to configuration issue."},
                 )
                 return
@@ -106,7 +100,6 @@ async def dtmf_output_handler(
                             f"Plivo DTMF API call successful (Status: {response.status}). Response: {response_text}"
                         )
                         await result_callback(
-                            tool_call_id,
                             {"status": "success", "message": "DTMF digits sent."},
                         )
                     else:
@@ -114,7 +107,6 @@ async def dtmf_output_handler(
                         bot_logger.error(error_message)
                         await result_callback(
                             # Keep specific error message here for Plivo API failure
-                            tool_call_id,
                             {"status": "error", "message": error_message},
                         )
 
@@ -122,20 +114,18 @@ async def dtmf_output_handler(
             # Use logger.exception for automatic traceback logging
             bot_logger.exception(f"Error sending Plivo DTMF: {e}")
             # Use a more generic message for the callback
-            await result_callback(
-                tool_call_id, {"status": "error", "message": "Unable to send DTMF tones."}
-            )
+            await result_callback({"status": "error", "message": "Unable to send DTMF tones."})
 
     elif telephony_provider == "exotel":
         # Placeholder for Exotel implementation
         message = "DTMF output for Exotel is not yet implemented."
         bot_logger.warning(message)
-        await result_callback(tool_call_id, {"status": "skipped", "message": message})
+        await result_callback({"status": "skipped", "message": message})
         pass
     else:
         message = f"DTMF output not supported for telephony provider: {telephony_provider}"
         bot_logger.warning(message)
         # Use a more generic message for the callback
         await result_callback(
-            tool_call_id, {"status": "skipped", "message": "DTMF failed due to technical issues."}
+            {"status": "skipped", "message": "DTMF failed due to technical issues."}
         )
