@@ -7,6 +7,7 @@ and data transformation.
 
 import pandas as pd
 from loguru import logger
+from num_to_words import num_to_word as num2words
 
 # Dictionary to store all registered response formatters
 response_formatters = {}
@@ -25,6 +26,9 @@ def register_response_formatter(name):
 # Example response formatter
 @register_response_formatter("practo_slots_formatter")
 async def practo_slots_formatter(response_data, args):
+    def _num_to_word(num):
+        return num2words(num, lang="en")
+
     """Process order details response."""
     logger.debug(
         f"Processing order details response for doctor: {args.get('doctor_id', 'unknown')}"
@@ -69,12 +73,42 @@ async def practo_slots_formatter(response_data, args):
     if filtered_df.shape[0] > 0:
         date_filter = sorted(filtered_df.datestamp.unique())[:3]
         filtered_df = filtered_df[filtered_df.datestamp.isin(date_filter)]
-        filtered_df["hour"] = filtered_df["ts"].astype("datetime64[ns]").dt.hour.astype(str) + ":00"
-        filtered_df.drop(columns=["ts", "datestamp"], inplace=True)
-        llm_df = filtered_df[["date", "hour", "day", "weekDay", "relDay"]].drop_duplicates()
 
+        filtered_df["hour"] = (
+            filtered_df["ts"]
+            .astype("datetime64[ns]")
+            .dt.hour.apply(lambda x: x - 12 if x > 12 else x)
+            .astype(str)
+        )
+        filtered_df["hour"] = filtered_df.hour.apply(_num_to_word)
+
+        filtered_df["minutes"] = filtered_df["ts"].astype("datetime64[ns]").dt.minute.astype(str)
+        filtered_df["minutes"] = filtered_df.minutes.apply(
+            lambda x: "" if x == "0" else _num_to_word(x)
+        )
+
+        filtered_df["prefix"] = (
+            filtered_df["ts"]
+            .astype("datetime64[ns]")
+            .dt.hour.apply(lambda x: "pm" if x >= 12 else "am")
+            .astype(str)
+        )
+        filtered_df["prefix"] = filtered_df.apply(
+            lambda x: ("evening" if x["prefix"] == "pm" else "morning")
+            if x["hour"] not in ("one", "two", "three", "twelve")
+            else "",
+            axis=1,
+        )
+
+        filtered_df["available_slot"] = (
+            filtered_df["prefix"] + " " + filtered_df["hour"] + " " + filtered_df["minutes"]
+        )
+        filtered_df.drop(columns=["ts"], inplace=True)
+        llm_df = filtered_df[
+            ["date", "available_slot", "day", "weekDay", "relDay"]
+        ].drop_duplicates()
         llm_df["consultation_fee"] = amount
-        print(llm_df.to_markdown(index=False))
+        logger.debug(llm_df.to_markdown(index=False))
         return llm_df.to_markdown(index=False)
     else:
         return "No slots available"
