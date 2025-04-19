@@ -82,10 +82,10 @@ async def practo_slots_formatter(response_data, args):
         )
         filtered_df["hour"] = filtered_df.hour.apply(_num_to_word)
 
-        filtered_df["minutes"] = filtered_df["ts"].astype("datetime64[ns]").dt.minute.astype(str)
-        filtered_df["minutes"] = filtered_df.minutes.apply(
-            lambda x: "" if x == "0" else _num_to_word(x)
-        )
+        # filtered_df["minutes"] = filtered_df["ts"].astype("datetime64[ns]").dt.minute.astype(str)
+        # filtered_df["minutes"] = filtered_df.minutes.apply(
+        #     lambda x: "" if x == "0" else _num_to_word(x)
+        # )
 
         filtered_df["prefix"] = (
             filtered_df["ts"]
@@ -100,9 +100,7 @@ async def practo_slots_formatter(response_data, args):
             axis=1,
         )
 
-        filtered_df["available_slot"] = (
-            filtered_df["prefix"] + " " + filtered_df["hour"] + " " + filtered_df["minutes"]
-        )
+        filtered_df["available_slot"] = filtered_df["prefix"] + " " + filtered_df["hour"]
         filtered_df.drop(columns=["ts"], inplace=True)
         llm_df = filtered_df[
             ["date", "available_slot", "day", "weekDay", "relDay"]
