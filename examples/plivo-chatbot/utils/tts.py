@@ -61,9 +61,9 @@ def initialize_tts_service(
         # Initialize AzureTTSService with primary and additional languages
         # Note: We pass the primary language enum and voice directly.
         # Create InputParams specifically for non-language SSML settings like rate.
-        input_params = AzureTTSService.InputParams(
-            rate=kwargs.get("voice_config", {}).get("speed", "1.25")
-        )  # Re-added default rate
+        speed_config = kwargs.get("voice_config", {}).get("speed")
+        azure_speed = str(speed_config) if speed_config is not None else "1.25"
+        input_params = AzureTTSService.InputParams(rate=azure_speed)
         tts = AzureTTSService(
             api_key=kwargs.get("azure_api_key"),
             region=kwargs.get("azure_region"),
@@ -76,7 +76,19 @@ def initialize_tts_service(
         )
     elif tts_provider == "elevenlabs":
         tts_model = kwargs.get("tts_model", "eleven_turbo_v2_5")
-        input_params = ElevenLabsTTSService.InputParams(language=Language(language))
+        speed_config = kwargs.get("voice_config", {}).get("speed")
+        elevenlabs_speed = 1.0  # Default float value
+        if speed_config is not None:
+            try:
+                elevenlabs_speed = float(speed_config)
+            except ValueError:
+                logger.warning(
+                    f"Invalid speed value '{speed_config}' for ElevenLabs, using default {elevenlabs_speed}."
+                )
+
+        input_params = ElevenLabsTTSService.InputParams(
+            language=Language(language), speed=elevenlabs_speed
+        )
         tts = ElevenLabsTTSService(
             api_key=kwargs.get("elevenlabs_api_key"),
             voice_id=voice,
@@ -86,9 +98,9 @@ def initialize_tts_service(
             text_formatter=text_formatter,
         )
     elif tts_provider == "google":
-        input_params = GoogleTTSService.InputParams(
-            language=Language(language), rate=kwargs.get("voice_config", {}).get("speed", "1.25")
-        )
+        speed_config = kwargs.get("voice_config", {}).get("speed")
+        google_speed = str(speed_config) if speed_config is not None else "1.25"
+        input_params = GoogleTTSService.InputParams(language=Language(language), rate=google_speed)
         tts = GoogleTTSService(
             credentials_path=kwargs.get("google_credentials_path"),
             voice_id=voice,
@@ -102,8 +114,10 @@ def initialize_tts_service(
             text_formatter=text_formatter,
         )
     elif tts_provider == "cartesia":
+        speed_config = kwargs.get("voice_config", {}).get("speed")
+        cartesia_speed = str(speed_config) if speed_config is not None else "1.0"
         input_params = CartesiaTTSService.InputParams(
-            language=Language(language), speed=kwargs.get("voice_config", {}).get("speed", "1.0")
+            language=Language(language), speed=cartesia_speed
         )
         tts_model = kwargs.get("tts_model", "sonic")
         if language == "hi":
