@@ -5,7 +5,7 @@
 #
 
 import asyncio
-from typing import AsyncGenerator, Optional
+from typing import AsyncGenerator, List, Optional  # Add List
 
 from loguru import logger
 
@@ -23,6 +23,7 @@ from pipecat.utils.time import time_now_iso8601
 
 try:
     from azure.cognitiveservices.speech import (
+        PhraseListGrammar,  # Import PhraseListGrammar here
         PropertyId,
         ResultReason,
         SpeechConfig,
@@ -51,6 +52,7 @@ class AzureSTTService(STTService):
         **kwargs,
     ):
         super().__init__(sample_rate=sample_rate, **kwargs)
+        self._vocab: Optional[List[str]] = kwargs.pop("vocab", None)  # Get vocab from kwargs
 
         self._speech_config = SpeechConfig(
             subscription=api_key,
@@ -117,6 +119,9 @@ class AzureSTTService(STTService):
                 speech_config=self._speech_config, audio_config=audio_config
             )
 
+        # Apply phrase list if vocab is provided
+        self._apply_phrase_list(self._speech_recognizer)
+
         # Attach event handler for recognized speech
         self._speech_recognizer.recognized.connect(self._on_handle_recognized)
         self._speech_recognizer.start_continuous_recognition_async()
@@ -150,6 +155,18 @@ class AzureSTTService(STTService):
             frame = TranscriptionFrame(event.result.text, "", time_now_iso8601())
             # Push transcription frame to the event loop for further processing
             asyncio.run_coroutine_threadsafe(self.push_frame(frame), self.get_event_loop())
+
+    def _apply_phrase_list(self, recognizer: SpeechRecognizer):
+        """Applies the configured vocabulary as a phrase list to the recognizer."""
+        if self._vocab and recognizer:
+            try:
+                phrase_list_grammar = PhraseListGrammar.from_recognizer(recognizer)
+                for phrase in self._vocab:
+                    if isinstance(phrase, str) and phrase.strip():
+                        phrase_list_grammar.addPhrase(phrase.strip())
+                self.logger.info(f"Applied phrase list to Azure STT: {self._vocab}")
+            except Exception as e:
+                self.logger.error(f"Failed to apply phrase list grammar: {e}")
 
     async def set_language(self, language: Language):
         """Updates the primary recognition language for Azure STT service."""
@@ -199,6 +216,10 @@ class AzureSTTService(STTService):
         self._speech_recognizer.session_stopped.connect(
             lambda evt: self.logger.info("Azure STT session stopped")
         )
+
+        # Re-apply phrase list to the new recognizer
+        self._apply_phrase_list(self._speech_recognizer)
+
         # Reconnect events and restart recognition
         self._speech_recognizer.recognized.connect(self._on_handle_recognized)
         self._speech_recognizer.start_continuous_recognition_async()

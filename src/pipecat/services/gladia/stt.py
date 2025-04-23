@@ -7,7 +7,7 @@
 import base64
 import json
 import warnings
-from typing import Any, AsyncGenerator, Dict, Optional
+from typing import Any, AsyncGenerator, Dict, List, Optional  # Add List
 
 import aiohttp
 from loguru import logger
@@ -20,7 +20,13 @@ from pipecat.frames.frames import (
     StartFrame,
     TranscriptionFrame,
 )
-from pipecat.services.gladia.config import GladiaInputParams
+
+# Import nested config models
+from pipecat.services.gladia.config import (
+    CustomVocabularyConfig,
+    GladiaInputParams,
+    RealtimeProcessingConfig,
+)
 from pipecat.services.stt_service import STTService
 from pipecat.transcriptions.language import Language
 from pipecat.utils.time import time_now_iso8601
@@ -207,6 +213,7 @@ class GladiaSTTService(STTService):
             **kwargs: Additional arguments passed to the STTService
         """
         super().__init__(sample_rate=sample_rate, **kwargs)
+        vocab: Optional[List[str]] = kwargs.pop("vocab", None)  # Get vocab from kwargs
 
         # Warn about deprecated language parameter if it's used
         if params.language is not None:
@@ -221,7 +228,24 @@ class GladiaSTTService(STTService):
         self._url = url
         self.set_model_name(model)
         self._confidence = confidence
-        self._params = params
+        self._params = params  # This is GladiaInputParams instance
+
+        # TODO: To be tested.
+        if vocab:
+            # Filter out any non-string or empty items
+            valid_vocab = [item for item in vocab if isinstance(item, str) and item.strip()]
+            if valid_vocab:
+                if self._params.realtime_processing is None:
+                    self._params.realtime_processing = RealtimeProcessingConfig()
+                if self._params.realtime_processing.custom_vocabulary_config is None:
+                    self._params.realtime_processing.custom_vocabulary_config = (
+                        CustomVocabularyConfig()
+                    )
+
+                self._params.realtime_processing.custom_vocabulary_config.vocabulary = valid_vocab
+                self._params.realtime_processing.custom_vocabulary = True  # Explicitly enable
+                self.logger.info(f"Set Gladia custom vocabulary: {valid_vocab}")
+
         self._websocket = None
         self._receive_task = None
 

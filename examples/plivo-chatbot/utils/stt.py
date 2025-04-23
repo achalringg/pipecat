@@ -5,7 +5,10 @@ from env_config import api_config
 
 from pipecat.services.azure.stt import AzureSTTService
 from pipecat.services.deepgram.stt import DeepgramSTTService
-from pipecat.services.gladia.stt import GladiaSTTService
+
+# Import Gladia config models needed
+from pipecat.services.gladia.config import GladiaInputParams, LanguageConfig
+from pipecat.services.gladia.stt import GladiaSTTService, language_to_gladia_language
 from pipecat.services.google.stt import GoogleSTTService
 from pipecat.transcriptions.language import Language
 
@@ -80,15 +83,17 @@ def initialize_stt_service(
             language=Language(language),
             # additional_languages=additional_langs,
             audio_passthrough=record_locally,
+            vocab=vocab,  # Pass vocab via kwargs
             # metrics=SentryMetrics(),
         )
     elif stt_provider == "gladia":
-        # Note: Gladia STT requires different handling (Vocabulary Bias) - see notes below.
-        params = GladiaSTTService.InputParams(language=Language(language))
+        params = GladiaInputParams(language_config=LanguageConfig(languages=[Language(language)]))
+
         stt = GladiaSTTService(
             api_key=api_config.GLADIA_API_KEY,
-            params=params,
+            params=params,  # Pass the configured params object
             audio_passthrough=record_locally,
+            vocab=vocab,  # Pass vocab via kwargs
             # metrics=SentryMetrics(),
         )
 
