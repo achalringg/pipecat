@@ -134,6 +134,7 @@ async def run_bot(
     telephony_provider = "plivo"
     collection_name = api_config.WEAVIATE_COLLECTION_NAME
     kb_name_to_id_map = {}
+    vocab = []  # Default to empty list
     idle_timeout_warning = 5
     idle_timeout_end = 10
     pre_query_phrases = [
@@ -204,6 +205,7 @@ async def run_bot(
         advanced_vad = call_config.get("advanced_vad", advanced_vad)
         telephony_provider = call_config.get("telephony_provider", telephony_provider)
         vad_input = call_config.get("vad_input")
+        vocab = call_config.get("vocab", [])  # Get vocab list, default to empty if not present
 
     # Create the final_message_done_event for synchronization
     final_message_done_event = asyncio.Event()
@@ -252,7 +254,9 @@ async def run_bot(
 
     # Switch language tool
     if "switch_language" in prompt:
-        tool_candidates.append((switch_language_tool, switch_language_tool["name"], "switch_language"))
+        tool_candidates.append(
+            (switch_language_tool, switch_language_tool["name"], "switch_language")
+        )
         dedup_names.add(switch_language_tool["name"])
 
     # Call transfer tool
@@ -275,22 +279,99 @@ async def run_bot(
     # Handler mapping
     handler_map = {
         "end_call": lambda fn, tool_call_id, args, llm, context, result_callback: end_call_function(
-            fn, tool_call_id, args, llm, telephony_provider, call_id, stream_id, websocket_client, callback_call_id, context_aggregator, transcript_handler, task, task_references, bot_speaking_frame_monitor, final_message_done_event, function_call_monitor, bot_logger, None
+            fn,
+            tool_call_id,
+            args,
+            llm,
+            telephony_provider,
+            call_id,
+            stream_id,
+            websocket_client,
+            callback_call_id,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+            bot_speaking_frame_monitor,
+            final_message_done_event,
+            function_call_monitor,
+            bot_logger,
+            None,
         ),
-        "query_knowledge_base": lambda fn, tool_call_id, args, llm, context, result_callback: query_knowledge_base(
-            fn, tool_call_id, args, tts, pre_query_phrases, kb_name_to_id_map, weaviate_client, collection_name, result_callback, function_call_monitor, bot_logger
+        "query_knowledge_base": lambda fn,
+        tool_call_id,
+        args,
+        llm,
+        context,
+        result_callback: query_knowledge_base(
+            fn,
+            tool_call_id,
+            args,
+            tts,
+            pre_query_phrases,
+            kb_name_to_id_map,
+            weaviate_client,
+            collection_name,
+            result_callback,
+            function_call_monitor,
+            bot_logger,
         ),
-        "switch_language": lambda fn, tool_call_id, args, llm_svc, context, result_callback: switch_language_handler(
+        "switch_language": lambda fn,
+        tool_call_id,
+        args,
+        llm_svc,
+        context,
+        result_callback: switch_language_handler(
             fn, tool_call_id, args, llm_svc, context, result_callback, bot_logger
         ),
-        "call_transfer": lambda fn, tool_call_id, args, llm_svc, context, result_callback: call_transfer_handler(
-            fn, tool_call_id, args, context, result_callback, telephony_provider, call_id, bot_logger
+        "call_transfer": lambda fn,
+        tool_call_id,
+        args,
+        llm_svc,
+        context,
+        result_callback: call_transfer_handler(
+            fn,
+            tool_call_id,
+            args,
+            context,
+            result_callback,
+            telephony_provider,
+            call_id,
+            bot_logger,
         ),
-        "dtmf_output": lambda fn, tool_call_id, args, llm_svc, context, result_callback: dtmf_output_handler(
-            fn, tool_call_id, args, context, result_callback, telephony_provider, call_id, bot_logger
+        "dtmf_output": lambda fn,
+        tool_call_id,
+        args,
+        llm_svc,
+        context,
+        result_callback: dtmf_output_handler(
+            fn,
+            tool_call_id,
+            args,
+            context,
+            result_callback,
+            telephony_provider,
+            call_id,
+            bot_logger,
         ),
-        "generic_function": lambda fn, tool_call_id, args, llm, context, result_callback: generic_function_handler(
-            fn, tool_call_id, args, llm, call_config, tts, pre_query_phrases, result_callback, cache, response_formatters, function_call_monitor, bot_logger
+        "generic_function": lambda fn,
+        tool_call_id,
+        args,
+        llm,
+        context,
+        result_callback: generic_function_handler(
+            fn,
+            tool_call_id,
+            args,
+            llm,
+            call_config,
+            tts,
+            pre_query_phrases,
+            result_callback,
+            cache,
+            response_formatters,
+            function_call_monitor,
+            bot_logger,
         ),
     }
 
@@ -304,11 +385,13 @@ async def run_bot(
     function_schemas = [tool_json_to_function_schema(tool) for tool in all_tools]
     tools_schema = ToolsSchema(standard_tools=function_schemas)
 
+    # Pass the extracted vocab list to initialize_stt_service
     stt = initialize_stt_service(
         stt_provider=stt_provider,
         language=language,
         logger=bot_logger,
         record_locally=record_locally,
+        vocab=vocab,  # Pass the vocab list here
     )
 
     tts = initialize_tts_service(
