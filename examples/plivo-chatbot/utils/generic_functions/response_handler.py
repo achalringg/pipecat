@@ -186,7 +186,11 @@ async def cred_order_details_formatter(data, args):
         base_context = decision_tree[data["category"]][data["type"]]["context"]
         late_fee_context = decision_tree["late_fee_eligible"][
             str(data["late_fee_eligible"]).lower()
-        ][data["order_status"].lower()]
+        ]
+
+        if not isinstance(late_fee_context, str):
+            late_fee_context = late_fee_context[data["order_status"].lower()]
+
         cancellation_possible_context = decision_tree["cancellation_possible"][
             str(data["cancellation_possible"]).lower()
         ]
