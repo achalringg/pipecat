@@ -7,6 +7,7 @@ and data transformation.
 
 import json
 import re
+import traceback
 
 import pandas as pd
 from loguru import logger
@@ -181,36 +182,41 @@ async def cred_order_details_formatter(data, args):
         },
     }
 
-    base_context = decision_tree[data["category"]][data["type"]]["context"]
-    late_fee_context = decision_tree["late_fee_eligible"][str(data["late_fee_eligible"]).lower()][
-        data["order_status"].lower()
-    ]
-    cancellation_possible_context = decision_tree["cancellation_possible"][
-        str(data["cancellation_possible"]).lower()
-    ]
+    try:
+        base_context = decision_tree[data["category"]][data["type"]]["context"]
+        late_fee_context = decision_tree["late_fee_eligible"][
+            str(data["late_fee_eligible"]).lower()
+        ][data["order_status"].lower()]
+        cancellation_possible_context = decision_tree["cancellation_possible"][
+            str(data["cancellation_possible"]).lower()
+        ]
 
-    for key, item in base_context.items():
-        variables = extract_braced_strings_(item)
-        if len(variables) != 0:
-            variables = {i: data[i] for i in variables}
-            item = item.format(**variables)
-            base_context[key] = item
+        for key, item in base_context.items():
+            variables = extract_braced_strings_(item)
+            if len(variables) != 0:
+                variables = {i: data[i] for i in variables}
+                item = item.format(**variables)
+                base_context[key] = item
 
-    late_fee_variables = {i: data[i] for i in extract_braced_strings_(late_fee_context)}
-    cancellation_possible_variable = {
-        i: data[i] for i in extract_braced_strings_(cancellation_possible_context)
-    }
+        late_fee_variables = {i: data[i] for i in extract_braced_strings_(late_fee_context)}
+        cancellation_possible_variable = {
+            i: data[i] for i in extract_braced_strings_(cancellation_possible_context)
+        }
 
-    late_fee_context = late_fee_context.format(**late_fee_variables)
-    cancellation_possible_context = cancellation_possible_context.format(
-        **cancellation_possible_variable
-    )
+        late_fee_context = late_fee_context.format(**late_fee_variables)
+        cancellation_possible_context = cancellation_possible_context.format(
+            **cancellation_possible_variable
+        )
 
-    (
-        late_fee_context,
-        cancellation_possible_context,
-    )
-    base_context["late_fee"] = late_fee_context
-    base_context["cancellation_possible"] = cancellation_possible_context
-    base_context.update(dict(data))
-    return json.dumps(base_context, indent=2)
+        (
+            late_fee_context,
+            cancellation_possible_context,
+        )
+        base_context["late_fee"] = late_fee_context
+        base_context["cancellation_possible"] = cancellation_possible_context
+        base_context.update(dict(data))
+        return json.dumps(base_context, indent=2)
+    except Exception as e:
+        logger.exception(e)
+        logger.exception(traceback.format_exc())
+        return json.dumps(data, indent=2)
