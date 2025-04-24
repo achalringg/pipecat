@@ -178,7 +178,7 @@ async def cred_order_details_formatter(data, args):
             "false": {
                 "completed": "we understand you have concerns around late fee charges. as seen from our records, there has been no delay from our side. incase there are any charges incurred, we would request you to reach out to your bank and get further assistance.",
                 "failed": "As per our records the payment of {amount} towards your {issuer_name} card has unfortunately failed/ We encourage you to go ahead and make another payment using CRED as most credit card bill payments made on CRED reflect instantly, since they're made through the RBI-approved Bharat Connect platform. Also we have CRED gurantee in place which means as long as you pay on or before due date CRED guarantee ensures you're protected from late fees as per the CRED gurantee policy.",
-                "processing": "As per our records the payment of {amount} towards your {issuer_name} card has unfortunately failed/ We encourage you to go ahead and make another payment using CRED as most credit card bill payments made on CRED reflect instantly, since they're made through the RBI-approved Bharat Connect platform. Also we have CRED gurantee in place which means as long as you pay on or before due date CRED guarantee ensures you're protected from late fees as per the CRED gurantee policy.",
+                "processing": "As per our records the payment of {amount} towards your {issuer_name} card is still processing. We request you to please wait till {promise_timestamp}, Also we have CRED gurantee in place which means as long as you pay on or before due date CRED guarantee ensures you're protected from late fees as per the CRED gurantee policy.",
             },
         },
     }
