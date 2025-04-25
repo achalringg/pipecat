@@ -1,23 +1,27 @@
-# Use the official Python image
 FROM python:3.12-bullseye
 
-# Set the working directory
 WORKDIR /app
 
-# Copy and install the local package with extras
-COPY dist /app/dist
-RUN pip install --no-cache-dir "$(find /app/dist -name 'pipecat_ai-*.whl' -type f -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2)[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,elevenlabs,noisereduce,gladia,google,groq,sentry]"
+# copy in your built wheel(s)
+COPY dist/ /app/dist/
+
+# install the newest wheel with extras
+RUN set -eux; \
+    # pick the newest .whl in /app/dist
+    WHEEL=$(ls -1t /app/dist/*.whl | head -1); \
+    echo "Installing wheel: $WHEEL"; \
+    pip install --no-cache-dir \
+    "${WHEEL}[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,noisereduce,gladia,google,groq,sentry]"
+
+# install ffmpeg for audio
 RUN apt-get update && apt-get install -y ffmpeg
 
-# Copy the requirements file and install dependencies
-COPY examples/plivo-chatbot/requirements.txt /app/
+# install example requirements
+COPY examples/plivo-chatbot/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
-# Copy application files
+# copy your app
 COPY examples/plivo-chatbot/ /app/
 
-# Expose the necessary port
 EXPOSE 8765
-
-# Set the default command to run the server
 CMD ["python", "server.py"]

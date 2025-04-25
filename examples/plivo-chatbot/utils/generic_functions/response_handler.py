@@ -7,6 +7,8 @@ and data transformation.
 
 import json
 import re
+import traceback
+
 
 import pandas as pd
 from loguru import logger
@@ -85,10 +87,10 @@ async def practo_slots_formatter(response_data, args):
         )
         filtered_df["hour"] = filtered_df.hour.apply(_num_to_word)
 
-        filtered_df["minutes"] = filtered_df["ts"].astype("datetime64[ns]").dt.minute.astype(str)
-        filtered_df["minutes"] = filtered_df.minutes.apply(
-            lambda x: "" if x == "0" else _num_to_word(x)
-        )
+        # filtered_df["minutes"] = filtered_df["ts"].astype("datetime64[ns]").dt.minute.astype(str)
+        # filtered_df["minutes"] = filtered_df.minutes.apply(
+        #     lambda x: "" if x == "0" else _num_to_word(x)
+        # )
 
         filtered_df["prefix"] = (
             filtered_df["ts"]
@@ -103,15 +105,14 @@ async def practo_slots_formatter(response_data, args):
             axis=1,
         )
 
-        filtered_df["available_slot"] = (
-            filtered_df["prefix"] + " " + filtered_df["hour"] + " " + filtered_df["minutes"]
-        )
+
+        filtered_df["available_slot"] = filtered_df["prefix"] + " " + filtered_df["hour"]
         filtered_df.drop(columns=["ts"], inplace=True)
         llm_df = filtered_df[
             ["date", "available_slot", "day", "weekDay", "relDay"]
         ].drop_duplicates()
         llm_df["consultation_fee"] = amount
-        # print(llm_df.to_markdown(index=False))
+        logger.debug(llm_df.to_markdown(index=False))
         return llm_df.to_markdown(index=False)
     else:
         return "No slots available"
@@ -145,8 +146,8 @@ async def cred_order_details_formatter(data, args):
             "within_tat": {
                 "context": {
                     "general": "The payment of {amount} expected to be settled towards your {issuer_name} card by {promise_timestamp}. most credit card bill payments made on CRED reflect instantly, since they're made through the RBI-approved Bharat Connect platform but in rare cases can take upto 24 hours",
-                    #                    "due_date": "We always recommend making payments at least 2 days prior to the due date considering some unfortunate delays that could be caused by numerous technical reasons. We therefore request you to make payments at least 2 days prior to avoid credit scores being impacted.",
-                    #                    "credit_score": "We understand your concern regarding the impact on your CIBIL score. Please know that credit bureaus typically consider late payments as part of their scoring models. However, the exact impact can vary based on factors like the duration of the delay and your overall credit history. If the payment is only a few days late, it might not be reported to the credit bureaus. Many banks have a grace period before they report late payments, typically 30 days. We recommend contacting your credit card issuer bank directly with proof of payment to discuss any potential impact on your account and request that they consider this situation in their assessment. We are attempting to have your payment settled at the earliest and apologize for the delay. Appreciate your understanding in this regard",
+                    # "due_date": "We always recommend making payments at least 2 days prior to the due date considering some unfortunate delays that could be caused by numerous technical reasons. We therefore request you to make payments at least 2 days prior to avoid credit scores being impacted.",
+                    # "credit_score": "We understand your concern regarding the impact on your CIBIL score. Please know that credit bureaus typically consider late payments as part of their scoring models. However, the exact impact can vary based on factors like the duration of the delay and your overall credit history. If the payment is only a few days late, it might not be reported to the credit bureaus. Many banks have a grace period before they report late payments, typically 30 days. We recommend contacting your credit card issuer bank directly with proof of payment to discuss any potential impact on your account and request that they consider this situation in their assessment. We are attempting to have your payment settled at the earliest and apologize for the delay. Appreciate your understanding in this regard",
                 }
             },
             "outside_tat": {
@@ -159,8 +160,8 @@ async def cred_order_details_formatter(data, args):
             "within_tat": {
                 "context": {
                     "general": "The payment of {amount} towards your {issuer_name} card has unfortunately failed. Be rest assured we have initiated the refund on {refund_date} and the status of your refund is {refund_status}. The refund will be credited back to your {payment_method} by {refund_timestamp}",
-                    #                    "due_date": "today is my due date We understand and we don't want our members to face such issues. We encourage you to go ahead and make another payment using CRED as most credit card bill payments made on CRED reflect instantly, since they're made through the RBI-approved Bharat Connect platform. Also we have CRED gurantee in place which means as long as you pay on or before due date CRED guarantee ensures you're protected from late fees as per the CRED gurantee policy.",
-                    #                    "credit_score": "We understand your concern regarding the impact on your CIBIL score. Please know that credit bureaus typically consider late payments as part of their scoring models. However, the exact impact can vary based on factors like the duration of the delay and your overall credit history. If the payment is only a few days late, it might not be reported to the credit bureaus. Many banks have a grace period before they report late payments, typically 30 days. We recommend contacting your credit card issuer bank directly with proof of payment to discuss any potential impact on your account and request that they consider this situation in their assessment. We are attempting to have your payment settled at the earliest and apologize for the delay. Appreciate your understanding in this regard",
+                    # "due_date": "today is my due date We understand and we don't want our members to face such issues. We encourage you to go ahead and make another payment using CRED as most credit card bill payments made on CRED reflect instantly, since they're made through the RBI-approved Bharat Connect platform. Also we have CRED gurantee in place which means as long as you pay on or before due date CRED guarantee ensures you're protected from late fees as per the CRED gurantee policy.",
+                    # "credit_score": "We understand your concern regarding the impact on your CIBIL score. Please know that credit bureaus typically consider late payments as part of their scoring models. However, the exact impact can vary based on factors like the duration of the delay and your overall credit history. If the payment is only a few days late, it might not be reported to the credit bureaus. Many banks have a grace period before they report late payments, typically 30 days. We recommend contacting your credit card issuer bank directly with proof of payment to discuss any potential impact on your account and request that they consider this situation in their assessment. We are attempting to have your payment settled at the earliest and apologize for the delay. Appreciate your understanding in this regard",
                 }
             },
             "outside_tat": {
@@ -183,36 +184,49 @@ async def cred_order_details_formatter(data, args):
         },
     }
 
-    base_context = decision_tree[data["category"]][data["type"]]["context"]
-    late_fee_context = decision_tree["late_fee_eligible"][str(data["late_fee_eligible"]).lower()][
-        data["order_status"].lower()
-    ]
-    cancellation_possible_context = decision_tree["cancellation_possible"][
-        str(data["cancellation_possible"]).lower()
-    ]
+    try:
+        base_context = decision_tree[data["category"]][data["type"]]["context"]
+        late_fee_context = decision_tree["late_fee_eligible"][
+            str(data["late_fee_eligible"]).lower()
+        ]
 
-    for key, item in base_context.items():
-        variables = extract_braced_strings_(item)
-        if len(variables) != 0:
-            variables = {i: data[i] for i in variables}
-            item = item.format(**variables)
-            base_context[key] = item
+        if not isinstance(late_fee_context, str):
+            late_fee_context = late_fee_context[data["order_status"].lower()]
 
-    late_fee_variables = {i: data[i] for i in extract_braced_strings_(late_fee_context)}
-    cancellation_possible_variable = {
-        i: data[i] for i in extract_braced_strings_(cancellation_possible_context)
-    }
+        cancellation_possible_context = decision_tree["cancellation_possible"][
+            str(data["cancellation_possible"]).lower()
+        ]
 
-    late_fee_context = late_fee_context.format(**late_fee_variables)
-    cancellation_possible_context = cancellation_possible_context.format(
-        **cancellation_possible_variable
-    )
+        for key, item in base_context.items():
+            variables = extract_braced_strings_(item)
+            if len(variables) != 0:
+                variables = {i: data[i] for i in variables}
+                item = item.format(**variables)
+                base_context[key] = item
 
-    (
-        late_fee_context,
-        cancellation_possible_context,
-    )
-    base_context["late_fee"] = late_fee_context
-    base_context["cancellation_possible"] = cancellation_possible_context
-    base_context.update(dict(data))
-    return json.dumps(base_context, indent=2)
+        late_fee_variables = {i: data[i] for i in extract_braced_strings_(late_fee_context)}
+        cancellation_possible_variable = {
+            i: data[i] for i in extract_braced_strings_(cancellation_possible_context)
+        }
+
+        late_fee_context = late_fee_context.format(**late_fee_variables)
+        cancellation_possible_context = cancellation_possible_context.format(
+            **cancellation_possible_variable
+        )
+
+        (
+            late_fee_context,
+            cancellation_possible_context,
+        )
+        base_context["late_fee"] = late_fee_context
+        base_context["cancellation_possible"] = cancellation_possible_context
+        for key, value in base_context.items():
+            if isinstance(value, str):
+                base_context[key] = value.lower()
+
+        base_context.update(dict(data))
+        return json.dumps(base_context, indent=2)
+    except Exception as e:
+        logger.exception(e)
+        logger.exception(traceback.format_exc())
+        return json.dumps(data, indent=2)
