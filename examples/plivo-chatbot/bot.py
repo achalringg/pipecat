@@ -141,6 +141,8 @@ async def run_bot(
     # Override defaults with call_config if provided
 
     function_call_monitor = list()
+    # Create a local copy of base_tools for this bot instance
+    local_base_tools = base_tools.copy()
 
     if call_config:
         bot_logger.debug("Overrriding values", call_config)
@@ -185,6 +187,7 @@ async def run_bot(
             # connect to weaviate
             weaviate_client = get_weaviate_client()
             await weaviate_client.connect()
+            local_base_tools.append(rag_tool)
 
         language = call_config.get("language", language)
         stt_provider = call_config.get("stt_provider", stt_provider)
@@ -272,11 +275,11 @@ async def run_bot(
                 bot_logger,
             ),
         )
-        base_tools.append(rag_tool)
+        local_base_tools.append(rag_tool)
 
     # Add the switch_language tool
     if "switch_language" in prompt:
-        base_tools.append(switch_language_tool)
+        local_base_tools.append(switch_language_tool)
         llm.register_function(
             "switch_language",
             lambda fn,
@@ -321,10 +324,10 @@ async def run_bot(
                     ),
                 )
 
-                base_tools.append(tool)
+                local_base_tools.append(tool)
 
-    # Convert to provider-specific format
-    tools = convert_tools_for_llm_provider(base_tools, llm_provider)
+    # Convert to provider-specific format using local_base_tools
+    tools = convert_tools_for_llm_provider(local_base_tools, llm_provider)
 
     stt = initialize_stt_service(
         stt_provider=stt_provider,
