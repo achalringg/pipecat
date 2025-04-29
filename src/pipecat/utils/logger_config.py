@@ -5,9 +5,9 @@ import datetime
 import functools
 import logging
 import os
+import socket
 import sys
 import traceback
-import socket
 from typing import Any, Dict, Optional
 
 from loguru import logger
@@ -57,22 +57,20 @@ def format_timestamp(ts=None):
     return f"{formatted_time}.{millis}"
 
 
-
-
-def get_private_ip():
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("10.255.255.255", 1))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
-    except Exception:
-        return "127.0.0.1"
-
+# def get_private_ip():
+#     try:
+#         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+#         s.connect(("10.255.255.255", 1))
+#         ip = s.getsockname()[0]
+#         s.close()
+#         return ip
+#     except Exception:
+#         return "127.0.0.1"
 
 
 # Get the host IP once at module load time
-HOST_IP = get_private_ip()
+HOST_IP = os.getenv("HOST_IP", "unknown")
+
 
 def formatter(record: Dict[str, Any]) -> str:
     """Format log record with call_id and host IP, ensuring they exist."""

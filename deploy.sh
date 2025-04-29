@@ -29,7 +29,10 @@ else
 fi
 
 # Step 5: Run the Docker container with the specified settings
+# Obtain the host machine's primary IP address and pass it to the container
+HOST_IP=$(hostname -I | awk '{print $1}')
+echo "Detected host IP: $HOST_IP"
 echo "Starting a new container..."
-sudo docker run -p 8765:8765 -d plivo-chatbot
+sudo docker run -e HOST_IP=$HOST_IP -p 8765:8765 -d plivo-chatbot
 
 echo "Deployment completed successfully."
