@@ -4,7 +4,11 @@ from pipecat.frames.frames import (
     EndFrame,
     Frame,
     InputDTMFFrame,
+    StartInterruptionFrame,
+    StopInterruptionFrame,
     TranscriptionFrame,
+    UserStartedSpeakingFrame,
+    UserStoppedSpeakingFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.utils.time import time_now_iso8601
@@ -93,7 +97,9 @@ class DTMFAggregator(FrameProcessor):
                 f"User inputted: {self._aggregation}.", "", time_now_iso8601()
             )
             aggregated_frame.metadata["push_aggregation"] = True
+            await self.push_frame(StartInterruptionFrame())
             await self.push_frame(aggregated_frame, direction)
+            await self.push_frame(StopInterruptionFrame())
             self._aggregation = ""
 
     async def _stop_digit_aggregate_task(self):
