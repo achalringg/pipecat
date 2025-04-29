@@ -34,6 +34,7 @@ from utils.pipeline import (
     initialize_stt_mute_strategy,
     initialize_user_idle,
     initialize_voicemail_detector,
+    initialise_dtmf_input,
 )
 from utils.stt import initialize_stt_service
 from utils.tools import base_tools, rag_tool
@@ -427,6 +428,7 @@ async def run_bot(
         pipeline_steps,
     )
     initialize_filler_config(call_config, transport, tts_voice, language, pipeline_steps)
+    initialise_dtmf_input(call_config, pipeline_steps)
     user_idle = initialize_user_idle(
         idle_timeout_warning,
         idle_timeout_end,

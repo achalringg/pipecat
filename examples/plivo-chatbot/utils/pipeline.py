@@ -2,6 +2,7 @@ from backchannel import BackchannelProcessor
 from hold_detector import HoldDetector
 from voicemail_detector import VoicemailDetector
 
+from pipecat.processors.dtmf_aggregator import DTMFAggregator
 from pipecat.processors.filters.stt_mute_filter import (
     STTMuteConfig,
     STTMuteFilter,
@@ -79,3 +80,24 @@ def initialize_user_idle(
         )
 
     return user_idle
+
+
+def initialise_dtmf_input(call_config, pipeline_steps):
+    """
+    Adds DTMFAggregator to the pipeline_steps if dtmf_input is specified in call_config.
+    """
+    if call_config.get("dtmf_input"):
+        dtmf_input = call_config.get("dtmf_input")
+        dtmf_timeout = dtmf_input.get("timeout", 3.0)
+        dtmf_digits = dtmf_input.get("digits")
+        end_on_str = dtmf_input.get("end", "")
+        reset_on_str = dtmf_input.get("reset", "")
+        dtmf_end_on = set(end_on_str.split(",")) if end_on_str else set()
+        dtmf_reset_on = set(reset_on_str.split(",")) if reset_on_str else set()
+        dtmf_aggregator = DTMFAggregator(
+            timeout=dtmf_timeout,
+            digits=dtmf_digits,
+            end_on=dtmf_end_on,
+            reset_on=dtmf_reset_on,
+        )
+        pipeline_steps.extend([dtmf_aggregator])
