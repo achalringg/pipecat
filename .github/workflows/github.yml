@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - dv-stage # Trigger only on pushes to this specific branch.
+      - dv-main
 
 env:
   PROJECT_ID: desivocalprod01
@@ -11,8 +12,8 @@ env:
   REPOSITORY: desivocal-registry
   IMAGE_NAME: dv-pipecat
   # Determine cluster and secrets based on the target branch (dv-main for prod, others for stage)
-  CLUSTER: ${{ github.ref == 'refs/heads/dv-main' && 'desivocal-prod-cluster' || 'desivocal-staging-cluster' }}
-  CLUSTER_ZONE: ${{ github.ref == 'refs/heads/dv-main' && 'asia-south1' || 'asia-south1-a' }}
+  CLUSTER: ${{ github.ref == 'refs/heads/dv-main' && 'desivocal-prod-us-e1-cluster' || 'desivocal-staging-cluster' }}
+  CLUSTER_ZONE: ${{ github.ref == 'refs/heads/dv-main' && 'us-east1' || 'asia-south1-a' }}
   GITHUB_SHA: ${{ github.sha }}
   # Assuming secrets are named like PROD_SECRETS_JSON / STAGE_SECRETS_JSON etc.
   # SECRETS_JSON should contain a JSON object like {"VAR1": "value1", "VAR2": "value2"}

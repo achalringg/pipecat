@@ -1,5 +1,5 @@
-dv-pipecat-ai[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,noisereduce,google,sentry]==0.0.59.dev91
-noisereduce==3.0.3
+dv-pipecat-ai[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,noisereduce,google,sentry]==0.0.58.dev15
+# noisereduce==3.0.3
 fastapi==0.115.8
 uvicorn==0.34.0
 python-dotenv==1.0.1
