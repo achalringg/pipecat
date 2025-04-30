@@ -33,11 +33,11 @@ ingress:
 resources:
   # Adjust based on production load testing/monitoring
   limits:
-    cpu: 1 # 1 vCPU
-    memory: 2Gi # Slightly higher memory limit for prod
+    cpu: 2.5 # 1 vCPU
+    memory: 3Gi # Slightly higher memory limit for prod
   requests:
-    cpu: 500m # 0.5 vCPU
-    memory: 1Gi
+    cpu: 2 # 0.5 vCPU
+    memory: 2Gi
 
 autoscaling:
   enabled: false # Enable HPA for production
@@ -45,6 +45,14 @@ autoscaling:
   maxReplicas: 10 # Adjust max replicas based on expected peak load
   targetCPUUtilizationPercentage: 75 # Target slightly lower CPU to handle spikes
   targetMemoryUtilizationPercentage: 75 # Target memory utilization
+
+tolerations:
+  - key: kubernetes.io/arch
+    operator: Equal
+    value: arm64
+    effect: NoSchedule
+nodeSelector:
+  kubernetes.io/arch: arm64
 
 # Grace period for pods to terminate gracefully
 terminationGracePeriodSeconds: 270 # 4.5 minutes
