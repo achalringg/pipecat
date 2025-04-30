@@ -2,7 +2,6 @@ from typing import List, Optional
 
 from deepgram import LiveOptions  # noqa: D100
 from env_config import api_config
-
 from pipecat.services.azure.stt import AzureSTTService
 from pipecat.services.deepgram.stt import DeepgramSTTService
 
@@ -34,6 +33,7 @@ def initialize_stt_service(
                     keywords.append(f"{word.strip()}:1.5")  # Add boost
 
         logger.info(f"Final Deepgram keywords: {keywords}")  # Log final list
+        keywords = keywords if len(keywords) < 100 else keywords[:100]
 
         live_options = LiveOptions(
             model="nova-2-phonecall" if language.startswith("en") else "nova-2",
