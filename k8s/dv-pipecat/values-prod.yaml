@@ -25,9 +25,9 @@ ingress:
     # networking.gke.io/managed-certificates: "your-prod-managed-cert-name"
     # cloud.google.com/backend-config: '{"ports": {"80":"your-prod-backend-config"}}'
   hosts:
-  - host: prod-api2.desivocal.com # Replace with your actual production domain
+  - host: use1-api.ringg.ai # Replace with your actual production domain
     paths:
-    - path: /pc
+    - path: /pc/*
       pathType: ImplementationSpecific # GKE Ingress default
 
 resources:
