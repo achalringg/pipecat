@@ -45,7 +45,10 @@ autoscaling:
   # targetCPUUtilizationPercentage: 80
   # targetMemoryUtilizationPercentage: 80
 
-  # Grace period for pods to terminate gracefully
+tolerations: []
+nodeSelector: {}
+
+# Grace period for pods to terminate gracefully
 terminationGracePeriodSeconds: 270 # 4.5 minutes
 
 # Environment variables (if any specific to staging, otherwise defaults from values.yaml apply)

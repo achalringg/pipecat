@@ -37,6 +37,7 @@ from utils.pipeline import (
     initialize_stt_mute_strategy,
     initialize_user_idle,
     initialize_voicemail_detector,
+    initialise_dtmf_input,
 )
 from utils.stt import initialize_stt_service
 from utils.tools import base_tools, rag_tool
@@ -147,6 +148,8 @@ async def run_bot(
     # Override defaults with call_config if provided
 
     function_call_monitor = list()
+    # Create a local copy of base_tools for this bot instance
+    local_base_tools = base_tools.copy()
 
     if call_config:
         bot_logger.debug("Overrriding values", call_config)
@@ -191,6 +194,7 @@ async def run_bot(
             # connect to weaviate
             weaviate_client = get_weaviate_client()
             await weaviate_client.connect()
+            local_base_tools.append(rag_tool)
 
         language = call_config.get("language", language)
         stt_provider = call_config.get("stt_provider", stt_provider)
@@ -485,6 +489,7 @@ async def run_bot(
         pipeline_steps,
     )
     initialize_filler_config(call_config, transport, tts_voice, language, pipeline_steps)
+    initialise_dtmf_input(call_config, pipeline_steps)
     user_idle = initialize_user_idle(
         idle_timeout_warning,
         idle_timeout_end,

@@ -54,6 +54,11 @@ async def end_call(
                             "Successfully informed Plivo to end the call.", call_id=callback_call_id
                         )
                         return True
+                    elif response.status == 404:
+                        logger.info(
+                            "Plivo call already ended (404 received).", call_id=callback_call_id
+                        )
+                        return True
                     else:
                         logger.error(
                             "Failed to end the call with Plivo. Status: {}".format(response.status),
