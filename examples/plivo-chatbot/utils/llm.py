@@ -15,7 +15,13 @@ def initialize_llm_service(llm_provider, llm_model):
             # metrics=SentryMetrics(),
         )
     elif llm_provider == "google":
-        llm = GoogleLLMOpenAIBetaService(api_key=api_config.GEMINI_API_KEY, model=llm_model)
+        llm = GoogleLLMOpenAIBetaService(
+            api_key=api_config.GEMINI_API_KEY,
+            model=llm_model,
+            params=OpenAILLMService.InputParams(
+                extra={"reasoning_effort": "none"},
+            ),
+        )
     else:  # Default to OpenAILLMService if llm_provider is not groq
         llm = OpenAILLMService(
             api_key=api_config.OPENAI_API_KEY,
