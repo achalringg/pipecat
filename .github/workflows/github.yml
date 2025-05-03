@@ -51,7 +51,7 @@ jobs:
         cd examples/plivo-chatbot
         docker buildx create --use || true
         docker buildx build \
-          --platform linux/amd64,linux/arm64 \
+          --platform linux/${{ github.ref == 'refs/heads/dv-main' && 'arm64' || 'amd64' }} \
           -t $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA \
           -f remote-Dockerfile \
           --push .
