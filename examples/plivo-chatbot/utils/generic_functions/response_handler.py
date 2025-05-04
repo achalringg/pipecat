@@ -9,6 +9,7 @@ import json
 import re
 import traceback
 
+
 import pandas as pd
 from loguru import logger
 from num_to_words import num_to_word as num2words
@@ -103,6 +104,7 @@ async def practo_slots_formatter(response_data, args):
             else "",
             axis=1,
         )
+
 
         filtered_df["available_slot"] = filtered_df["prefix"] + " " + filtered_df["hour"]
         filtered_df.drop(columns=["ts"], inplace=True)

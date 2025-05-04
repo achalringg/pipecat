@@ -21,9 +21,12 @@ from utils.generic_functions.cleanup import cleanup_connection
 from utils.generic_functions.common import (
     convert_tools_for_llm_provider,
     get_vad_params,
+    tool_json_to_function_schema,
 )
 from utils.generic_functions.response_handler import response_formatters
 from utils.llm import initialize_llm_service
+from utils.llm_functions.call_transfer import call_transfer_handler, call_transfer_tool
+from utils.llm_functions.dtmf_output import dtmf_output_handler, dtmf_output_tool  # Import DTMF
 from utils.llm_functions.end_call_handler import end_call_function
 from utils.llm_functions.generic_function import generic_function_handler
 from utils.llm_functions.query_kb import query_knowledge_base
@@ -40,6 +43,11 @@ from utils.stt import initialize_stt_service
 from utils.tools import base_tools, rag_tool
 from utils.transcript import TranscriptHandler, save_audio_to_file
 from utils.tts import format_tts_text, initialize_tts_service
+
+from pipecat.adapters.schemas.tools_schema import ToolsSchema
+
+# from pipecat.transcriptions.language import Language # Moved to switch_language.py
+from pipecat.audio.vad.silero import SileroVADAnalyzer
 
 # First-Party Imports
 from pipecat.frames.frames import (
@@ -64,9 +72,6 @@ from pipecat.transports.network.fastapi_websocket import (
     FastAPIWebsocketParams,
     FastAPIWebsocketTransport,
 )
-
-# from pipecat.transcriptions.language import Language # Moved to switch_language.py
-from pipecat.vad.silero import SileroVADAnalyzer
 
 # Initialize Environment Variables
 load_dotenv(override=True)
@@ -130,6 +135,7 @@ async def run_bot(
     telephony_provider = "plivo"
     collection_name = api_config.WEAVIATE_COLLECTION_NAME
     kb_name_to_id_map = {}
+    vocab = []  # Default to empty list
     idle_timeout_warning = 5
     idle_timeout_end = 10
     pre_query_phrases = [
@@ -142,8 +148,6 @@ async def run_bot(
     # Override defaults with call_config if provided
 
     function_call_monitor = list()
-    # Create a local copy of base_tools for this bot instance
-    local_base_tools = base_tools.copy()
 
     if call_config:
         bot_logger.debug("Overrriding values", call_config)
@@ -188,7 +192,6 @@ async def run_bot(
             # connect to weaviate
             weaviate_client = get_weaviate_client()
             await weaviate_client.connect()
-            local_base_tools.append(rag_tool)
 
         language = call_config.get("language", language)
         stt_provider = call_config.get("stt_provider", stt_provider)
@@ -203,6 +206,7 @@ async def run_bot(
         advanced_vad = call_config.get("advanced_vad", advanced_vad)
         telephony_provider = call_config.get("telephony_provider", telephony_provider)
         vad_input = call_config.get("vad_input")
+        vocab = call_config.get("vocab", [])  # Get vocab list, default to empty if not present
 
     # Create the final_message_done_event for synchronization
     final_message_done_event = asyncio.Event()
@@ -234,10 +238,48 @@ async def run_bot(
     # In the run_bot function, before defining end_call_function
     task_references = []
 
-    # Register the end_call function
-    llm.register_function(
-        "end_call",
-        lambda fn, tool_call_id, args, llm, context, result_callback: end_call_function(
+    # --- Expert Tool Registration and Appending ---
+    # Build a list of (tool_dict, tool_name, handler_func or None) tuples
+    tool_candidates = []
+    dedup_names = set()
+
+    # Base tool(s)
+    for t in base_tools:
+        tool_candidates.append((t, t["name"], "end_call" if t["name"] == "end_call" else None))
+        dedup_names.add(t["name"])
+
+    # RAG tool
+    if call_config and call_config.get("use_rag", False):
+        tool_candidates.append((rag_tool, rag_tool["name"], "query_knowledge_base"))
+        dedup_names.add(rag_tool["name"])
+
+    # Switch language tool
+    if "switch_language" in prompt:
+        tool_candidates.append(
+            (switch_language_tool, switch_language_tool["name"], "switch_language")
+        )
+        dedup_names.add(switch_language_tool["name"])
+
+    # Call transfer tool
+    if "call_transfer" in prompt:
+        tool_candidates.append((call_transfer_tool, call_transfer_tool["name"], "call_transfer"))
+        dedup_names.add(call_transfer_tool["name"])
+
+    # DTMF output tool
+    if "dtmf_output" in prompt:
+        tool_candidates.append((dtmf_output_tool, dtmf_output_tool["name"], "dtmf_output"))
+        dedup_names.add(dtmf_output_tool["name"])
+
+    # Custom tools from call_config
+    if call_config and call_config.get("tools"):
+        for tool in call_config["tools"]:
+            if tool["name"] not in dedup_names:
+                tool_candidates.append((tool, tool["name"], "generic_function"))
+                dedup_names.add(tool["name"])
+
+    # Handler mapping
+    handler_map = {
+        "end_call": lambda fn, tool_call_id, args, llm, context, result_callback: end_call_function(
             fn,
             tool_call_id,
             args,
@@ -257,84 +299,100 @@ async def run_bot(
             bot_logger,
             None,
         ),
-    )
-
-    if call_config and call_config.get("use_rag", False):
-        llm.register_function(
-            "query_knowledge_base",
-            lambda fn, tool_call_id, args, llm, context, result_callback: query_knowledge_base(
-                fn,
-                tool_call_id,
-                args,
-                tts,
-                pre_query_phrases,
-                kb_name_to_id_map,
-                weaviate_client,
-                collection_name,
-                result_callback,
-                function_call_monitor,
-                bot_logger,
-            ),
-        )
-        local_base_tools.append(rag_tool)
-
-    # Add the switch_language tool
-    if "switch_language" in prompt:
-        local_base_tools.append(switch_language_tool)
-        llm.register_function(
-            "switch_language",
-            lambda fn,
+        "query_knowledge_base": lambda fn,
+        tool_call_id,
+        args,
+        llm,
+        context,
+        result_callback: query_knowledge_base(
+            fn,
             tool_call_id,
             args,
-            llm_svc,
+            tts,
+            pre_query_phrases,
+            kb_name_to_id_map,
+            weaviate_client,
+            collection_name,
+            result_callback,
+            function_call_monitor,
+            bot_logger,
+        ),
+        "switch_language": lambda fn,
+        tool_call_id,
+        args,
+        llm_svc,
+        context,
+        result_callback: switch_language_handler(
+            fn, tool_call_id, args, llm_svc, context, result_callback, bot_logger
+        ),
+        "call_transfer": lambda fn,
+        tool_call_id,
+        args,
+        llm_svc,
+        context,
+        result_callback: call_transfer_handler(
+            fn,
+            tool_call_id,
+            args,
             context,
-            result_callback: switch_language_handler(
-                fn,
-                tool_call_id,
-                args,
-                llm_svc,
-                context,
-                result_callback,
-                bot_logger,
-            ),
-        )
+            result_callback,
+            telephony_provider,
+            call_id,
+            bot_logger,
+        ),
+        "dtmf_output": lambda fn,
+        tool_call_id,
+        args,
+        llm_svc,
+        context,
+        result_callback: dtmf_output_handler(
+            fn,
+            tool_call_id,
+            args,
+            context,
+            result_callback,
+            telephony_provider,
+            call_id,
+            bot_logger,
+        ),
+        "generic_function": lambda fn,
+        tool_call_id,
+        args,
+        llm,
+        context,
+        result_callback: generic_function_handler(
+            fn,
+            tool_call_id,
+            args,
+            llm,
+            call_config,
+            tts,
+            pre_query_phrases,
+            result_callback,
+            cache,
+            response_formatters,
+            function_call_monitor,
+            bot_logger,
+        ),
+    }
 
-    if call_config and call_config.get("tools"):
-        for tool in call_config.get("tools"):
-            if tool["name"] != "end_call":  # Avoid duplicate registration
-                llm.register_function(
-                    tool["name"],
-                    lambda fn,
-                    tool_call_id,
-                    args,
-                    llm,
-                    context,
-                    result_callback: generic_function_handler(
-                        fn,
-                        tool_call_id,
-                        args,
-                        llm,
-                        call_config,
-                        tts,
-                        pre_query_phrases,
-                        result_callback,
-                        cache,
-                        response_formatters,
-                        function_call_monitor,
-                        bot_logger,
-                    ),
-                )
+    # Final tool list and registration
+    all_tools = []
+    for tool_dict, tool_name, handler_key in tool_candidates:
+        all_tools.append(tool_dict)
+        if handler_key:
+            llm.register_function(tool_name, handler_map[handler_key])
 
-                local_base_tools.append(tool)
+    function_schemas = [tool_json_to_function_schema(tool) for tool in all_tools]
+    tools_schema = ToolsSchema(standard_tools=function_schemas)
 
-    # Convert to provider-specific format using local_base_tools
-    tools = convert_tools_for_llm_provider(local_base_tools, llm_provider)
-
+    # Pass the extracted vocab list to initialize_stt_service
     stt = initialize_stt_service(
         stt_provider=stt_provider,
         language=language,
         logger=bot_logger,
         record_locally=record_locally,
+        vocab=vocab,  # Pass the vocab list here
     )
 
     tts = initialize_tts_service(
@@ -367,7 +425,7 @@ async def run_bot(
     #     context = OpenAILLMContext(messages, tools)
     #     context = GoogleLLMContext.upgrade_to_google(context)
     # else:
-    context = OpenAILLMContext(messages, tools)
+    context = OpenAILLMContext(messages, tools_schema)
 
     # Add call_id and stream_id to context for end_call function
     context.call_id = call_id

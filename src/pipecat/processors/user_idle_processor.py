@@ -116,8 +116,10 @@ class UserIdleProcessor(FrameProcessor):
     async def _stop(self) -> None:
         """Stops and cleans up the idle monitoring task."""
         if self._idle_task:
+            self.logger.debug("Stopping idle task")
             await self.cancel_task(self._idle_task)
             self._idle_task = None
+            self.logger.debug("Idle task stopped")
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         """Processes incoming frames and manages idle monitoring state.
@@ -130,11 +132,10 @@ class UserIdleProcessor(FrameProcessor):
 
         # Check for end frames before processing
         if isinstance(frame, (EndFrame, CancelFrame)):
-            self.logger.debug(f"Received frame:{frame.name}")
-            await self.push_frame(frame, direction)  # Push the frame down the pipeline
-            if self._idle_task:
-                self.logger.debug(f"Stopping idle task")
-                await self._stop()  # Stop the idle task, if it exists
+            # Push the frame down the pipeline
+            await self.push_frame(frame, direction)
+            # Stop the idle task, if it exists
+            await self._stop()
             return
 
         await self.push_frame(frame, direction)

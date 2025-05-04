@@ -1,10 +1,8 @@
 from env_config import api_config
 
-from pipecat.services.google import (
-    GoogleLLMOpenAIBetaService,
-)
-from pipecat.services.groq import GroqLLMService
-from pipecat.services.openai import OpenAILLMService
+from pipecat.services.google.llm_openai import GoogleLLMOpenAIBetaService
+from pipecat.services.groq.llm import GroqLLMService
+from pipecat.services.openai.llm import OpenAILLMService
 
 
 def initialize_llm_service(llm_provider, llm_model):

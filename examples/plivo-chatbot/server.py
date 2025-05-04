@@ -1,7 +1,7 @@
 import asyncio
 import json
 import os
-import re
+import re  # Import re for regex matching
 import time  # Import time for sleep
 import traceback
 import urllib.parse
@@ -19,15 +19,15 @@ from botocore.exceptions import ClientError
 from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
+
+# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
+from pipecat.utils import logger_config
 from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.status import HTTP_503_SERVICE_UNAVAILABLE  # Import status code
 from utils.generic_functions.common import call_config_validator
 from utils.transcript import get_transcript_text, get_transcript_url
 from webcall_bot import run_webcall_bot
-
-# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
-from pipecat.utils import logger_config
 
 # Add after the existing imports
 session = aioboto3.Session(
@@ -284,9 +284,11 @@ async def make_plivo_inbound_call(request: Request):
 
     except HTTPException as e:
         logger.exception(f"HTTPException occurred in make_inbound_call", call_id=call_sid)
+        logger.exception(traceback.format_exc(), call_id=call_sid)
         raise e  # Re-raise the HTTPException to send the same status code and message
     except Exception as e:
         logger.exception(f"Exception occurred in make_inbound_call", call_id=call_sid)
+        logger.exception(traceback.format_exc(), call_id=call_sid)
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
@@ -440,6 +442,32 @@ async def ring_call(request: Request):
             "Exception occurred in updating status call back in ring_call", call_id=callback_call_id
         )
     return PlainTextResponse("", status_code=200)
+
+
+@router.get("/plivo/transfer_xml")
+async def plivo_transfer_xml(target: str = Query(...)):
+    """Generates Plivo XML to dial a number or SIP endpoint for call transfer."""
+    logger.info(f"Generating transfer XML for target: {target}")
+    # Basic check for SIP URI format (adjust regex as needed)
+    if re.match(r"^sip:.*@.*", target):
+        xml_content = f"""
+<Response>
+    <Dial>
+        <Sip>{target}</Sip>
+    </Dial>
+</Response>
+"""
+    else:
+        # Assume it's a PSTN number
+        xml_content = f"""
+<Response>
+    <Dial>
+        <Number>{target}</Number>
+    </Dial>
+</Response>
+"""
+    logger.debug(f"Generated XML: {xml_content}")
+    return HTMLResponse(xml_content.strip(), media_type="application/xml")
 
 
 @router.websocket("/ws")

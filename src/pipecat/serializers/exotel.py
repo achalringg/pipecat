@@ -9,7 +9,7 @@ import json
 
 from pydantic import BaseModel
 
-from pipecat.audio.utils import ulaw_to_pcm, pcm_to_ulaw, resample_audio
+from pipecat.audio.utils import create_default_resampler, pcm_to_ulaw, ulaw_to_pcm
 from pipecat.frames.frames import (
     AudioRawFrame,
     Frame,
@@ -30,16 +30,21 @@ class ExotelFrameSerializer(FrameSerializer):
         self._stream_sid = stream_sid
         self._params = params
 
+        self._exotel_sample_rate = self._params.exotel_sample_rate
+        self._sample_rate = self._params.sample_rate
+
+        self._resampler = create_default_resampler()
+
     @property
     def type(self) -> FrameSerializerType:
         return FrameSerializerType.TEXT
 
-    def serialize(self, frame: Frame) -> str | bytes | None:
+    async def serialize(self, frame: Frame) -> str | bytes | None:
         if isinstance(frame, AudioRawFrame):
             data = frame.audio
 
-            serialized_data = resample_audio(
-                data, frame.sample_rate, self._params.exotel_sample_rate
+            serialized_data = await self._resampler.resample(
+                data, frame.sample_rate, self._exotel_sample_rate
             )
             payload = base64.b64encode(serialized_data).decode("utf-8")
             answer = {
@@ -54,7 +59,7 @@ class ExotelFrameSerializer(FrameSerializer):
             answer = {"event": "clear", "stream_sid": self._stream_sid}
             return json.dumps(answer)
 
-    def deserialize(self, data: str | bytes) -> Frame | None:
+    async def deserialize(self, data: str | bytes) -> Frame | None:
         message = json.loads(data)
 
         if message["event"] == "media":
@@ -62,12 +67,12 @@ class ExotelFrameSerializer(FrameSerializer):
             deserialized_data = base64.b64decode(payload_base64)
             # Exotel sends 8kHz, 16-bit mono PCM
             # Resample to 16kHz for downstream
-            deserialized_data = resample_audio(
-                deserialized_data, self._params.exotel_sample_rate, self._params.sample_rate
-            )  # Assuming 16000 is the desired downstream sample rate
+            deserialized_data = await self._resampler.resample(
+                deserialized_data, self._exotel_sample_rate, self._sample_rate
+            )
 
             audio_frame = InputAudioRawFrame(
-                audio=deserialized_data, num_channels=1, sample_rate=self._params.sample_rate
+                audio=deserialized_data, num_channels=1, sample_rate=self._sample_rate
             )
             return audio_frame
         elif message["event"] == "dtmf":
