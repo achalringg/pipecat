@@ -238,6 +238,7 @@ class LLMService(AIService):
                     function_name=function_name, tool_call_id=tool_call_id
                 )
                 await self.push_frame(frame)
+                await self.push_frame(frame, FrameDirection.UPSTREAM)
 
                 logger.debug(f"{self} Function call [{name}:{tool_call_id}] has been cancelled")
 
