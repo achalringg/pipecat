@@ -15,6 +15,9 @@ from pipecat.frames.frames import (
     CancelFrame,
     EndFrame,
     Frame,
+    FunctionCallCancelFrame,
+    FunctionCallInProgressFrame,
+    FunctionCallResultFrame,
     InputDTMFFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
@@ -73,6 +76,7 @@ class UserIdleProcessor(FrameProcessor):
         self._conversation_started = False
         self._idle_task = None
         self._idle_event = asyncio.Event()
+        self._function_call_in_progress = False
 
     def _wrap_callback(
         self,
@@ -161,6 +165,12 @@ class UserIdleProcessor(FrameProcessor):
                 self._idle_event.set()
             elif isinstance(frame, InputDTMFFrame):
                 self._idle_event.set()
+            elif isinstance(frame, FunctionCallInProgressFrame):
+                self._function_call_in_progress = True
+                self._idle_event.set()
+            elif isinstance(frame, (FunctionCallResultFrame, FunctionCallCancelFrame)):
+                self._function_call_in_progress = False
+                self._idle_event.set()
 
     async def cleanup(self) -> None:
         """Cleans up resources when processor is shutting down."""
@@ -179,7 +189,7 @@ class UserIdleProcessor(FrameProcessor):
             try:
                 await asyncio.wait_for(self._idle_event.wait(), timeout=self._timeout)
             except asyncio.TimeoutError:
-                if not self._interrupted:
+                if not self._interrupted and not self._function_call_in_progress:
                     self._retry_count += 1
                     should_continue = await self._callback(self, self._retry_count)
                     if not should_continue:
