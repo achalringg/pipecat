@@ -6,7 +6,11 @@ from the Pipecat framework.
 
 # Standard Library Imports
 import asyncio
+import hashlib  # Added for hashing cache keys
+import io  # Added for handling bytes as files
 import time
+
+import redis.asyncio as redis  # Added for Redis client type hinting
 
 # Third-Party Imports
 from cache import cache
@@ -42,7 +46,7 @@ from utils.pipeline import (
 from utils.stt import initialize_stt_service
 from utils.tools import base_tools, rag_tool
 from utils.transcript import TranscriptHandler, save_audio_to_file
-from utils.tts import format_tts_text, initialize_tts_service
+from utils.tts import format_tts_text, initialize_tts_service, say_with_cache
 
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
 
@@ -53,7 +57,6 @@ from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.frames.frames import (
     BotStoppedSpeakingFrame,
     Frame,
-    STTUpdateSettingsFrame,  # Keep this if needed elsewhere, or remove if only for switch_language
 )
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
@@ -110,11 +113,13 @@ def get_telephony_serialiser(provider, stream_id):
         return ExotelFrameSerializer(stream_sid=stream_id)
 
 
-# Define BotSpeakingFrameMonitor
-
-
 async def run_bot(
-    websocket_client: WebSocket, call_id, stream_id, callback_call_id, call_config=None
+    websocket_client: WebSocket,
+    call_id,
+    stream_id,
+    callback_call_id,
+    call_config=None,
+    redis_client: redis.Redis = None,  # Added redis_client parameter
 ):
     bot_logger = logger.bind(call_id=callback_call_id or call_id)
     bot_logger.info(f"Call config: {call_config}")
@@ -145,6 +150,7 @@ async def run_bot(
         "Give me a moment to find that information!",
     ]
     record_locally = False
+    use_tts_cache = False  # Default for TTS caching
     # Override defaults with call_config if provided
 
     function_call_monitor = list()
@@ -207,6 +213,7 @@ async def run_bot(
         telephony_provider = call_config.get("telephony_provider", telephony_provider)
         vad_input = call_config.get("vad_input")
         vocab = call_config.get("vocab", [])  # Get vocab list, default to empty if not present
+        use_tts_cache = call_config.get("use_tts_cache", use_tts_cache)  # Get TTS cache flag
 
     # Create the final_message_done_event for synchronization
     final_message_done_event = asyncio.Event()
@@ -556,8 +563,16 @@ async def run_bot(
         # Start recording if enabled
         if record_locally and audio_buffer:
             await audio_buffer.start_recording()
-        # Kick off the conversation.
-        await tts.say(intro_message)
+        # Kick off the conversation, using cache if enabled/available
+        # Pass the transport object to the cache function
+        await say_with_cache(
+            tts,
+            redis_client,
+            use_tts_cache,
+            intro_message,
+            transport,
+            bot_logger,
+        )
         # messages.append({"role": "system", "content": "Please introduce yourself to the user."})
         # await task.queue_frames([LLMMessagesFrame(messages)])
 

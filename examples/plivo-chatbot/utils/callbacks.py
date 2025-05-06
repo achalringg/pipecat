@@ -19,13 +19,13 @@ async def warning_callback(
     # await tts.say("I couldn't catch that. Are you still there?")
     if idle_processor.last_speaker == "user":
         message = {
-            "role": "system",
+            "role": "user",
             "content": "Politely and briefly ask them to repeat as you couldn't hear. Eg: English: Sorry can you please reapeat?; Hindi: माफ़ कीजिए, क्या आप कृपया दुबारा बोल सकते हैं?",
         }
 
     else:
         message = {
-            "role": "system",
+            "role": "user",
             "content": "The user has been quiet. Politely and briefly ask if they're still there.",
         }
 

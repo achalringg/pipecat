@@ -27,6 +27,10 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.status import HTTP_503_SERVICE_UNAVAILABLE  # Import status code
 from utils.generic_functions.common import call_config_validator
 from utils.transcript import get_transcript_text, get_transcript_url
+from utils.tts import (
+    get_tts_file_from_redis,  # Import the new function
+    put_file_on_redis,
+)
 from webcall_bot import run_webcall_bot
 
 # Add after the existing imports
@@ -50,9 +54,10 @@ async def lifespan(app: FastAPI):
     global redis_pool, redis_client, is_shutting_down
 
     # Initialize connections
-    redis_pool = redis.ConnectionPool.from_url(REDIS_URL, decode_responses=True)
+    # Set decode_responses=False to handle binary data like cached MP3s correctly
+    redis_pool = redis.ConnectionPool.from_url(REDIS_URL, decode_responses=False)
     redis_client = redis.Redis.from_pool(redis_pool)
-    logger.info("Redis connection pool initialized")
+    logger.info("Redis connection pool initialized (decode_responses=False)")
     is_shutting_down = False
     yield
     is_shutting_down = True
@@ -71,7 +76,7 @@ async def lifespan(app: FastAPI):
             await asyncio.sleep(10)
     # Clean up resources
     if redis_client:
-        await redis_client.close()
+        await redis_client.aclose()
     logger.info("Graceful shutdown completed")
     # Wait for active websocket connections to finish (with timeout)
 
@@ -138,15 +143,17 @@ def get_redis_key(call_id: str) -> str:
 
 
 async def get_call_config(call_id: str):
-    """Gets call config from or Redis."""
-    call_config_json = await redis_client.get(get_redis_key(call_id))
-    call_config = json.loads(call_config_json) if call_config_json else None
+    """Gets call config from Redis. Decodes bytes to string before JSON parsing."""
+    call_config_bytes = await redis_client.get(get_redis_key(call_id))
+    call_config = json.loads(call_config_bytes.decode("utf-8")) if call_config_bytes else None
     return call_config
 
 
 async def set_call_config(call_id: str, call_config):
-    """Sets call config in Redis."""
-    await redis_client.setex(get_redis_key(call_id), 48 * 60 * 60, json.dumps(call_config))
+    """Sets call config in Redis. Encodes JSON string to bytes."""
+    await redis_client.setex(
+        get_redis_key(call_id), 48 * 60 * 60, json.dumps(call_config).encode("utf-8")
+    )
 
 
 async def delete_call_config(call_id: str):
@@ -503,7 +510,9 @@ async def websocket_endpoint(
         call_config = await get_call_config(callback_call_id)
 
         # Run the bot with the established WebSocket connection and stream ID
-        await run_bot(websocket, call_id, stream_id, callback_call_id, call_config)
+        await run_bot(
+            websocket, call_id, stream_id, callback_call_id, call_config, redis_client
+        )  # Pass redis_client
 
     except Exception as e:
         logger.error(traceback.print_exc(), call_id=callback_call_id)
@@ -698,7 +707,9 @@ async def external_websocket_endpoint(websocket: WebSocket):
         # call_config = await get_call_config(callback_id)
 
         # Run the bot with the established WebSocket connection and stream ID
-        await run_bot(websocket, call_id, stream_id, call_id, call_config)
+        await run_bot(
+            websocket, call_id, stream_id, call_id, call_config, redis_client
+        )  # Pass redis_client
 
     except Exception as e:
         logger.error(f"Error in WebSocket connection: {str(e)}", flush=True, call_id=call_id)
@@ -818,7 +829,9 @@ async def exotel_websocket_endpoint(
         call_config["telephony_provider"] = "exotel"
 
         # Run the bot with the established WebSocket connection and stream ID
-        await run_bot(websocket, call_id, stream_id, callback_call_id, call_config)
+        await run_bot(
+            websocket, call_id, stream_id, callback_call_id, call_config, redis_client
+        )  # Pass redis_client
 
     except Exception as e:
         logger.error(
@@ -930,6 +943,51 @@ async def exotel_hangup_callback(
         logger.error("Websocket might be already closed", call_id=callback_call_id)
 
     return PlainTextResponse("", status_code=200)
+
+
+@router.post("/cache_test_mp3")
+async def put_file_on_redis_api():
+    """
+    API to cache test_cache.mp3 in Redis using put_file_on_redis.
+    """
+    global redis_client
+    mp3_path = os.path.join(os.path.dirname(__file__), "utils", "test_cache_new.mp3")
+    text = "Hello! bro, wassup."
+    try:
+        # put_file_on_redis expects a filename, not bytes
+        key = await put_file_on_redis(redis_client, text, mp3_path)
+    except Exception as e:
+        logger.error(f"Failed to cache mp3 file: {e}")
+        raise HTTPException(status_code=500, detail="Failed to cache MP3 file.")
+    return {"redis_key": key}
+
+
+@router.get("/get_tts_file")
+async def get_tts_file_api(text: str = Query(...)):
+    """
+    API endpoint to retrieve a cached TTS file from Redis and save it locally.
+    """
+    print("text", text)
+    global redis_client
+    if not redis_client:
+        raise HTTPException(status_code=503, detail="Redis client not available")
+
+    try:
+        file_path = await get_tts_file_from_redis(redis_client, text)
+        if file_path:
+            return {"status": "success", "file_path": file_path}
+        else:
+            # Distinguish between "not found" and other errors if needed
+            # For now, assume None means not found in cache
+            raise HTTPException(
+                status_code=404, detail=f"TTS data for the provided text not found in cache."
+            )
+    except HTTPException as e:
+        # Re-raise HTTPExceptions directly
+        raise e
+    except Exception as e:
+        logger.error(f"Error retrieving TTS file from Redis: {e}")
+        raise HTTPException(status_code=500, detail="Failed to retrieve TTS file from Redis.")
 
 
 @router.get("/healthcheck")
