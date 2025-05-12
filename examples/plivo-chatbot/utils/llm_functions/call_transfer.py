@@ -4,6 +4,7 @@ import urllib.parse
 import aiohttp
 from env_config import api_config  # Import api_config
 from loguru import logger
+from starlette.websockets import WebSocket
 from utils.plivo_utils import create_plivo_basic_auth_header  # Import the utility function
 
 # Define the tool schema for the LLM
@@ -32,6 +33,7 @@ async def call_transfer_handler(
     telephony_provider: str,
     call_id: str,  # Plivo CallUUID or Exotel CallSid
     bot_logger,
+    websocket_client: WebSocket,
 ):
     """
     Handles the call_transfer function call from the LLM.
@@ -97,6 +99,7 @@ async def call_transfer_handler(
                         await result_callback(
                             {"status": "success", "message": "Call transfer initiated."},
                         )
+                        await websocket_client.close()
                     else:
                         error_message = f"Plivo transfer API call failed (Status: {response.status}). Response: {response_text}"
                         bot_logger.error(error_message)
