@@ -8,6 +8,7 @@ import asyncio
 import json
 import sys
 import time
+from copy import deepcopy
 
 import aiohttp
 from cache import cache
@@ -249,7 +250,7 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
                 logger,
             ),
         )
-        tools = base_tools.copy()
+        tools = deepcopy(base_tools)
         tools.append(rag_tool)
 
     if call_config and call_config.get("tools"):

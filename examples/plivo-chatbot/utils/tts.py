@@ -1,14 +1,22 @@
+import hashlib  # Added for hashing cache keys
+import io  # Added for handling bytes as files
 import json
 import re
 import socket
 from datetime import datetime
+from pathlib import Path
 from typing import Callable, Dict, Optional
 
 import aiohttp
+import numpy as np
+import redis.asyncio as redis  # Added for Redis client type hinting
 from fastapi import HTTPException
 from loguru import logger
 from num_to_words import num_to_word as num2words
+from pydub import AudioSegment
 
+from pipecat.audio.resamplers.soxr_resampler import SOXRAudioResampler
+from pipecat.frames.frames import TTSAudioRawFrame
 from pipecat.services.azure.tts import AzureTTSService
 from pipecat.services.cartesia.tts import CartesiaHttpTTSService, CartesiaTTSService
 from pipecat.services.deepgram.tts import DeepgramTTSService
@@ -16,6 +24,7 @@ from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
 from pipecat.services.google.tts import GoogleTTSService
 from pipecat.services.tts_service import TTSService
 from pipecat.transcriptions.language import Language
+from pipecat.transports.network.fastapi_websocket import FastAPIWebsocketTransport
 
 
 def initialize_tts_service(
@@ -385,3 +394,166 @@ def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
 
     # Clean up
     return " ".join(text.split())
+
+
+# Helper function for TTS with caching, sending audio directly via transport
+async def say_with_cache(
+    tts_service,
+    redis_client: redis.Redis,
+    use_cache: bool,
+    text: str,
+    transport: FastAPIWebsocketTransport,
+    logger,
+):
+    key = f"intro_tts_{hashlib.sha256(text.encode()).hexdigest()}"
+    if use_cache and redis_client:
+        try:
+            cached_mp3 = await redis_client.get(key)
+            if cached_mp3 and len(cached_mp3) > 4:
+                logger.info(f"TTS cache hit for {key}")
+
+                # Decode with FFmpeg
+                seg = AudioSegment.from_file(io.BytesIO(cached_mp3), format="mp3")
+                pcm_int16 = np.array(seg.get_array_of_samples(), dtype=np.int16)
+
+                # Stereo → mono if needed
+                if seg.channels > 1:
+                    pcm_int16 = pcm_int16.reshape(-1, seg.channels).mean(axis=1).astype(np.int16)
+
+                # Resample to 8 kHz if needed
+                if seg.frame_rate != 8_000:
+                    resampler = SOXRAudioResampler()
+                    pcm_bytes = pcm_int16.tobytes()
+                    resampled_bytes = await resampler.resample(pcm_bytes, seg.frame_rate, 8_000)
+                    pcm_int16 = np.frombuffer(resampled_bytes, dtype=np.int16)
+
+                # Stream in 20 ms blocks
+                block_size = 160  # 160 samples @ 8 kHz = 20 ms
+                for start in range(0, len(pcm_int16), block_size):
+                    chunk = pcm_int16[start : start + block_size]
+                    if not chunk.size:
+                        break
+                    frame = TTSAudioRawFrame(
+                        audio=chunk.tobytes(),
+                        sample_rate=8_000,
+                        num_channels=1,
+                    )
+                    await transport.output().send_audio(frame)
+
+                logger.info("Finished cached playback.")
+                return True
+            else:
+                logger.info(f"TTS cache miss for {key}")
+        except Exception as e:
+            logger.error(f"Redis/decode error for {key}: {e}")
+
+    # Fallback
+    logger.info("Using live TTS service (via pipeline).")
+    await tts_service.say(text)
+    return False
+
+
+async def resample_to_8k_mp3_and_cache(
+    redis_client: redis.Redis,
+    text: str,
+    mp3_bytes: bytes,
+    ttl_seconds: int = 86_400,  # one day
+    out_bitrate: str = "24k",  # keep file tiny, still good enough for 8 kHz
+) -> str:
+    """
+    • Decode original MP3 (any sample‑rate) to PCM.
+    • soxr‑resample → 8 kHz mono.
+    • Re‑encode to MP3 @ 8 kHz (bit‑rate ~24 kbps).
+    • Push compressed result into Redis.
+    """
+    # -- 1. decode ----------------------------------------------------------
+    original = AudioSegment.from_file(io.BytesIO(mp3_bytes), format="mp3")
+
+    # -- 2. soxr resample to 8 kHz mono PCM --------------------------------
+    pcm = original.set_channels(1).get_array_of_samples()
+    pcm_np = pcm.tobytes()  # raw little‑endian 16‑bit
+    resampled = soxr.resample(
+        pcm_np,
+        original.frame_rate,
+        8_000,
+        channels=1,
+        input_dtype="int16",
+        output_dtype="int16",
+    )
+
+    # -- 3. wrap back into AudioSegment & encode MP3 ------------------------
+    seg = AudioSegment(resampled.tobytes(), frame_rate=8_000, sample_width=2, channels=1)
+    buf = io.BytesIO()
+    seg.export(buf, format="mp3", bitrate=out_bitrate)
+    mp3_8k_bytes = buf.getvalue()
+
+    # -- 4. store in Redis --------------------------------------------------
+    key = f"intro_tts_{hashlib.sha256(text.encode()).hexdigest()}"
+    await redis_client.set(key, mp3_8k_bytes, ex=ttl_seconds)
+    logger.info(
+        "Cached {} (size={} kB, TTL={} s)".format(key, len(mp3_8k_bytes) // 1024, ttl_seconds)
+    )
+    return key
+
+
+# This function is for testing the cache_tts_mp3 function
+async def cache_tts_mp3(
+    redis_client: redis.Redis,
+    text: str,
+    mp3_bytes: bytes,
+    ttl_seconds: int = 10_000,
+) -> str:
+    """
+    Cache an MP3 blob so `say_with_cache()` can play it later.
+    Returns the Redis key used, so callers can log/inspect.
+    """
+    key = f"intro_tts_{hashlib.sha256(text.encode()).hexdigest()}"
+    try:
+        # binary‑safe: Redis stores the raw bytes as‑is
+        await redis_client.set(name=key, value=mp3_bytes, ex=ttl_seconds)
+        logger.info("Cached TTS audio under {} (TTL={} s)".format(key, ttl_seconds))
+    except Exception as exc:
+        logger.error("Failed to cache TTS audio: {}".format(exc))
+    return key
+
+
+# This function is for testing the cache_tts_mp3 function
+# ffmpeg -i test_cache.mp3 \
+#        -ar 8000 \
+#        -ac 1 \
+#        -codec:a libmp3lame \
+#        -b:a 16k \
+#        test_cache_8k.mp3
+async def put_file_on_redis(redis_client, text: str, filename: str):
+    mp3_bytes = Path(filename).read_bytes()
+    return await cache_tts_mp3(redis_client, text, mp3_bytes)
+
+
+# Corrected function
+async def get_tts_file_from_redis(redis_client: redis.Redis, text: str, output_dir: str = "."):
+    """Retrieves MP3 bytes from Redis and saves them to a file."""
+    await say_with_cache(None, redis_client, True, text, None, logger)
+    key = f"intro_tts_{hashlib.sha256(text.encode()).hexdigest()}"
+    mp3_bytes = await redis_client.get(key)
+
+    print(f"Retrieved bytes for key {key}: {len(mp3_bytes) if mp3_bytes else 'None'}")
+
+    if mp3_bytes:
+        print(mp3_bytes[:4])
+        # Ensure output directory exists
+        output_path = Path(output_dir)
+        output_path.mkdir(parents=True, exist_ok=True)
+
+        # Construct filename using the hash key
+        filename = output_path / f"{key}.mp3"
+        try:
+            with open(filename, "wb") as f:
+                f.write(mp3_bytes)
+            print(f"Successfully saved MP3 to: {filename}")
+            return str(filename)  # Return the path to the saved file
+        except Exception as e:
+            print(f"Error saving MP3 file {filename}: {e}")
+            return None
+    else:
+        print(f"No data found in Redis for key: {key}")
+        return None
