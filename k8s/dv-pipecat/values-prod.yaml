@@ -41,7 +41,7 @@ resources:
 
 autoscaling:
   enabled: false # Enable HPA for production
-  minReplicas: 3
+  minReplicas: 5
   maxReplicas: 10 # Adjust max replicas based on expected peak load
   targetCPUUtilizationPercentage: 75 # Target slightly lower CPU to handle spikes
   targetMemoryUtilizationPercentage: 75 # Target memory utilization
