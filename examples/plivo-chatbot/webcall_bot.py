@@ -249,7 +249,8 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
                 logger,
             ),
         )
-        base_tools.append(rag_tool)
+        tools = base_tools.copy()
+        tools.append(rag_tool)
 
     if call_config and call_config.get("tools"):
         for tool in call_config.get("tools"):
@@ -276,9 +277,10 @@ async def run_webcall_bot(call_id, call_config, update_call_status_url):
                         logger,
                     ),
                 )
-                base_tools.append(tool)
+                tools.append(tool)
 
-    tools = convert_tools_for_llm_provider(base_tools, llm_provider)
+    # Use the local tools list that was built above
+    tools = convert_tools_for_llm_provider(tools, llm_provider)
 
     messages = [
         {
