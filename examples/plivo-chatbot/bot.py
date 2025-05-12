@@ -261,7 +261,9 @@ async def run_bot(
 
     # Switch language tool
     if "switch_language" in prompt:
-        tool_candidates.append((switch_language_tool, switch_language_tool["name"], "switch_language"))
+        tool_candidates.append(
+            (switch_language_tool, switch_language_tool["name"], "switch_language")
+        )
         dedup_names.add(switch_language_tool["name"])
 
     # Call transfer tool
@@ -343,6 +345,7 @@ async def run_bot(
             telephony_provider,
             call_id,
             bot_logger,
+            websocket_client,
         ),
         "dtmf_output": lambda fn,
         tool_call_id,
