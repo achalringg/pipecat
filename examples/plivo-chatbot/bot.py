@@ -388,7 +388,7 @@ async def run_bot(
         all_tools.append(tool_dict)
         if handler_key:
             llm.register_function(tool_name, handler_map[handler_key])
-    bot_logger.debug(f"Registered #tools: {all_tools}")
+    bot_logger.debug(f"Registered #tools: {len(all_tools)}")
     function_schemas = [tool_json_to_function_schema(tool) for tool in all_tools]
     bot_logger.debug(f"Function #schemas: {len(function_schemas)}")
     tools_schema = ToolsSchema(standard_tools=function_schemas)
