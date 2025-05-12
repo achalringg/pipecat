@@ -261,9 +261,7 @@ async def run_bot(
 
     # Switch language tool
     if "switch_language" in prompt:
-        tool_candidates.append(
-            (switch_language_tool, switch_language_tool["name"], "switch_language")
-        )
+        tool_candidates.append((switch_language_tool, switch_language_tool["name"], "switch_language"))
         dedup_names.add(switch_language_tool["name"])
 
     # Call transfer tool
