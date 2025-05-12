@@ -9,6 +9,7 @@ import asyncio
 import hashlib  # Added for hashing cache keys
 import io  # Added for handling bytes as files
 import time
+from copy import deepcopy
 
 import redis.asyncio as redis  # Added for Redis client type hinting
 
@@ -36,12 +37,12 @@ from utils.llm_functions.generic_function import generic_function_handler
 from utils.llm_functions.query_kb import query_knowledge_base
 from utils.llm_functions.switch_language import switch_language_handler, switch_language_tool
 from utils.pipeline import (
+    initialise_dtmf_input,
     initialize_filler_config,
     initialize_hold_detector,
     initialize_stt_mute_strategy,
     initialize_user_idle,
     initialize_voicemail_detector,
-    initialise_dtmf_input,
 )
 from utils.stt import initialize_stt_service
 from utils.tools import base_tools, rag_tool
@@ -249,9 +250,7 @@ async def run_bot(
     # Build a list of (tool_dict, tool_name, handler_func or None) tuples
     tool_candidates = []
     dedup_names = set()
-
-    # Base tool(s)
-    for t in base_tools:
+    for t in deepcopy(base_tools):
         tool_candidates.append((t, t["name"], "end_call" if t["name"] == "end_call" else None))
         dedup_names.add(t["name"])
 
@@ -389,8 +388,9 @@ async def run_bot(
         all_tools.append(tool_dict)
         if handler_key:
             llm.register_function(tool_name, handler_map[handler_key])
-
+    bot_logger.debug(f"Registered #tools: {all_tools}")
     function_schemas = [tool_json_to_function_schema(tool) for tool in all_tools]
+    bot_logger.debug(f"Function #schemas: {len(function_schemas)}")
     tools_schema = ToolsSchema(standard_tools=function_schemas)
 
     # Pass the extracted vocab list to initialize_stt_service
