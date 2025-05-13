@@ -247,6 +247,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         self._aggregation_event = asyncio.Event()
         self._aggregation_task = None
         self._last_llm_start_time = 0
+        self._latest_final_transcript = ""
 
     def reset(self):
         super().reset()
@@ -354,6 +355,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         # Make sure we really have some text.
         if not text.strip():
             return
+        self._latest_final_transcript = text
 
         self._aggregation += f" {text}" if self._aggregation else text
         # We just got a final result, so let's reset interim results.
@@ -365,7 +367,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
             should_push = False
 
             # Condition 1: Not user speaking and time since stopped < 1 second
-            if time_since_stopped < 1.0:
+            if time_since_stopped < 1.0 and self._latest_final_transcript != text:
                 self.logger.debug(
                     f"Pushing aggregation: User stopped speaking {time_since_stopped:.2f}s ago (< 1s)."
                 )
