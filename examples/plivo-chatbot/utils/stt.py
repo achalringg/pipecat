@@ -24,7 +24,7 @@ def initialize_stt_service(
 ):
     if stt_provider == "deepgram":
         deepgram_language = language
-        if "hi" or "hi-IN" in additional_languages:
+        if any(lang in additional_languages for lang in ["hi", "hi-IN"]):
             deepgram_language = "hi"
         # Start with default keywords
         keywords = []
