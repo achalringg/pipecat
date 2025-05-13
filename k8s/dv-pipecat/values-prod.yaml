@@ -1,5 +1,5 @@
 # Production specific values for dv-pipecat.
-replicaCount: 5 # Start with more replicas for production
+replicaCount: 10 # Start with more replicas for production
 
 image:
   # repository: asia-south1-docker.pkg.dev/PROJECT_ID/REPOSITORY/dv-pipecat # Set by GitHub Action
@@ -36,7 +36,7 @@ resources:
     cpu: 2.5 # 1 vCPU
     memory: 3Gi # Slightly higher memory limit for prod
   requests:
-    cpu: 2 # 0.5 vCPU
+    cpu: 1 # 0.5 vCPU
     memory: 2Gi
 
 autoscaling:
