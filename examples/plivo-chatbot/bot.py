@@ -133,6 +133,7 @@ async def run_bot(
     tts_voice = "en-US-SaraNeural"
     intro_message = "Hi there!"
     language = "en-IN"
+    additional_languages = []
     prompt = "You are a helpful LLM in an audio call. Your goal is to demonstrate your capabilities in a succinct way. Your output will be converted to audio so don't include special characters in your answers. Respond to what the user said in a creative and helpful way. When you feel the conversation has reached a natural conclusion, you can use the end_call function to end the call."
     stt_provider = "azure"
     mute_during_intro = False
@@ -201,6 +202,7 @@ async def run_bot(
             await weaviate_client.connect()
 
         language = call_config.get("language", language)
+        additional_languages = call_config.get("add_langs", additional_languages)
         stt_provider = call_config.get("stt_provider", stt_provider)
         mute_during_intro = call_config.get("mute_during_intro", mute_during_intro)
         mute_while_bot_speaking = call_config.get(
@@ -398,6 +400,7 @@ async def run_bot(
     stt = initialize_stt_service(
         stt_provider=stt_provider,
         language=language,
+        additional_languages=additional_languages,
         logger=bot_logger,
         record_locally=record_locally,
         vocab=vocab,  # Pass the vocab list here

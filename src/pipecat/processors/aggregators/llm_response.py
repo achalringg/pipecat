@@ -246,6 +246,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
 
         self._aggregation_event = asyncio.Event()
         self._aggregation_task = None
+        self._last_llm_start_time = 0
 
     def reset(self):
         super().reset()
@@ -295,6 +296,8 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
             self.set_tools(frame.tools)
         elif isinstance(frame, LLMSetToolChoiceFrame):
             self.set_tool_choice(frame.tool_choice)
+        elif isinstance(frame, LLMFullResponseStartFrame):
+            self._last_llm_start_time = time.time()
         else:
             await self.push_frame(frame, direction)
 
@@ -368,7 +371,11 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
                 )
                 should_push = True
             # Condition 2: Not user speaking, not bot speaking, and time since stopped < 3 seconds
-            elif not self._bot_speaking and time_since_stopped < 3.0:
+            elif (
+                not self._bot_speaking
+                and time_since_stopped < 3.0
+                and time.time() - self._last_llm_start_time > 3.0
+            ):
                 self.logger.debug(
                     f"Pushing aggregation: User stopped speaking {time_since_stopped:.2f}s ago (< 3s) and bot is silent."
                 )

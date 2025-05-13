@@ -227,6 +227,11 @@ def my_num2words(n, lang):
         integer_part = int(n)
         frac_str = str(n).split(".")[1]
         int_words = my_num2words(integer_part, lang)
+        # Skip if every digit in the fraction is zero (e.g., 5.0)
+        if not frac_str.strip("0"):
+            return int_words
+        # Drop trailing zeros so 1.20 → '2' (not '2 0')
+        frac_str = frac_str.rstrip("0")
         frac_words = " ".join(num2words(int(d), lang=lang) for d in frac_str)
         return f"{int_words} point {frac_words}"
     else:

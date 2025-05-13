@@ -170,6 +170,9 @@ class AzureSTTService(STTService):
 
     async def set_language(self, language: Language):
         """Updates the primary recognition language for Azure STT service."""
+        if self._additional_languages and language in self._additional_languages:
+            self.logger.info(f"Language {language} is already in additional languages, skipping.")
+            return
         self.logger.info(f"Switching STT language to: [{language}]")
 
         # Convert to Azure's language code format
