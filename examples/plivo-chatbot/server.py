@@ -620,7 +620,7 @@ async def plivo_hangup_callback(
                 )
                 del websocket_connections[callback_call_id]
     except Exception as e:
-        logger.error("Websocket might be already closed", call_id=callback_call_id)
+        logger.warning("Websocket might be already closed", call_id=callback_call_id)
 
     return PlainTextResponse("", status_code=200)
     """

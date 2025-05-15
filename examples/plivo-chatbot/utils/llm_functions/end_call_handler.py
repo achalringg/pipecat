@@ -60,7 +60,7 @@ async def end_call(
                         )
                         return True
                     else:
-                        logger.error(
+                        logger.warning(
                             "Failed to end the call with Plivo. Status: {}".format(response.status),
                             call_id=callback_call_id,
                         )
