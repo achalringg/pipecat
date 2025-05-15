@@ -8,7 +8,7 @@ from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Optional
 
-from loguru import logger
+from loguru import Logger, logger
 from pydantic import BaseModel
 
 from pipecat.audio.utils import calculate_audio_volume, exp_smoothing
@@ -70,8 +70,8 @@ class VADAnalyzer(ABC):
         self._sample_rate = self._init_sample_rate or sample_rate
         self.set_params(self._params)
 
-    def set_params(self, params: VADParams):
-        logger.info(f"Setting VAD params to: {params}")
+    def set_params(self, params: VADParams, bot_logger: Optional[Logger] = None):
+        (bot_logger or logger).info(f"Setting VAD params to: {params}")
         self._params = params
         self._vad_frames = self.num_frames_required()
         self._vad_frames_num_bytes = self._vad_frames * self._num_channels * 2
