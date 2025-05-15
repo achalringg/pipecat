@@ -167,9 +167,11 @@ class UserIdleProcessor(FrameProcessor):
                 self._idle_event.set()
             elif isinstance(frame, FunctionCallInProgressFrame):
                 self._function_call_in_progress = True
+                self.logger.debug("Function call in progress")
                 self._idle_event.set()
             elif isinstance(frame, (FunctionCallResultFrame, FunctionCallCancelFrame)):
                 self._function_call_in_progress = False
+                self.logger.debug("Got Function call result")
                 self._idle_event.set()
 
     async def cleanup(self) -> None:

@@ -522,18 +522,18 @@ class LLMAssistantContextAggregator(LLMContextResponseAggregator):
         self.reset()
 
     async def _handle_function_call_in_progress(self, frame: FunctionCallInProgressFrame):
-        logger.debug(
+        self.logger.debug(
             f"{self} FunctionCallInProgressFrame: [{frame.function_name}:{frame.tool_call_id}]"
         )
         await self.handle_function_call_in_progress(frame)
         self._function_calls_in_progress[frame.tool_call_id] = frame
 
     async def _handle_function_call_result(self, frame: FunctionCallResultFrame):
-        logger.debug(
+        self.logger.debug(
             f"{self} FunctionCallResultFrame: [{frame.function_name}:{frame.tool_call_id}]"
         )
         if frame.tool_call_id not in self._function_calls_in_progress:
-            logger.warning(
+            self.logger.warning(
                 f"FunctionCallResultFrame tool_call_id [{frame.tool_call_id}] is not running"
             )
             return
@@ -568,7 +568,7 @@ class LLMAssistantContextAggregator(LLMContextResponseAggregator):
             task.add_done_callback(self._context_updated_task_finished)
 
     async def _handle_function_call_cancel(self, frame: FunctionCallCancelFrame):
-        logger.debug(
+        self.logger.debug(
             f"{self} FunctionCallCancelFrame: [{frame.function_name}:{frame.tool_call_id}]"
         )
         if frame.tool_call_id not in self._function_calls_in_progress:
@@ -579,12 +579,12 @@ class LLMAssistantContextAggregator(LLMContextResponseAggregator):
             del self._function_calls_in_progress[frame.tool_call_id]
 
     async def _handle_user_image_frame(self, frame: UserImageRawFrame):
-        logger.debug(
+        self.logger.debug(
             f"{self} UserImageRawFrame: [{frame.request.function_name}:{frame.request.tool_call_id}]"
         )
 
         if frame.request.tool_call_id not in self._function_calls_in_progress:
-            logger.warning(
+            self.logger.warning(
                 f"UserImageRawFrame tool_call_id [{frame.request.tool_call_id}] is not running"
             )
             return

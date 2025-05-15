@@ -216,7 +216,7 @@ async def make_api_request(
 
 
 async def cache_and_process_api_response(
-    response_json, tool_config, function_name, args, use_cache, cache_ttl
+    response_json, tool_config, function_name, args, use_cache, cache_ttl, logger
 ):
     """Process API response: cache raw result and apply response handler if needed."""
     # Cache the raw result before applying response handler
@@ -228,6 +228,6 @@ async def cache_and_process_api_response(
     # Apply response handler if specified
     response_handler = tool_config.get("response_formatter")
     if response_handler and response_handler in response_formatters:
-        response_json = await response_formatters[response_handler](response_json, args)
+        response_json = await response_formatters[response_handler](response_json, args, logger)
 
     return response_json

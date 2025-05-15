@@ -124,7 +124,7 @@ class BaseInputTransport(FrameProcessor):
         # All other system frames
         elif isinstance(frame, VADParamsUpdateFrame):
             if self.vad_analyzer:
-                self.vad_analyzer.set_params(frame.params)
+                self.vad_analyzer.set_params(frame.params, bot_logger=self.logger)
         elif isinstance(frame, SystemFrame):
             await self.push_frame(frame, direction)
         # Control frames
