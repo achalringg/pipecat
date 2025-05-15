@@ -9,9 +9,7 @@ import json
 import re
 import traceback
 
-
 import pandas as pd
-from loguru import logger
 from num_to_words import num_to_word as num2words
 
 # Dictionary to store all registered response formatters
@@ -30,13 +28,13 @@ def register_response_formatter(name):
 
 # Example response formatter
 @register_response_formatter("practo_slots_formatter")
-async def practo_slots_formatter(response_data, args):
+async def practo_slots_formatter(response_data, args, logger):
     def _num_to_word(num):
         return num2words(num, lang="en")
 
     """Process order details response."""
     logger.debug(
-        f"Processing order details response for doctor: {args.get('doctor_id', 'unknown')}"
+        f"Processing order details response for doctor: {args.get('doctor_reference_id', 'unknown')}"
     )
     logger.debug(f"Response: {response_data}")
 
@@ -105,7 +103,6 @@ async def practo_slots_formatter(response_data, args):
             axis=1,
         )
 
-
         filtered_df["available_slot"] = filtered_df["prefix"] + " " + filtered_df["hour"]
         filtered_df.drop(columns=["ts"], inplace=True)
         llm_df = filtered_df[
@@ -119,7 +116,7 @@ async def practo_slots_formatter(response_data, args):
 
 
 @register_response_formatter("cred_order_details_formatter")
-async def cred_order_details_formatter(data, args):
+async def cred_order_details_formatter(data, args, logger):
     logger.debug(f"Processing order details response for cred: {args.get('order_id', 'unknown')}")
     logger.debug(f"Response: {data}")
 

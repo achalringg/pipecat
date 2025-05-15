@@ -123,7 +123,7 @@ async def generic_function_handler(
 
                 # Process the response
                 processed_response = await cache_and_process_api_response(
-                    response_json, tool_config, function_name, args, use_cache, cache_ttl
+                    response_json, tool_config, function_name, args, use_cache, cache_ttl, logger
                 )
                 await result_callback({"status": "success", "data": processed_response})
         except Exception as e:
