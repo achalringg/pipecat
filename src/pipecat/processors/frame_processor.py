@@ -237,6 +237,7 @@ class FrameProcessor(BaseObject):
             # Extract call_id from StartFrame metadata and set it
             if frame.metadata and "call_id" in frame.metadata:
                 self.logger = logger.bind(call_id=frame.metadata["call_id"])
+                self._metrics.set_logger(self.logger)
             await self.__start(frame)
         elif isinstance(frame, StartInterruptionFrame):
             await self._start_interruption()
