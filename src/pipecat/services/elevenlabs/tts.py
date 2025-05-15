@@ -136,7 +136,12 @@ def build_elevenlabs_voice_settings(
         if settings["use_speaker_boost"] is not None:
             voice_settings["use_speaker_boost"] = settings["use_speaker_boost"]
         if settings["speed"] is not None:
-            voice_settings["speed"] = settings["speed"]
+            speed = settings["speed"]
+            if speed < 0.7:
+                speed = 0.7
+            elif speed > 1.2:
+                speed = 1.2
+            voice_settings["speed"] = speed
     else:
         if settings["style"] is not None:
             logger.warning(
@@ -147,9 +152,12 @@ def build_elevenlabs_voice_settings(
                 "'use_speaker_boost' is set but will not be applied because 'stability' and 'similarity_boost' are not both set."
             )
         if settings["speed"] is not None:
-            logger.warning(
-                "'speed' is set but will not be applied because 'stability' and 'similarity_boost' are not both set."
-            )
+            speed = settings["speed"]
+            if speed < 0.7:
+                speed = 0.7
+            elif speed > 1.2:
+                speed = 1.2
+            voice_settings["speed"] = speed
 
     return voice_settings or None
 
