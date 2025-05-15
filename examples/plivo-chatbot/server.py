@@ -152,18 +152,19 @@ async def get_call_config(call_id: str):
 async def set_call_config(call_id: str, call_config):
     """Sets call config in Redis. Encodes JSON string to bytes."""
     await redis_client.setex(
-        get_redis_key(call_id), 48 * 60 * 60, json.dumps(call_config).encode("utf-8")
+        get_redis_key(call_id), 60 * 60, json.dumps(call_config).encode("utf-8")
     )
 
 
 async def delete_call_config(call_id: str):
-    """Deletes call config from  Redis."""
-    try:
-        redis_key = get_redis_key(call_id)
-        if await redis_client.exists(redis_key):
-            await redis_client.delete(redis_key)
-    except Exception as e:
-        logger.error(f"Error deleting call config for call_id {call_id}: {e}", call_id=call_id)
+    return
+    """We might not need this as we have an expiry of 1 hour."""
+    # try:
+    #     redis_key = get_redis_key(call_id)
+    #     if await redis_client.exists(redis_key):
+    #         await redis_client.delete(redis_key)
+    # except Exception as e:
+    #     logger.error(f"Error deleting call config for call_id {call_id}: {e}", call_id=call_id)
 
 
 @router.post("/inbound_plivo_hangup")
