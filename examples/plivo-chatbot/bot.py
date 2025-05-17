@@ -243,7 +243,12 @@ async def run_bot(
         ),
     )
 
-    llm = initialize_llm_service(llm_provider=llm_provider, llm_model=llm_model)
+    # Initialize LLM service, passing Azure deployment if provided
+    llm = initialize_llm_service(
+        llm_provider=llm_provider,
+        llm_model=llm_model,
+        azure_deployment=call_config.get("azure_deployment") if call_config else None,
+    )
 
     # In the run_bot function, before defining end_call_function
     task_references = []
