@@ -42,6 +42,8 @@ if os.path.isdir(SECRETS_DIR):
         "ELEVENLABS_VOICE_ID",
         "AZURE_SPEECH_API_KEY",
         "AZURE_SPEECH_REGION",
+        "AZURE_CHATGPT_API_KEY",
+        "AZURE_CHATGPT_ENDPOINT",
         "NGROK_URL",
         "PLIVO_AUTH_ID",
         "PLIVO_AUTH_TOKEN",
@@ -89,6 +91,8 @@ class Config(BaseSettings):
     ELEVENLABS_VOICE_ID: Optional[str] = None
     AZURE_SPEECH_API_KEY: Optional[str] = None
     AZURE_SPEECH_REGION: Optional[str] = None
+    AZURE_CHATGPT_API_KEY: Optional[str] = None
+    AZURE_CHATGPT_ENDPOINT: Optional[str] = None
     NGROK_URL: Optional[str] = None
     PLIVO_AUTH_ID: Optional[str] = None
     PLIVO_AUTH_TOKEN: Optional[str] = None
