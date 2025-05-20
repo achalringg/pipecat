@@ -16,12 +16,10 @@ import redis.asyncio as redis
 import uvicorn
 from bot import run_bot
 from botocore.exceptions import ClientError
-from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, WebSocket
+from env_config import api_config
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
-
-# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
-from pipecat.utils import logger_config
 from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.status import HTTP_503_SERVICE_UNAVAILABLE  # Import status code
@@ -32,6 +30,9 @@ from utils.tts import (
     put_file_on_redis,
 )
 from webcall_bot import run_webcall_bot
+
+# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
+from pipecat.utils import logger_config
 
 # Add after the existing imports
 session = aioboto3.Session(
@@ -83,6 +84,13 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 router = APIRouter()
+
+
+# Dependency to verify X-API-KEY header for specific endpoints
+async def verify_x_api_key_header(x_api_key: str = Header(None)):
+    if not x_api_key or x_api_key != api_config.X_API_KEY:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
 
 ngrok_url = os.getenv("NGROK_URL")
 print("ngrok_url:", ngrok_url)
@@ -300,7 +308,7 @@ async def make_plivo_inbound_call(request: Request):
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
-@router.post("/call")
+@router.post("/call", dependencies=[Depends(verify_x_api_key_header)])
 async def make_call(request: Request):
     try:
         call_details = await request.json()
@@ -776,7 +784,6 @@ async def make_exotel_call(request: Request):  # Renamed function to avoid confl
                     error_message = await response.text()
                     logger.error(f"Error initiating Exotel call: {error_message}", call_id=call_id)
                     raise HTTPException(status_code=response.status, detail=error_message)
-        # )
     except HTTPException as e:
         logger.error(f"Exception occurred in make_call: {e}", call_id=call_id)
         raise e  # Re-raise the HTTPException to send the same status code and message

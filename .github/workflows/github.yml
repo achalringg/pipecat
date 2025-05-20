@@ -9,7 +9,7 @@ on:
 env:
   PROJECT_ID: desivocalprod01
   REGION: asia-south1
-  REPOSITORY: desivocal-registry
+  REPOSITORY: ${{ github.ref == 'refs/heads/dv-main' && 'ringg-registry-prod' || 'ringg-registry-stage' }}
   IMAGE_NAME: dv-pipecat
   # Determine cluster and secrets based on the target branch (dv-main for prod, others for stage)
   CLUSTER: ${{ github.ref == 'refs/heads/dv-main' && 'desivocal-prod-us-e1-cluster' || 'desivocal-staging-cluster' }}
