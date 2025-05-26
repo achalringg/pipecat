@@ -66,6 +66,7 @@ if os.path.isdir(SECRETS_DIR):
         "LIVEKIT_API_SECRET",
         "CALLING_BACKEND_API_KEY",
         "X_API_KEY",
+        "WEAVIATE_HOST",
     ]
     loaded_secrets_count = 0
     for secret_name in secrets_to_read:
@@ -116,6 +117,7 @@ class Config(BaseSettings):
     LIVEKIT_API_SECRET: Optional[str] = None
     CALLING_BACKEND_API_KEY: Optional[str] = None
     X_API_KEY: Optional[str] = None
+    WEAVIATE_HOST: str = "weaviate_host"
 
     class Config:
         # Keep env_file for local development fallback, although environment vars take precedence.
