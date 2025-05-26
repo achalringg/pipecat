@@ -4,18 +4,18 @@ import weaviate
 from dotenv import load_dotenv
 from weaviate.classes.init import AdditionalConfig, Timeout
 from weaviate.connect import ConnectionParams
+from env_config import api_config
 
 load_dotenv(override=True)
 
 
 def get_weaviate_client():
-    WEAVIATE_HOST = "10.130.0.47"
     return weaviate.WeaviateAsyncClient(
         connection_params=ConnectionParams.from_params(
-            http_host=WEAVIATE_HOST,
+            http_host=api_config.WEAVIATE_HOST,
             http_port=8080,
             http_secure=False,
-            grpc_host=WEAVIATE_HOST,
+            grpc_host=api_config.WEAVIATE_HOST,
             grpc_port=50051,
             grpc_secure=False,
         ),
