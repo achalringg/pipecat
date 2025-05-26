@@ -27,8 +27,9 @@ async def generic_function_handler(
     function_call_monitor.append(f"{function_name}_called")
     # speak a filler word only 60% of the times
     if random.random() < 0.6:
-        phrase = random.choice(pre_query_phrases)
-        await tts.say(phrase)
+        if len(pre_query_phrases) > 0:
+            phrase = random.choice(pre_query_phrases)
+            await tts.say(phrase)
     tool_config = None
     if call_config and call_config.get("tools"):
         for tool in call_config.get("tools"):

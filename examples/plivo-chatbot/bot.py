@@ -145,12 +145,7 @@ async def run_bot(
     vocab = []  # Default to empty list
     idle_timeout_warning = 5
     idle_timeout_end = 10
-    pre_query_phrases = [
-        "Let me check this for you",
-        "Give me a second to look this up",
-        "Hang on, I'm checking for that!",
-        "Give me a moment to find that information!",
-    ]
+    pre_query_phrases = []
     record_locally = False
     use_tts_cache = False  # Default for TTS caching
     # Override defaults with call_config if provided
