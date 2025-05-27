@@ -34,8 +34,7 @@ async def query_knowledge_base(
     collection = weaviate_client.collections.get(collection_name)
     response = await collection.query.near_text(
         query=question,
-        limit=3,
-        distance=0.7,
+        limit=4,
         filters=Filter.by_property("knowledge_base_id").equal(kb_id),
     )
     end = time.perf_counter()
