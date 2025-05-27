@@ -18,16 +18,14 @@ async def query_knowledge_base(
     logger,
 ):
     function_call_monitor.append("query_knowledge_base_called")
-    phrase = random.choice(pre_query_phrases)
-    await tts.say(phrase)
+    if random.random() < 0.6:
+        if len(pre_query_phrases) > 0:
+            phrase = random.choice(pre_query_phrases)
+            await tts.say(phrase)
+
     logger.info(f"Querying knowledge base for question {tool_call_id}: {arguments['question']}")
     question = arguments["question"]
-    formatting_instructions = (
-        "Format the result in a concise answer. The number of words should be less than 50 words. "
-        "Answer only to the query which user asked and don't add anything extra. "
-        "Also convert numbers to words as needed. query-> "
-    )
-    formatting_instructions += question
+
     kb_id = kb_name_to_id_map[arguments["rag_file_name"]]
     start = time.perf_counter()
 
