@@ -19,6 +19,8 @@ from pipecat.frames.frames import (
     FunctionCallInProgressFrame,
     FunctionCallResultFrame,
     InputDTMFFrame,
+    StartUserIdleProcessorFrame,
+    StopUserIdleProcessorFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
 )
@@ -173,6 +175,13 @@ class UserIdleProcessor(FrameProcessor):
                 self._function_call_in_progress = False
                 self.logger.debug("Got Function call result")
                 self._idle_event.set()
+            elif isinstance(frame, StartUserIdleProcessorFrame):
+                if not self._idle_task:
+                    self.logger.debug("Starting Idle Processor")
+                    self._create_idle_task()
+            elif isinstance(frame, StopUserIdleProcessorFrame):
+                self.logger.debug("Stopping Idle Processor")
+                await self._stop()
 
     async def cleanup(self) -> None:
         """Cleans up resources when processor is shutting down."""

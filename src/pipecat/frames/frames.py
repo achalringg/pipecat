@@ -865,3 +865,24 @@ class MixerEnableFrame(MixerControlFrame):
     """Control frame to enable or disable the mixer at runtime."""
 
     enable: bool
+
+
+@dataclass
+class StartUserIdleProcessorFrame(SystemFrame):
+    """Frame to start the UserIdleProcessor monitoring."""
+
+    pass
+
+
+@dataclass
+class StopUserIdleProcessorFrame(SystemFrame):
+    """Frame to stop the UserIdleProcessor monitoring."""
+
+    pass
+
+
+@dataclass
+class WaitForDTMFFrame(ControlFrame):
+    """Frame to stop the UserIdleProcessor monitoring."""
+
+    pass

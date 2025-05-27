@@ -36,6 +36,7 @@ from utils.llm_functions.end_call_handler import end_call_function
 from utils.llm_functions.generic_function import generic_function_handler
 from utils.llm_functions.query_kb import query_knowledge_base
 from utils.llm_functions.switch_language import switch_language_handler, switch_language_tool
+from utils.llm_functions.wait_for_dtmf import wait_for_dtmf_handler, wait_for_dtmf_tool
 from utils.pipeline import (
     initialise_dtmf_input,
     initialize_filler_config,
@@ -278,6 +279,10 @@ async def run_bot(
         tool_candidates.append((dtmf_output_tool, dtmf_output_tool["name"], "dtmf_output"))
         dedup_names.add(dtmf_output_tool["name"])
 
+    if "wait_for_dtmf" in prompt:
+        tool_candidates.append((wait_for_dtmf_tool, wait_for_dtmf_tool["name"], "wait_for_dtmf"))
+        dedup_names.add(wait_for_dtmf_tool["name"])
+
     # Custom tools from call_config
     if call_config and call_config.get("tools"):
         for tool in call_config["tools"]:
@@ -381,6 +386,21 @@ async def run_bot(
             cache,
             response_formatters,
             function_call_monitor,
+            bot_logger,
+        ),
+        "wait_for_dtmf": lambda fn,
+        tool_call_id,
+        args,
+        llm,
+        context,
+        result_callback: wait_for_dtmf_handler(
+            fn,
+            tool_call_id,
+            args,
+            llm,
+            context,
+            result_callback,
+            call_config.get("dtmf_input", {}).get("timeout", 5.0),
             bot_logger,
         ),
     }

@@ -1,14 +1,19 @@
 import asyncio
 
 from pipecat.frames.frames import (
+    BotSpeakingFrame,
+    CancelFrame,
     EndFrame,
     Frame,
     InputDTMFFrame,
     StartInterruptionFrame,
+    StartUserIdleProcessorFrame,
     StopInterruptionFrame,
+    StopUserIdleProcessorFrame,
     TranscriptionFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
+    WaitForDTMFFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.utils.time import time_now_iso8601
@@ -42,6 +47,15 @@ class DTMFAggregator(FrameProcessor):
         self._digit_aggregate_task = None
         self._end_on = end_on if end_on else set()
         self._reset_on = reset_on if reset_on else set()
+        self._stopped_idle_processor = False
+
+    async def _start_idle_processor(self):
+        await self.push_frame(StartUserIdleProcessorFrame())
+        self._stopped_idle_processor = False
+
+    async def _stop_idle_processor(self):
+        await self.push_frame(StopUserIdleProcessorFrame())
+        self._stopped_idle_processor = True
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         # Handle DTMF frames.
@@ -66,15 +80,34 @@ class DTMFAggregator(FrameProcessor):
                 if self._digits and len(self._aggregation) == self._digits:
                     await self.flush_aggregation(direction)
                     self._aggregation = ""
+            if self._stopped_idle_processor:
+                await self._start_idle_processor()
 
-        elif isinstance(frame, EndFrame):
+        elif isinstance(frame, (EndFrame, CancelFrame)):
             # For EndFrame, flush any pending aggregation and stop the digit aggregation task.
             if self._aggregation:
                 await self.flush_aggregation(direction)
             if self._digit_aggregate_task:
                 await self._stop_digit_aggregate_task()
+        elif isinstance(frame, WaitForDTMFFrame):
+            self.logger.debug("Received WaitForDTMFFrame: Waiting for DTMF input")
+            if self._digit_aggregate_task is None:
+                self._digit_aggregate_task = self.create_task(
+                    self._digit_agg_handler(direction, raise_timeout=True)
+                )
+                self._digit_event.set()
+            await self._stop_idle_processor()
+        elif isinstance(frame, StartInterruptionFrame):
+            self.logger.debug("Received StartInterruptionFrame: Starting idle processor")
+            if self._stopped_idle_processor:
+                await self._start_idle_processor()
+            if self._aggregation:
+                await self.flush_aggregation(direction)
+        elif isinstance(frame, BotSpeakingFrame):
+            if self._digit_aggregate_task is not None:
+                self._digit_event.set()
 
-    async def _digit_agg_handler(self, direction: FrameDirection):
+    async def _digit_agg_handler(self, direction: FrameDirection, raise_timeout=False):
         """Idle task that waits for new DTMF activity. If no new digit is received within
         the timeout period, the current aggregation is flushed.
         """
@@ -84,12 +117,12 @@ class DTMFAggregator(FrameProcessor):
                 await asyncio.wait_for(self._digit_event.wait(), timeout=self._idle_timeout)
             except asyncio.TimeoutError:
                 # No new digit arrived within the timeout period; flush aggregation if non-empty.
-                await self.flush_aggregation(direction)
+                await self.flush_aggregation(direction, raise_timeout)
             finally:
                 # Clear the event for the next cycle.
                 self._digit_event.clear()
 
-    async def flush_aggregation(self, direction: FrameDirection):
+    async def flush_aggregation(self, direction: FrameDirection, raise_timeout=False):
         """Flush the aggregated digits by emitting a TranscriptionFrame downstream."""
         if self._aggregation:
             # Todo: Change to different frame type if we decide to handle it in llm processor separately.
@@ -101,6 +134,14 @@ class DTMFAggregator(FrameProcessor):
             await self.push_frame(aggregated_frame, direction)
             await self.push_frame(StopInterruptionFrame())
             self._aggregation = ""
+        elif raise_timeout and self._stopped_idle_processor:
+            transcript_frame = TranscriptionFrame(
+                "User didn't press any digits on the keyboard.", "", time_now_iso8601()
+            )
+            transcript_frame.metadata["push_aggregation"] = True
+            await self.push_frame(transcript_frame)
+            if self._stopped_idle_processor:
+                await self._start_idle_processor()
 
     async def _stop_digit_aggregate_task(self):
         """Cancels the digit aggregation task if it exists."""
