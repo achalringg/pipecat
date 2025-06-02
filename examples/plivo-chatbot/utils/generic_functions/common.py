@@ -228,6 +228,11 @@ async def cache_and_process_api_response(
     # Apply response handler if specified
     response_handler = tool_config.get("response_formatter")
     if response_handler and response_handler in response_formatters:
-        response_json = await response_formatters[response_handler](response_json, args, logger)
+        formatter_args = args.copy()
+        
+        if "responseSelectedKeys" in tool_config:
+            formatter_args["responseSelectedKeys"] = tool_config["responseSelectedKeys"]
+        
+        response_json = await response_formatters[response_handler](response_json, formatter_args, logger)
 
     return response_json
