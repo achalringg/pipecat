@@ -30,31 +30,31 @@ def register_response_formatter(name):
 
 def extract_value_from_path(data: Any, path: str) -> Any:
     """Extract value from nested data structure using JSONPath library.
-    
+
     Supports both simple property names and complex nested paths:
     - Simple keys: "id", "title", "category"
     - Nested paths: "response[0].id", "data.users[0].name"
     - Array filtering: "$.store.book[?(@.price < 10)]"
     - Wildcard matching: "$.store.book[*].author"
     - And much more JSONPath features
-    
+
     Args:
         data: The data structure (dict, list, or primitive)
         path: String path like 'id' or 'response[0].id' or JSONPath expression like '$.response[0].id'
-    
+
     Returns:
         The extracted value or None if path doesn't exist
     """
     try:
-        if not path.startswith('$'):
-            path = f'$.{path}'
-        
+        if not path.startswith("$"):
+            path = f"$.{path}"
+
         jsonpath_expr = parse(path)
         matches = jsonpath_expr.find(data)
-        
+
         # Return the first match value, or None if no matches
         return matches[0].value if matches else None
-        
+
     except Exception:
         return None
 
@@ -62,46 +62,46 @@ def extract_value_from_path(data: Any, path: str) -> Any:
 @register_response_formatter("api_tool_response_formatter")
 async def api_tool_response_formatter(response_data, args, logger):
     """Format API response based on selected keys.
-    
+
     Args:
         response_data: The raw API response data
         args: Dictionary containing 'responseSelectedKeys' array
         logger: Logger instance
-    
+
     Returns:
         Formatted response as JSON string
     """
     try:
         logger.debug(f"Processing API tool response with args: {args}")
         logger.debug(f"Response data: {response_data}")
-        
-        selected_keys = args.get('responseSelectedKeys', [])
-        
+
+        selected_keys = args.get("responseSelectedKeys", [])
+
         if not selected_keys:
             logger.debug("No response keys selected, returning raw response")
             return json.dumps(response_data, indent=2)
-        
+
         formatted_response = {}
-        
+
         for key_path in selected_keys:
             try:
                 value = extract_value_from_path(response_data, key_path)
-                
+
                 # Convert 'response[0].id' to 'response_0_id'
-                clean_key = key_path.replace('[', '_').replace(']', '').replace('.', '_')
-                
+                clean_key = key_path.replace("[", "_").replace("]", "").replace(".", "_")
+
                 formatted_response[clean_key] = value
-                
+
                 logger.debug(f"Extracted {key_path} -> {clean_key}: {value}")
-                
+
             except Exception as e:
                 logger.warning(f"Failed to extract value for path '{key_path}': {e}")
-                clean_key = key_path.replace('[', '_').replace(']', '').replace('.', '_')
+                clean_key = key_path.replace("[", "_").replace("]", "").replace(".", "_")
                 formatted_response[clean_key] = None
-        
+
         logger.debug(f"Formatted response: {formatted_response}")
         return json.dumps(formatted_response, indent=2)
-        
+
     except Exception as e:
         logger.exception(f"Error in api_tool_response_formatter: {e}")
         logger.exception(traceback.format_exc())

@@ -58,10 +58,10 @@ async def generic_function_handler(
                 response_formatter = tool_config.get("response_formatter")
                 if response_formatter and response_formatter in response_formatters:
                     formatter_args = args.copy()
-                
+
                     if "responseSelectedKeys" in tool_config:
                         formatter_args["responseSelectedKeys"] = tool_config["responseSelectedKeys"]
-                    
+
                     cached_result = await response_formatters[response_formatter](
                         cached_result, formatter_args, logger
                     )
