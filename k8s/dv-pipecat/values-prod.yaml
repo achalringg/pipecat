@@ -1,5 +1,5 @@
 # Production specific values for dv-pipecat.
-replicaCount: 10 # Start with more replicas for production
+replicaCount: 20 # Start with more replicas for production
 
 image:
   # repository: asia-south1-docker.pkg.dev/PROJECT_ID/REPOSITORY/dv-pipecat # Set by GitHub Action

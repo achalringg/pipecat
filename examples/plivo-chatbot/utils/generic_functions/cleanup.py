@@ -86,7 +86,9 @@ async def cleanup_connection(
         current_analysis_value = await fetch_column_value(
             "calls", callback_call_id, ["analysis"], logger
         )
-        current_analysis_value = await fetch_column_value("calls", callback_call_id, ["analysis"], logger)
+        current_analysis_value = await fetch_column_value(
+            "calls", callback_call_id, ["analysis"], logger
+        )
         if current_analysis_value.get("data"):
             current_analysis_value = current_analysis_value["data"][0]["analysis"]
             current_analysis_value.update(function_call_monitor_dict)

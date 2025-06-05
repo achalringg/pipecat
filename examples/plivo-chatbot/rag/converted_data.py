@@ -8,7 +8,7 @@ json_data = [
         "21day_bonus": 6000,
         "total_bonus": 6000,
         "bag_price": 199,
-        "nearest_zone": "naroda, maninagar"
+        "nearest_zone": "naroda, maninagar",
     },
     {
         "city": "Ahmedabad",
@@ -19,7 +19,7 @@ json_data = [
         "21day_bonus": 6000,
         "total_bonus": 6000,
         "bag_price": 199,
-        "nearest_zone": "vastrapur, prahladnagar"
+        "nearest_zone": "vastrapur, prahladnagar",
     },
     {
         "city": "Ahmedabad",
@@ -30,7 +30,7 @@ json_data = [
         "21day_bonus": 6000,
         "total_bonus": 6000,
         "bag_price": 199,
-        "nearest_zone": "gota, naranpura"
+        "nearest_zone": "gota, naranpura",
     },
     {
         "city": "Ahmedabad",
@@ -41,7 +41,7 @@ json_data = [
         "21day_bonus": 0,
         "total_bonus": 0,
         "bag_price": 99,
-        "nearest_zone": "no near by zone"
+        "nearest_zone": "no near by zone",
     },
     {
         "city": "Ahmedabad",
@@ -52,7 +52,7 @@ json_data = [
         "21day_bonus": 6000,
         "total_bonus": 6000,
         "bag_price": 199,
-        "nearest_zone": "gota, vastrapur"
+        "nearest_zone": "gota, vastrapur",
     },
     {
         "city": "Ahmedabad",
@@ -63,7 +63,7 @@ json_data = [
         "21day_bonus": 6000,
         "total_bonus": 6000,
         "bag_price": 199,
-        "nearest_zone": "chandkheda, ghatlodia"
+        "nearest_zone": "chandkheda, ghatlodia",
     },
     {
         "city": "Ahmedabad",
@@ -74,7 +74,7 @@ json_data = [
         "21day_bonus": 5250,
         "total_bonus": 5250,
         "bag_price": 199,
-        "nearest_zone": "maninagar, paldi&ambawadi"
+        "nearest_zone": "maninagar, paldi&ambawadi",
     },
     {
         "city": "Ahmedabad",
@@ -85,7 +85,7 @@ json_data = [
         "21day_bonus": 0,
         "total_bonus": 0,
         "bag_price": 199,
-        "nearest_zone": "inactive zone"
+        "nearest_zone": "inactive zone",
     },
     {
         "city": "Ahmedabad",
@@ -96,7 +96,7 @@ json_data = [
         "21day_bonus": 6000,
         "total_bonus": 6000,
         "bag_price": 199,
-        "nearest_zone": "isanpur, naroda"
+        "nearest_zone": "isanpur, naroda",
     },
     {
         "city": "Ahmedabad",
@@ -107,7 +107,7 @@ json_data = [
         "21day_bonus": 6000,
         "total_bonus": 6000,
         "bag_price": 199,
-        "nearest_zone": "ghatlodia, chandkheda"
+        "nearest_zone": "ghatlodia, chandkheda",
     },
     {
         "city": "Ahmedabad",
@@ -118,7 +118,7 @@ json_data = [
         "21day_bonus": 5250,
         "total_bonus": 5250,
         "bag_price": 2,
-        "nearest_zone": "bapunagar, maninagar"
+        "nearest_zone": "bapunagar, maninagar",
     },
     {
         "city": "Ahmedabad",
@@ -129,7 +129,7 @@ json_data = [
         "21day_bonus": 4500,
         "total_bonus": 4500,
         "bag_price": 199,
-        "nearest_zone": "ghatlodia, narannpura"
+        "nearest_zone": "ghatlodia, narannpura",
     },
     {
         "city": "Ahmedabad",
@@ -140,7 +140,7 @@ json_data = [
         "21day_bonus": 6000,
         "total_bonus": 6000,
         "bag_price": 199,
-        "nearest_zone": "navrangpura, maninagar"
+        "nearest_zone": "navrangpura, maninagar",
     },
     {
         "city": "Ahmedabad",
@@ -151,7 +151,7 @@ json_data = [
         "21day_bonus": 6000,
         "total_bonus": 6000,
         "bag_price": 199,
-        "nearest_zone": "paldi&ambawadi, vastrapur"
+        "nearest_zone": "paldi&ambawadi, vastrapur",
     },
     {
         "city": "Ahmedabad",
@@ -162,7 +162,7 @@ json_data = [
         "21day_bonus": 4500,
         "total_bonus": 4500,
         "bag_price": 199,
-        "nearest_zone": "prahlad nagar, ghatlodia"
+        "nearest_zone": "prahlad nagar, ghatlodia",
     },
     {
         "city": "Ahmedabad",
@@ -173,7 +173,7 @@ json_data = [
         "21day_bonus": 0,
         "total_bonus": 0,
         "bag_price": 199,
-        "nearest_zone": "inactive zone"
+        "nearest_zone": "inactive zone",
     },
     {
         "city": "Ahmedabad",
@@ -184,7 +184,7 @@ json_data = [
         "21day_bonus": 0,
         "total_bonus": 0,
         "bag_price": 199,
-        "nearest_zone": "stop hiring if hiring is full"
+        "nearest_zone": "stop hiring if hiring is full",
     },
     {
         "city": "Ahmedabad",
@@ -195,7 +195,7 @@ json_data = [
         "21day_bonus": 3000,
         "total_bonus": 3000,
         "bag_price": 199,
-        "nearest_zone": "Isanpur"
+        "nearest_zone": "Isanpur",
     },
     {
         "city": "Ahmedabad",
@@ -206,7 +206,7 @@ json_data = [
         "21day_bonus": 6000,
         "total_bonus": 6000,
         "bag_price": 199,
-        "nearest_zone": "Vastrapur, Prahlad nagar"
+        "nearest_zone": "Vastrapur, Prahlad nagar",
     },
     {
         "city": "Ahmedabad",
@@ -217,7 +217,7 @@ json_data = [
         "21day_bonus": 0,
         "total_bonus": 0,
         "bag_price": 199,
-        "nearest_zone": "Gandhinagar, Gota"
+        "nearest_zone": "Gandhinagar, Gota",
     },
     {
         "city": "Ahmedabad",
@@ -228,7 +228,7 @@ json_data = [
         "21day_bonus": 0,
         "total_bonus": 0,
         "bag_price": 199,
-        "nearest_zone": "Not operational"
+        "nearest_zone": "Not operational",
     },
     {
         "city": "Ahmedabad",
@@ -239,7 +239,7 @@ json_data = [
         "21day_bonus": 4500,
         "total_bonus": 4500,
         "bag_price": 199,
-        "nearest_zone": "no near by zone"
+        "nearest_zone": "no near by zone",
     },
     {
         "city": "Ahmedabad",
@@ -250,7 +250,7 @@ json_data = [
         "21day_bonus": 4500,
         "total_bonus": 4500,
         "bag_price": 199,
-        "nearest_zone": "Vastrapur, Gota"
+        "nearest_zone": "Vastrapur, Gota",
     },
     {
         "city": "Ahmedabad",
@@ -261,7 +261,7 @@ json_data = [
         "21day_bonus": 5500,
         "total_bonus": 5500,
         "bag_price": 2,
-        "nearest_zone": "Ghatlodia"
+        "nearest_zone": "Ghatlodia",
     },
     {
         "city": "Ahmedabad",
@@ -272,7 +272,7 @@ json_data = [
         "21day_bonus": 2800,
         "total_bonus": 2800,
         "bag_price": 199,
-        "nearest_zone": "Bapunagar"
+        "nearest_zone": "Bapunagar",
     },
     {
         "city": "Ahmedabad",
@@ -283,7 +283,7 @@ json_data = [
         "21day_bonus": 0,
         "total_bonus": 0,
         "bag_price": 199,
-        "nearest_zone": "Gandhinagar, Chandkheda"
+        "nearest_zone": "Gandhinagar, Chandkheda",
     },
     {
         "city": "Ahmedabad",
@@ -294,7 +294,7 @@ json_data = [
         "21day_bonus": 2800,
         "total_bonus": 2800,
         "bag_price": 199,
-        "nearest_zone": "Not operational"
+        "nearest_zone": "Not operational",
     },
     {
         "city": "Ahmedabad",
@@ -305,7 +305,7 @@ json_data = [
         "21day_bonus": 0,
         "total_bonus": 0,
         "bag_price": 199,
-        "nearest_zone": "Gota, Ghatlodia"
+        "nearest_zone": "Gota, Ghatlodia",
     },
     {
         "city": "Ahmedabad",
@@ -316,7 +316,7 @@ json_data = [
         "21day_bonus": 2800,
         "total_bonus": 2800,
         "bag_price": 199,
-        "nearest_zone": "Not operational"
+        "nearest_zone": "Not operational",
     },
     {
         "city": "Ahmedabad",
@@ -327,7 +327,7 @@ json_data = [
         "21day_bonus": 3000,
         "total_bonus": 3000,
         "bag_price": 199,
-        "nearest_zone": "Ghatlodia, Vastrapur"
+        "nearest_zone": "Ghatlodia, Vastrapur",
     },
     {
         "city": "Ahmedabad",
@@ -338,7 +338,7 @@ json_data = [
         "21day_bonus": 0,
         "total_bonus": 0,
         "bag_price": 49,
-        "nearest_zone": "Vastrapur, Navrangpura"
+        "nearest_zone": "Vastrapur, Navrangpura",
     },
     {
         "city": "Ahmedabad",
@@ -349,7 +349,7 @@ json_data = [
         "21day_bonus": 2500,
         "total_bonus": 2500,
         "bag_price": 199,
-        "nearest_zone": "Bopal, Vastrapur"
+        "nearest_zone": "Bopal, Vastrapur",
     },
     {
         "city": "Ahmedabad",
@@ -360,7 +360,7 @@ json_data = [
         "21day_bonus": 0,
         "total_bonus": 0,
         "bag_price": 49,
-        "nearest_zone": "Not operational"
+        "nearest_zone": "Not operational",
     },
     {
         "city": "Ahmedabad",
@@ -371,6 +371,6 @@ json_data = [
         "21day_bonus": 2500,
         "total_bonus": 2500,
         "bag_price": 199,
-        "nearest_zone": "Bopal, Ghatlodia"
-    }
+        "nearest_zone": "Bopal, Ghatlodia",
+    },
 ]
