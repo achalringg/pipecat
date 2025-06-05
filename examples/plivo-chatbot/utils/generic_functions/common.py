@@ -1,5 +1,6 @@
 import json
 import socket
+import time
 
 import aiohttp
 from cache import cache
@@ -205,14 +206,28 @@ async def make_api_request(
     session: aiohttp.ClientSession, method: str, url, headers, request_data=None
 ):
     """Make API request and return the JSON response."""
-    if method.upper() == "GET":
-        async with session.request(method, url, headers=headers) as response:
-            response.raise_for_status()  # This will raise an HTTPError for 4xx/5xx responses
-            return await response.json()
-    else:
-        async with session.request(method, url, headers=headers, json=request_data) as response:
-            response.raise_for_status()  # This will raise an HTTPError for 4xx/5xx responses
-            return await response.json()
+    start_time = time.time()
+
+    try:
+        if method.upper() == "GET":
+            async with session.request(method, url, headers=headers) as response:
+                response.raise_for_status()  # This will raise an HTTPError for 4xx/5xx responses
+                result = await response.json()
+        else:
+            async with session.request(method, url, headers=headers, json=request_data) as response:
+                response.raise_for_status()  # This will raise an HTTPError for 4xx/5xx responses
+                result = await response.json()
+
+        end_time = time.time()
+        duration = round((end_time - start_time) * 1000, 2)  # Convert to milliseconds
+        logger.info(f"API call to {url} completed in {duration}ms")
+
+        return result
+    except Exception as e:
+        end_time = time.time()
+        duration = round((end_time - start_time) * 1000, 2)  # Convert to milliseconds
+        logger.error(f"API call to {url} failed after {duration}ms: {str(e)}")
+        raise
 
 
 async def cache_and_process_api_response(
@@ -228,6 +243,13 @@ async def cache_and_process_api_response(
     # Apply response handler if specified
     response_handler = tool_config.get("response_formatter")
     if response_handler and response_handler in response_formatters:
-        response_json = await response_formatters[response_handler](response_json, args, logger)
+        formatter_args = args.copy()
+
+        if "responseSelectedKeys" in tool_config:
+            formatter_args["responseSelectedKeys"] = tool_config["responseSelectedKeys"]
+
+        response_json = await response_formatters[response_handler](
+            response_json, formatter_args, logger
+        )
 
     return response_json
