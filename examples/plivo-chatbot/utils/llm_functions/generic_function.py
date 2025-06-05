@@ -1,4 +1,5 @@
 import random
+import time
 
 import aiohttp
 
@@ -23,6 +24,7 @@ async def generic_function_handler(
     function_call_monitor,
     logger,
 ):
+    start_time = time.time()
     logger.debug(f"Generic function handler called for function: {function_name}")
     function_call_monitor.append(f"{function_name}_called")
     # speak a filler word only 60% of the times
@@ -37,10 +39,15 @@ async def generic_function_handler(
                 tool_config = tool
                 break
     if not tool_config:
+        end_time = time.time()
+        duration = round((end_time - start_time) * 1000, 2)
+        logger.error(f"Function '{function_name}' not found in call config after {duration}ms")
         await result_callback(
             {"status": "error", "message": f"Tool '{function_name}' not found in call config."}
         )
         return
+
+    logger.debug(f"Tool config: {tool_config} with args: {args}")
 
     if "http" in tool_config:
         # Check if caching is enabled for this tool
@@ -52,7 +59,11 @@ async def generic_function_handler(
             cache_key = await get_cache_key(function_name, args)
             cached_result = await cache.get(cache_key)
             if cached_result:
-                logger.debug(f"Cache hit for {function_name} with key {cache_key}")
+                end_time = time.time()
+                duration = round((end_time - start_time) * 1000, 2)
+                logger.info(
+                    f"Cache hit for {function_name} with key {cache_key} - completed in {duration}ms"
+                )
 
                 # Apply response handler if specified
                 response_formatter = tool_config.get("response_formatter")
@@ -101,6 +112,9 @@ async def generic_function_handler(
                             )
                 request_data = body
             else:
+                end_time = time.time()
+                duration = round((end_time - start_time) * 1000, 2)
+                logger.error(f"Body validation failed for '{function_name}' after {duration}ms")
                 await result_callback(
                     {
                         "status": "error",
@@ -131,11 +145,23 @@ async def generic_function_handler(
                 processed_response = await cache_and_process_api_response(
                     response_json, tool_config, function_name, args, use_cache, cache_ttl, logger
                 )
+
+                end_time = time.time()
+                duration = round((end_time - start_time) * 1000, 2)
+                logger.info(f"Function '{function_name}' completed successfully in {duration}ms")
+
                 await result_callback({"status": "success", "data": processed_response})
         except Exception as e:
-            logger.error(f"Error executing HTTP request for function '{function_name}': {e}")
+            end_time = time.time()
+            duration = round((end_time - start_time) * 1000, 2)
+            logger.error(
+                f"Error executing HTTP request for function '{function_name}' after {duration}ms: {e}"
+            )
             await result_callback({"status": "error", "message": str(e)})
     else:
+        end_time = time.time()
+        duration = round((end_time - start_time) * 1000, 2)
+        logger.error(f"No HTTP configuration found for tool '{function_name}' after {duration}ms")
         await result_callback(
             {
                 "status": "error",
