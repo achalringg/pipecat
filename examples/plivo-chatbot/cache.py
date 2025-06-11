@@ -10,8 +10,8 @@ if api_config.REDIS_URL:
     use_ssl = parsed_url.scheme == "rediss"
 
     cache_config = {
-        "endpoint": parsed_url.hostname or "localhost",
-        "port": parsed_url.port or (6380 if use_ssl else 6379),
+        "endpoint": parsed_url.hostname,
+        "port": parsed_url.port,
         "db": int(parsed_url.path.lstrip("/")) if parsed_url.path and parsed_url.path != "/" else 0,
         "password": parsed_url.password,
     }
