@@ -568,7 +568,9 @@ async def plivo_hangup_callback(
     # add any post call hangup processing
     request_body = await request.body()
     logger.info(
-        f"Plivo hangup callback request body for call_id: {callback_call_id} is {request_body}",
+        "Plivo hangup callback request body for call_id: {} is {}".format(
+            callback_call_id, request_body
+        ),
         call_id=callback_call_id,
     )
     parsed_body = parse_qs(request_body.decode())
@@ -585,8 +587,7 @@ async def plivo_hangup_callback(
             await delete_call_config(callback_call_id)
             transcript = get_transcript_url(callback_call_id)
             logger.info(
-                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_uuid}",
-                call_id=callback_call_id,
+                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_uuid}"
             )
             async with aiohttp.ClientSession() as session:
                 async with session.patch(
@@ -600,24 +601,19 @@ async def plivo_hangup_callback(
                         "transcript": transcript,
                     },
                 ) as response:
+                    response.raise_for_status()
                     if response.status == 200:
                         response_json = await response.json()
                         res_message = response_json.get("message", "no message found")
                     else:
                         response_text = await response.text()
                         res_message = f"{response_text}"
-
                     # Remove curly braces from the message
                     res_message = res_message.replace("{", "").replace("}", "")
 
-                    logger.info(
-                        f"Hangup callback Response status: {response.status}, Response body {res_message}",
-                        call_id=callback_call_id,
-                    )
-
     except Exception as e:
-        logger.error("Error in hangup callback", flush=True, call_id=callback_call_id)
-        traceback.print_exc()
+        # logger.exception("Error in hangup callback", flush=True, call_id=callback_call_id)
+        logger.exception(f"Error in hangup callback: {e}", call_id=callback_call_id)
     try:
         if callback_call_id:
             websocket = websocket_connections.get(callback_call_id)
