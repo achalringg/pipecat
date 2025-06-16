@@ -99,6 +99,7 @@ class STTMuteFilter(FrameProcessor):
         self._bot_is_speaking = False
         self._function_call_in_progress = False
         self._is_muted = False  # Initialize as unmuted, will set state on StartFrame if needed
+        self._voicemail_detection_enabled = False  # Default to False
 
     @property
     def is_muted(self) -> bool:
@@ -150,6 +151,8 @@ class STTMuteFilter(FrameProcessor):
 
         # Process frames to determine mute state
         if isinstance(frame, StartFrame):
+            # Set voicemail_detection_enabled from StartFrame.metadata if present
+            self._voicemail_detection_enabled = bool(getattr(frame, 'metadata', {}).get('voicemail_detection_enabled', False))
             should_mute = await self._should_mute()
         elif isinstance(frame, FunctionCallInProgressFrame):
             self._function_call_in_progress = True
@@ -170,16 +173,17 @@ class STTMuteFilter(FrameProcessor):
             should_mute = frame.mute
 
         # Then push the original frame
-        if isinstance(
-            frame,
-            (
-                StartInterruptionFrame,
-                StopInterruptionFrame,
-                UserStartedSpeakingFrame,
-                UserStoppedSpeakingFrame,
-                InputAudioRawFrame,
-            ),
-        ):
+        # Conditionally include InputAudioRawFrame in suppression tuple based on voicemail_detection_enabled
+        suppression_types = (
+            StartInterruptionFrame,
+            StopInterruptionFrame,
+            UserStartedSpeakingFrame,
+            UserStoppedSpeakingFrame,
+        )
+        if not self._voicemail_detection_enabled:
+            suppression_types = suppression_types + (InputAudioRawFrame,)
+
+        if isinstance(frame, suppression_types):
             # Only pass VAD-related frames when not muted
             if not self.is_muted:
                 await self.push_frame(frame, direction)
