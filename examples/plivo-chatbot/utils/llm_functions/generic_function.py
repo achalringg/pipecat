@@ -58,6 +58,7 @@ async def generic_function_handler(
         if use_cache:
             cache_key = await get_cache_key(function_name, args)
             cached_result = await cache.get(cache_key)
+            logger.info(f"Cached result: {cached_result}")
             if cached_result:
                 end_time = time.time()
                 duration = round((end_time - start_time) * 1000, 2)
