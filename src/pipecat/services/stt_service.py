@@ -13,6 +13,7 @@ from loguru import logger
 
 from pipecat.frames.frames import (
     AudioRawFrame,
+    BotStoppedSpeakingFrame,
     Frame,
     StartFrame,
     STTMuteFrame,
@@ -87,7 +88,8 @@ class STTService(AIService):
                 self.logger.warning(f"Unknown setting for STT service: {key}")
 
     async def process_audio_frame(self, frame: AudioRawFrame, direction: FrameDirection):
-        # Only process audio if not muted, unless voicemail_detect is enabled and first speech not handled
+        # Only process audio if not muted, unless voicemail_detect is enabled and first speech not handled.
+        # If first speech is handled, we dont need to worry anymore.
         if self._muted and ((not self._voicemail_detect) or self._first_speech_handled):
             return
         await self.process_generator(self.run_stt(frame.audio))
@@ -111,7 +113,7 @@ class STTService(AIService):
             self._muted = frame.mute
             self.logger.debug(f"STT service {'muted' if frame.mute else 'unmuted'}")
             await self.push_frame(frame, direction)
-        elif hasattr(frame, "BotStoppedSpeakingFrame"):
+        elif isinstance(frame, BotStoppedSpeakingFrame):
             if not self._first_speech_handled:
                 self._first_speech_handled = True
             await self.push_frame(frame, direction)
