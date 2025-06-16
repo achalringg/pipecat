@@ -152,7 +152,9 @@ class STTMuteFilter(FrameProcessor):
         # Process frames to determine mute state
         if isinstance(frame, StartFrame):
             # Set voicemail_detection_enabled from StartFrame.metadata if present
-            self._voicemail_detection_enabled = bool(getattr(frame, 'metadata', {}).get('voicemail_detection_enabled', False))
+            self._voicemail_detection_enabled = bool(
+                getattr(frame, "metadata", {}).get("voicemail_detect", False)
+            )
             should_mute = await self._should_mute()
         elif isinstance(frame, FunctionCallInProgressFrame):
             self._function_call_in_progress = True

@@ -38,7 +38,9 @@ def initialize_voicemail_detector(
         # Processor to handle voicemail and when the user puts the call on hold.
         if voicemail_detect:
             voicemail_detector = VoicemailDetector(
-                end_callback=end_callback, vad_params_bot_silent=vad_params_bot_silent, function_call_monitor=function_call_monitor
+                end_callback=end_callback,
+                vad_params_bot_silent=vad_params_bot_silent,
+                function_call_monitor=function_call_monitor,
             )
             pipeline_steps.append(voicemail_detector)
 
