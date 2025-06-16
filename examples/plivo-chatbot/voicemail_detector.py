@@ -16,7 +16,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 
 class VoicemailDetector(FrameProcessor):
-    def __init__(self, end_callback, vad_params_bot_silent, **kwargs):
+    def __init__(self, end_callback, vad_params_bot_silent, function_call_monitor, **kwargs):
         super().__init__(**kwargs)
         self.end_callback = end_callback
         self.is_muted = False
@@ -24,6 +24,7 @@ class VoicemailDetector(FrameProcessor):
         self.voicemail_detected = False
         self.voicemail_phrases = ["leave a message", "after the tone", "voicemail", "voice mail"]
         self.vad_params_bot_silent = vad_params_bot_silent
+        self.function_call_monitor = function_call_monitor
         # self.final_message = final_message
         # self.delivering_final_message = False
 
@@ -54,6 +55,7 @@ class VoicemailDetector(FrameProcessor):
                     phrase in text for phrase in self.voicemail_phrases
                 ):
                     self.logger.debug("Voicemail detected")
+                    self.function_call_monitor.append("voicemail_detected")
                     await self.push_frame(
                         VADParamsUpdateFrame(self.vad_params_bot_silent), FrameDirection.UPSTREAM
                     )

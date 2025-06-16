@@ -156,7 +156,7 @@ async def practo_slots_formatter(response_data, args, logger):
     filtered_df = base_df_processed_df.query("available == True")
 
     if filtered_df.shape[0] > 0:
-        date_filter = sorted(filtered_df.datestamp.unique())[:3]
+        date_filter = sorted(filtered_df.datestamp.unique())[:7]
         filtered_df = filtered_df[filtered_df.datestamp.isin(date_filter)]
 
         filtered_df["hour"] = (
