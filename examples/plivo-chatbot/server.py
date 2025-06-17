@@ -29,7 +29,8 @@ from utils.tts import (
     get_tts_file_from_redis,  # Import the new function
     put_file_on_redis,
 )
-from webcall_bot import run_webcall_bot
+from twilio.rest import Client
+
 
 # IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
 from pipecat.utils import logger_config
@@ -288,7 +289,7 @@ async def make_plivo_inbound_call(request: Request):
         # If recording locally, disable Plivo's recording
         record_session = "false" if record_locally else "true"
 
-        with open("templates/streams.xml") as f:
+        with open("templates/plivo-stream.xml") as f:
             formated_xml = f.read().format(
                 ngrok_url=wss_ngrok_url,
                 max_call_length=max_call_length,
@@ -326,14 +327,14 @@ async def make_call(request: Request):
             encoded_update_call_status_url = urllib.parse.quote(update_call_status_url)
             await set_call_config(call_id, call_details.get("call_config"))
             # Construct callback URLs with the new prefix
-            answer_url = f"{ngrok_url}/pc/v1/start_call?callback_call_id={encoded_call_id}&max_call_length={max_call_length}&record={record}"
+            answer_url = f"{ngrok_url}/pc/v1/start_call?callback_call_id={encoded_call_id}&max_call_length={max_call_length}&record={record}&telephony_source=plivo"
             hangup_url = f"{ngrok_url}/pc/v1/plivo_hangup_callback?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
             ring_url = f"{ngrok_url}/pc/v1/ring_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
         else:
             await set_call_config(call_id, call_details.get("call_config"))
             answer_url = (
                 # Construct callback URLs with the new prefix
-                f"{ngrok_url}/pc/v1/start_call?callback_call_id={encoded_call_id}&record={record}"
+                f"{ngrok_url}/pc/v1/start_call?callback_call_id={encoded_call_id}&record={record}&telephony_source=plivo"
             )
             hangup_url = (
                 f"{ngrok_url}/pc/v1/plivo_hangup_callback?callback_call_id={encoded_call_id}"
@@ -364,6 +365,59 @@ async def make_call(request: Request):
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
+@router.post("/twilio/call", dependencies=[Depends(verify_x_api_key_header)])
+async def make_call_via_twilio(request: Request):
+    try:
+        call_details = await request.json()
+        print(f"make_call request body:{call_details}")
+        call_id = call_details.get("call_id")
+        # logger.info(f"make_call request body:{call_details}", call_id=call_id)
+        call_config_validator(call_details.get("call_config"))
+
+        # Authenticate your Client with Account SID & Auth Token
+        twilio_client = Client(api_config.TWILIO_ACCOUNT_SID, api_config.TWILIO_AUTH_TOKEN)
+
+        update_call_status_url = call_details.get("update_call_status_url")
+        max_call_length = call_details.get("call_config").get("max_call_length", 240)
+        encoded_call_id = urllib.parse.quote(call_id)
+        record = call_details.get("call_config", {}).get("record", False)
+
+        encoded_update_call_status_url = urllib.parse.quote(update_call_status_url)
+        await set_call_config(call_id, call_details.get("call_config"))
+        # Construct callback URLs with the new prefix
+
+        answer_url = f"{ngrok_url}/pc/v1/start_call?callback_call_id={encoded_call_id}&max_call_length={max_call_length}&record={record}&telephony_source=twilio"
+        status_url = f"{ngrok_url}/pc/v1/twilio/call_status?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
+
+        twilio_client.calls.create(
+            from_=call_details.get("from"),
+            to=call_details.get("recipient_phone_number"),
+            url=answer_url,
+            record=False if record else True,
+            status_callback=status_url,
+            status_callback_event=[
+                "initiated",
+                "ringing",
+                "answered",
+                "completed",
+                "failed",
+                "no-answer",
+            ],
+            status_callback_method="POST",
+        )
+
+        logger.info(
+            f"Twilio call initiated to {call_details.get('recipient_phone_number')}",
+            call_id=call_id,
+        )
+    except HTTPException as e:
+        logger.error(f"HTTPException occurred in make_call: {e}", call_id=call_id)
+        raise e  # Re-raise the HTTPException to send the same status code and message
+    except Exception as e:
+        logger.error(f"Exception occurred in make_call: {e}", call_id=call_id)
+        raise HTTPException(status_code=500, detail="Internal Server Error")
+
+
 @router.post("/start_call")
 async def start_call(
     request: Request,
@@ -373,6 +427,7 @@ async def start_call(
     query_params = dict(request.query_params)
     callback_call_id: str = query_params.get("callback_call_id", None)
     max_call_length: int = query_params.get("max_call_length", None)
+    telephony_source: str = query_params.get("telephony_source", "plivo")
     """
     Request body: b'ALegRequestUUID=38cb006a-e25d-4455-9862-27550dbea7e9&ALegUUID=38cb006a-e25d-4455-9862-27550dbea7e9&BillRate=0.005&CallStatus=in-progress&CallUUID=38cb006a-e25d-4455-9862-27550dbea7e9&CountryCode=IN&Direction=outbound&Event=StartApp&From=918035735900&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=38cb006a-e25d-4455-9862-27550dbea7e9&RouteType=Domestic_Anchored&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-25+14%3A13%3A37.779297&To=919494865411'
     """
@@ -384,8 +439,7 @@ async def start_call(
         max_call_length = 240
 
     encoded_call_id = urllib.parse.quote(callback_call_id)
-    wss_ngrok_url += f"?callback_call_id={encoded_call_id}"
-    logger.info(f"encoded wss_ngrok_url: {wss_ngrok_url}", call_id=callback_call_id)
+    wss_ngrok_url += f"?callback_call_id={encoded_call_id}&amp;telephony_source={telephony_source}"
 
     # Get record setting from query params
     record_locally = query_params.get("record", "False").lower() == "true"
@@ -393,22 +447,108 @@ async def start_call(
     # If recording locally, disable Plivo's recording
     record_session = "false" if record_locally else "true"
 
-    with open("templates/streams.xml") as f:
-        template_content = f.read()
+    # Get the absolute path to the templates directory
+    templates_dir = os.path.join(os.path.dirname(__file__), "templates")
+
+    if telephony_source == "plivo":
+        template_path = os.path.join(templates_dir, "plivo-stream.xml")
+        with open(template_path) as f:
+            template_content = f.read()
+    elif telephony_source == "twilio":
+        template_path = os.path.join(templates_dir, "twilio-stream.xml")
+        with open(template_path) as f:
+            template_content = f.read()
+
+    logger.info(f"encoded wss_ngrok_url: {wss_ngrok_url}", call_id=callback_call_id)
 
     if record_session == "false":
         # Use regex to remove the entire Record element regardless of its content
-
         # This will match <Record ...any content... />
-
         template_content = re.sub(r"\s*<Record.*?/>\s*", "\n    ", template_content)
 
     formatted_xml = template_content.format(
-        ngrok_url=wss_ngrok_url, max_call_length=max_call_length, record_session=record_session
+        ngrok_url=wss_ngrok_url,
+        max_call_length=max_call_length,
+        record_session=record_session,
+        callback_call_id=callback_call_id,
+        telephony_source=telephony_source,
     )
     print(f"{formatted_xml}")
     # get_call_config_url.format(callback_call_id)
     return HTMLResponse(formatted_xml, media_type="application/xml")
+
+
+@router.post("/twilio/call_status")
+async def twilio_call_statu(request: Request):
+    request_body = await request.body()
+    request_params = parse_qs(request_body.decode())
+    update_call_status_url: str = request.query_params.get("update_call_status_url", None)
+    callback_call_id: str = request.query_params.get("callback_call_id", None)
+
+    call_sid = request_params.get("CallSid", [None])[0]
+    call_status = request_params.get("CallStatus", [None])[0]
+    call_ended = False
+
+    if call_status in ["completed", "failed", "no-answer"]:
+        call_ended = True
+
+    try:
+        if update_call_status_url:
+            logger.info(
+                f"Update call status URL: {update_call_status_url}", call_id=callback_call_id
+            )
+            url = update_call_status_url.format(callback_call_id)
+            request_body = {
+                "call_id": callback_call_id,
+                "status": call_status,
+                "call_provider": "twilio",
+                "call_provider_call_id": call_sid,
+            }
+
+            # call has ended so delete the call config and fetch transcript
+            if call_ended:
+                await delete_call_config(callback_call_id)
+                transcript = get_transcript_url(callback_call_id)
+                request_body["transcript"] = transcript
+
+            async with aiohttp.ClientSession() as session:
+                async with session.patch(
+                    url,
+                    json=request_body,
+                ) as response:
+                    if response.status == 200:
+                        response_json = await response.json()
+                        res_message = response_json.get("message", "no message found")
+                    else:
+                        response_text = await response.text()
+                        res_message = f"{response_text}"
+                    res_message = res_message.replace("{", "").replace("}", "")
+                    logger.info(
+                        f"Ringing callback Response status: {response.status}, Response body: {res_message}",
+                        call_id=callback_call_id,
+                    )
+
+        # Handle websocket closure if call has ended
+        if call_ended:
+            try:
+                if callback_call_id:
+                    websocket = websocket_connections.get(callback_call_id)
+                    if websocket:
+                        await websocket.close()
+                        logger.info(
+                            f"WebSocket connection closed for callback_call_id: {callback_call_id}",
+                            call_id=callback_call_id,
+                        )
+                        del websocket_connections[callback_call_id]
+            except Exception as e:
+                logger.warning("Websocket might be already closed", call_id=callback_call_id)
+
+    except Exception as e:
+        logger.error(
+            "Exception occurred in updating status call back in ring_call", call_id=callback_call_id
+        )
+
+    return PlainTextResponse("", status_code=200)
 
 
 @router.post("/ring_call")
@@ -489,30 +629,46 @@ async def plivo_transfer_xml(target: str = Query(...)):
 @router.websocket("/ws")
 async def websocket_endpoint(
     websocket: WebSocket,
-    update_call_status_url: str = Query(None),
     callback_call_id: str = Query(None),
+    telephony_source: str = Query(None),
 ):
     await websocket.accept()
-    logger.info("WebSocket connection accepted", call_id=callback_call_id)
     try:
-        if callback_call_id:
-            websocket_connections[callback_call_id] = websocket
+        msg = await websocket.receive_json()
+        stream_id = None
+        call_id = None
+        print("here is the", callback_call_id, telephony_source)
+        if msg.get("event") == "connected":
+            print("i am here")
+            # Twilio: consume the next 'start' event
+            msg = await websocket.receive_json()
+            if msg.get("event") != "start":
+                raise ValueError(f"Expected 'start' event, got {msg.get('event')}")
+            start = msg["start"]
+            stream_id = start["streamSid"]
+            call_id = start["callSid"]
+            # Extract customParameters for callback_call_id
+            custom = start.get("customParameters", {})
+            print("here is the custom parameters", custom)
+            callback_call_id = custom.get("callback_call_id")
 
-        # Wait for the initial connection message
-        start_event = await websocket.receive_json()
-        logger.info("Start event received:", start_event, flush=True, call_id=callback_call_id)
-        if start_event.get("event") != "start":
-            raise ValueError("Expected 'start' event not received")
+        elif msg.get("event") == "start":
+            print("i am here in plivo")
+            # Plivo: single 'start' event flow
+            start = msg["start"]
+            stream_id = start["streamId"]
+            call_id = start["callId"]
 
-        # Extract the stream ID from the connection data
-        stream_id = start_event.get("start").get("streamId")
+        websocket_connections[callback_call_id] = websocket
+
+        logger.info("WebSocket connection accepted", call_id=callback_call_id)
+
         if not stream_id:
             raise ValueError("Stream ID not found in connection data")
 
-        logger.info(f"Stream ID: {stream_id}", call_id=callback_call_id)
+        logger.info("Stream ID: {}".format(stream_id), call_id=callback_call_id)
 
-        call_id = start_event.get("start").get("callId")
-        logger.info("call_id is here", callback_call_id, call_id=callback_call_id)
+        # logger.info("call_id is here :{}".format(call_id), call_id=callback_call_id)
         if not call_id:
             raise ValueError("Call ID not found in connection data")
 
@@ -526,7 +682,7 @@ async def websocket_endpoint(
     except Exception as e:
         logger.error(traceback.print_exc(), call_id=callback_call_id)
         logger.error(
-            f"Error in WebSocket connection: {str(e)}", flush=True, call_id=callback_call_id
+            "Error in WebSocket connection: {}".format(str(e)), flush=True, call_id=callback_call_id
         )
         await websocket.close()
     finally:
@@ -534,28 +690,9 @@ async def websocket_endpoint(
         if callback_call_id and callback_call_id in websocket_connections:
             del websocket_connections[callback_call_id]
             logger.info(
-                f"Removed connection {callback_call_id} from tracking.", call_id=callback_call_id
+                "Removed connection {} from tracking.".format(callback_call_id),
+                call_id=callback_call_id,
             )
-
-
-@router.post("/webcall")
-async def webcall_endpoint(request: Request):
-    try:
-        call_details = await request.json()
-        print(f"make_call request body:{call_details}")
-        call_config_validator(call_details.get("call_config"))
-        update_call_status_url = call_details.get("update_call_status_url")
-        call_id = call_details.get("call_id")
-        call_config = call_details.get("call_config")
-        await set_call_config(call_id, call_config)
-        asyncio.create_task(run_webcall_bot(call_id, call_config, update_call_status_url))
-        print("Process started")
-        return {"message": "call started successfully"}
-    except Exception as e:
-        print(traceback.print_exc())
-        print(f"Error in WebSocket connection: {str(e)}", flush=True)
-    finally:
-        logger.info("ok", call_id=call_id)
 
 
 @router.post("/plivo_hangup_callback")
@@ -614,6 +751,7 @@ async def plivo_hangup_callback(
     except Exception as e:
         # logger.exception("Error in hangup callback", flush=True, call_id=callback_call_id)
         logger.exception(f"Error in hangup callback: {e}", call_id=callback_call_id)
+
     try:
         if callback_call_id:
             websocket = websocket_connections.get(callback_call_id)
