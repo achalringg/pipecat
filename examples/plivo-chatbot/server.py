@@ -439,7 +439,7 @@ async def start_call(
         max_call_length = 240
 
     encoded_call_id = urllib.parse.quote(callback_call_id)
-    wss_ngrok_url += f"?callback_call_id={encoded_call_id}"
+    wss_ngrok_url += f"?callback_call_id={encoded_call_id}&amp;telephony_source={telephony_source}"
 
     # Get record setting from query params
     record_locally = query_params.get("record", "False").lower() == "true"
@@ -451,7 +451,6 @@ async def start_call(
     templates_dir = os.path.join(os.path.dirname(__file__), "templates")
 
     if telephony_source == "plivo":
-        wss_ngrok_url += f"&telephony_source={telephony_source}"
         template_path = os.path.join(templates_dir, "plivo-stream.xml")
         with open(template_path) as f:
             template_content = f.read()

@@ -83,7 +83,7 @@ if os.path.isdir(SECRETS_DIR):
 else:
     logger.info(f"Secrets directory {SECRETS_DIR} not found. Assuming local development.")
     logger.info(f"Loading environment variables from local file: {_ENV_FILE}")
-    load_dotenv(dotenv_path=_ENV_FILE)  # Load .env file if secrets dir doesn't exist
+    load_dotenv(dotenv_path=_ENV_FILE, override=True)  # Load .env file if secrets dir doesn't exist
 
 
 # Pydantic settings will now load from environment variables
