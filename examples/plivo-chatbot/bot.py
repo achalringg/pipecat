@@ -356,6 +356,7 @@ async def run_bot(
             call_id,
             bot_logger,
             websocket_client,
+            function_call_monitor,
         ),
         "dtmf_output": lambda fn,
         tool_call_id,
@@ -498,6 +499,7 @@ async def run_bot(
             None,
             record_locally,
         ),
+        function_call_monitor,
     )
     initialize_hold_detector(
         call_hold_config,

@@ -34,10 +34,9 @@ async def call_transfer_handler(
     call_id: str,  # Plivo CallUUID or Exotel CallSid
     bot_logger,
     websocket_client: WebSocket,
+    function_call_monitor,
 ):
-    """
-    Handles the call_transfer function call from the LLM.
-    """
+    """Handles the call_transfer function call from the LLM."""
     target = args.get("target")
     bot_logger.info(
         f"Attempting call transfer. Provider: {telephony_provider}, Call ID: {call_id}, Target: {target}"
@@ -95,7 +94,7 @@ async def call_transfer_handler(
                         bot_logger.info(
                             f"Plivo transfer API call successful (Status: {response.status}). Response: {response_text}"
                         )
-
+                        function_call_monitor.append("call_transfer_called")
                         await result_callback(
                             {"status": "success", "message": "Call transfer initiated."},
                         )
