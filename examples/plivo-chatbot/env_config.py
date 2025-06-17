@@ -67,6 +67,8 @@ if os.path.isdir(SECRETS_DIR):
         "CALLING_BACKEND_API_KEY",
         "X_API_KEY",
         "WEAVIATE_HOST",
+        "TWILIO_ACCOUNT_SID",
+        "TWILIO_AUTH_TOKEN",
     ]
     loaded_secrets_count = 0
     for secret_name in secrets_to_read:
@@ -87,37 +89,39 @@ else:
 # Pydantic settings will now load from environment variables
 # (set either by mounted secrets or local .env file)
 class Config(BaseSettings):
-    OPENAI_API_KEY: Optional[str] = None  # Make fields optional as they might not exist
-    DEEPGRAM_API_KEY: Optional[str] = None
-    ELEVENLABS_API_KEY: Optional[str] = None
-    ELEVENLABS_VOICE_ID: Optional[str] = None
-    AZURE_SPEECH_API_KEY: Optional[str] = None
-    AZURE_SPEECH_REGION: Optional[str] = None
-    AZURE_CHATGPT_API_KEY: Optional[str] = None
-    AZURE_CHATGPT_ENDPOINT: Optional[str] = None
-    NGROK_URL: Optional[str] = None
-    PLIVO_AUTH_ID: Optional[str] = None
-    PLIVO_AUTH_TOKEN: Optional[str] = None
-    CARTESIA_API_KEY: Optional[str] = None
-    AWS_ACCESS_KEY_ID: Optional[str] = None
-    AWS_REGION: Optional[str] = "us-east-1"  # Keep default if desired
-    AWS_SECRET_ACCESS_KEY: Optional[str] = None
-    S3_BUCKET_NAME: Optional[str] = None
-    ENVIRONMENT: Optional[str] = "development"  # Default environment
-    REDIS_URL: Optional[str] = None
-    GLADIA_API_KEY: Optional[str] = None
-    GROQ_API_KEY: Optional[str] = None
-    GEMINI_API_KEY: Optional[str] = None
-    WEAVIATE_CLUSTER_URI: Optional[str] = None
-    WEAVIATE_CLUSTER_API_KEY: Optional[str] = None
-    WEAVIATE_COLLECTION_NAME: Optional[str] = None
-    CALLING_BACKEND_URL: Optional[str] = None
-    LIVEKIT_URL: Optional[str] = None
-    LIVEKIT_API_KEY: Optional[str] = None
-    LIVEKIT_API_SECRET: Optional[str] = None
-    CALLING_BACKEND_API_KEY: Optional[str] = None
-    X_API_KEY: Optional[str] = None
+    OPENAI_API_KEY: str = "openai_api_key"
+    DEEPGRAM_API_KEY: str = "deepgram_api_key"
+    ELEVENLABS_API_KEY: str = "elevenlabs_api_key"
+    ELEVENLABS_VOICE_ID: str = "elevenlabs_voice_id"
+    AZURE_SPEECH_API_KEY: str = "azure_speech_api_key"
+    AZURE_SPEECH_REGION: str = "azure_speech_region"
+    AZURE_CHATGPT_API_KEY: str = "azure_chatgpt_api_key"
+    AZURE_CHATGPT_ENDPOINT: str = "azure_chatgpt_endpoint"
+    NGROK_URL: str = "ngrok_url"
+    PLIVO_AUTH_ID: str = "plivo_auth_id"
+    PLIVO_AUTH_TOKEN: str = "plivo_auth_token"
+    CARTESIA_API_KEY: str = "cartesia_api_key"
+    AWS_ACCESS_KEY_ID: str = "aws_access_key_id"
+    AWS_REGION: str = "us-east-1"  # Keep default if desired
+    AWS_SECRET_ACCESS_KEY: str = "aws_secret_access_key"
+    S3_BUCKET_NAME: str = "s3_bucket_name"
+    ENVIRONMENT: str = "development"  # Default environment
+    REDIS_URL: str = "redis_url"
+    GLADIA_API_KEY: str = "gladia_api_key"
+    GROQ_API_KEY: str = "groq_api_key"
+    GEMINI_API_KEY: str = "gemini_api_key"
+    WEAVIATE_CLUSTER_URI: str = "weaviate_cluster_uri"
+    WEAVIATE_CLUSTER_API_KEY: str = "weaviate_cluster_api_key"
+    WEAVIATE_COLLECTION_NAME: str = "weaviate_collection_name"
+    CALLING_BACKEND_URL: str = "calling_backend_url"
+    LIVEKIT_URL: str = "livekit_url"
+    LIVEKIT_API_KEY: str = "livekit_api_key"
+    LIVEKIT_API_SECRET: str = "livekit_api_secret"
+    CALLING_BACKEND_API_KEY: str = "calling_backend_api_key"
+    X_API_KEY: str = "x_api_key"
     WEAVIATE_HOST: str = "weaviate_host"
+    TWILIO_ACCOUNT_SID: str = "twilio_account_sid"
+    TWILIO_AUTH_TOKEN: str = "twilio_auth_token"
 
     class Config:
         # Keep env_file for local development fallback, although environment vars take precedence.

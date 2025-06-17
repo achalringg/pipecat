@@ -73,6 +73,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.processors.transcript_processor import TranscriptProcessor
 from pipecat.serializers.exotel import ExotelFrameSerializer
 from pipecat.serializers.plivo import PlivoFrameSerializer
+from pipecat.serializers.twilio import TwilioFrameSerializer
 from pipecat.transports.network.fastapi_websocket import (
     FastAPIWebsocketParams,
     FastAPIWebsocketTransport,
@@ -109,6 +110,8 @@ class TTSCompletionListener(FrameProcessor):
 def get_telephony_serialiser(provider, stream_id):
     if provider == "plivo":
         return PlivoFrameSerializer(stream_id=stream_id)
+    elif provider == "twilio":
+        return TwilioFrameSerializer(stream_sid=stream_id)
     elif provider == "exotel":
         return ExotelFrameSerializer(stream_sid=stream_id)
     elif provider == "custom":
