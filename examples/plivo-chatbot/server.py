@@ -366,7 +366,7 @@ async def make_call(request: Request):
 
 
 @router.post("/twilio/call", dependencies=[Depends(verify_x_api_key_header)])
-async def make_call(request: Request):
+async def make_call_via_twilio(request: Request):
     try:
         call_details = await request.json()
         print(f"make_call request body:{call_details}")
