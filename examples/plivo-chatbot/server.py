@@ -37,13 +37,13 @@ from pipecat.utils import logger_config
 
 # Add after the existing imports
 session = aioboto3.Session(
-    aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
-    aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
-    region_name=os.getenv("AWS_REGION", "us-east-1"),
+    aws_access_key_id=api_config.AWS_ACCESS_KEY_ID,
+    aws_secret_access_key=api_config.AWS_SECRET_ACCESS_KEY,
+    region_name=api_config.AWS_REGION,
 )
-BUCKET_NAME = os.getenv("S3_BUCKET_NAME")
+BUCKET_NAME = api_config.S3_BUCKET_NAME
 
-REDIS_URL = os.getenv("REDIS_URL")
+REDIS_URL = api_config.REDIS_URL
 redis_pool = None
 redis_client = None
 is_shutting_down = False
@@ -93,7 +93,7 @@ async def verify_x_api_key_header(x_api_key: str = Header(None)):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 
-ngrok_url = os.getenv("NGROK_URL")
+ngrok_url = api_config.NGROK_URL
 print("ngrok_url:", ngrok_url)
 app.add_middleware(
     CORSMiddleware,
@@ -183,7 +183,7 @@ async def inbound_plivo_hangup_callback(request: Request):
         body_str = request_body.decode("utf-8")
         parsed_params = parse_qs(body_str)
         call_sid = parsed_params.get("CallUUID", [None])[0]
-        url = f"{os.getenv('CALLING_BACKEND_URL')}/calling/inbound/status"
+        url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound/status"
 
         call_status = parsed_params.get("CallStatus", [None])[0]
         call_sub_status = parsed_params.get("HangupCauseName", [None])[0]
@@ -242,9 +242,9 @@ async def make_plivo_inbound_call(request: Request):
         client = parsed_params.get("client", [None])[0]
 
         if client == "practo":
-            url = f"{os.getenv('CALLING_BACKEND_URL')}/calling/inbound?client=practo"
+            url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound?client=practo"
         else:
-            url = f"{os.getenv('CALLING_BACKEND_URL')}/calling/inbound"
+            url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound"
 
         logger.info(
             f"Data received: from_number={from_number}, to_number={to_number}, call_sid={call_sid}",
@@ -317,7 +317,7 @@ async def make_call(request: Request):
         call_id = call_details.get("call_id")
         # logger.info(f"make_call request body:{call_details}", call_id=call_id)
         call_config_validator(call_details.get("call_config"))
-        plivo_client = plivo.RestClient(os.getenv("PLIVO_AUTH_ID"), os.getenv("PLIVO_AUTH_TOKEN"))
+        plivo_client = plivo.RestClient(api_config.PLIVO_AUTH_ID, api_config.PLIVO_AUTH_TOKEN)
         update_call_status_url = call_details.get("update_call_status_url")
         max_call_length = call_details.get("call_config").get("max_call_length", 240)
         encoded_call_id = urllib.parse.quote(call_id)
@@ -868,26 +868,25 @@ async def external_websocket_endpoint(websocket: WebSocket):
 async def make_exotel_call(request: Request):  # Renamed function to avoid conflict
     try:
         call_details = await request.json()
-        call_id = call_details.get("call_id")
-        logger.info(f"make_call: {call_details}", call_id=call_id)
+        print(f"make_call request body:{call_details}")
+        callback_call_id = call_details.get("call_id")
         call_config_validator(call_details.get("call_config"))
         # Exotel API details
-        exotel_sid = os.getenv("EXOTEL_SID")
-        exotel_api_key = os.getenv("EXOTEL_API_KEY")
-        exotel_api_token = os.getenv("EXOTEL_API_TOKEN")
+        exotel_sid = api_config.EXOTEL_SID
+        exotel_api_key = api_config.EXOTEL_API_KEY
+        exotel_api_token = api_config.EXOTEL_API_TOKEN
         # Default to Singapore region
-        exotel_region = os.getenv("EXOTEL_REGION", "api.exotel.com")
-        app_id = os.getenv("APP_ID")
+        exotel_region = getattr(api_config, 'EXOTEL_REGION', 'api.exotel.com')
+        app_id = api_config.APP_ID
         # Construct the Exotel API URL
         exotel_api_url = f"https://{exotel_api_key}:{exotel_api_token}@{exotel_region}/v1/Accounts/{exotel_sid}/Calls/connect.json"
         exotel_flow_url = f"http://my.exotel.com/{exotel_sid}/exoml/start_voice/{app_id}"
-        # Prepare the payload for the Exotel API
-        # call_id = call_details.get("call_id")
+
         time_limit = call_details.get("call_config").get("time_limit", "180")
-        encoded_call_id = urllib.parse.quote(call_id)
+        encoded_call_id = urllib.parse.quote(callback_call_id)
+
         update_call_status_url = call_details.get("update_call_status_url")
         encoded_update_call_status_url = urllib.parse.quote(update_call_status_url)
-
         payload = {
             "From": call_details.get("recipient_phone_number"),
             # Assuming you have a caller_id field
@@ -897,32 +896,33 @@ async def make_exotel_call(request: Request):  # Renamed function to avoid confl
             # Add /pc prefix to callback URL
             # Construct callback URL with the new prefix
             "StatusCallback": f"{ngrok_url}/pc/v1/exotel/callback?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}",
-            "CustomField": call_id,  # Optional
+            "CustomField": callback_call_id,  # Optional
         }
-        logger.info(f"Payload: {payload}", call_id=call_id)
-
-        await set_call_config(call_id, call_details.get("call_config"))
-        logger.info(f"Exotel api url {exotel_api_url}", call_id=call_id)
+        await set_call_config(callback_call_id, call_details.get("call_config"))
+        logger.info(f"Exotel api url {exotel_api_url}", call_id=callback_call_id)
         # Make the API call to Exotel using aiohttp
         async with aiohttp.ClientSession() as session:
             async with session.post(exotel_api_url, data=payload) as response:
                 if response.status == 200:
                     response_json = await response.json()
-                    logger.info(f"Exotel API response: {response_json}", call_id=call_id)
+                    logger.info(f"Exotel API response: {response_json}")
                     call_sid = response_json["Call"]["Sid"]
                     logger.info(
-                        f"Exotel call initiated successfully. Call SID: {call_sid}", call_id=call_id
+                        f"Exotel call initiated successfully. Call SID: {call_sid}",
+                        call_id=callback_call_id,
                     )
                     return {"status": "success", "call_sid": call_sid}
                 else:
                     error_message = await response.text()
-                    logger.error(f"Error initiating Exotel call: {error_message}", call_id=call_id)
+                    logger.error(
+                        f"Error initiating Exotel call: {error_message}", call_id=callback_call_id
+                    )
                     raise HTTPException(status_code=response.status, detail=error_message)
     except HTTPException as e:
-        logger.error(f"Exception occurred in make_call: {e}", call_id=call_id)
+        logger.exception("Exception occurred in make_call", call_id=callback_call_id)
         raise e  # Re-raise the HTTPException to send the same status code and message
     except Exception as e:
-        logger.error(f"Exception occurred in make_call: {e}", call_id=call_id)
+        logger.exception("Exception occurred in make_call", call_id=callback_call_id)
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
@@ -933,7 +933,7 @@ async def exotel_websocket_endpoint(
     callback_call_id: str = Query(None, alias="CustomField"),
 ):
     await websocket.accept()
-    logger.info("WebSocket connection accepted", call_id=callback_call_id)
+    logger.info(f"WebSocket connection accepted for {callback_call_id}")
     try:
         # print("Query Parameters:")
         # print("callback_call_id:", callback_call_id)
@@ -948,11 +948,10 @@ async def exotel_websocket_endpoint(
         if connected_event.get("event") != "connected":
             raise ValueError("Expected 'connected' event not received")
         start_event = await websocket.receive_json()
-        logger.info(f"Start event received: {start_event}", call_id=callback_call_id)
+        logger.info(f"Start event received: {start_event} for {callback_call_id}")
         if start_event.get("event") != "start":
             raise ValueError("Expected 'start' event not received")
         callback_call_id = next(iter(start_event.get("start").get("custom_parameters")))
-        logger.info(f"callback_call_id: {callback_call_id}", call_id=callback_call_id)
         websocket_connections[callback_call_id] = websocket
 
         # Extract the stream ID from the connection data
@@ -960,14 +959,14 @@ async def exotel_websocket_endpoint(
         if not stream_id:
             raise ValueError("Stream ID not found in connection data")
 
-        logger.info(f"Stream ID: {stream_id}", call_id=callback_call_id)
+        logger.info(f"Stream ID: {stream_id}")
 
         call_id = start_event.get("start").get("call_sid")
         if not call_id:
             raise ValueError("Call ID not found in connection data")
 
         call_config = await get_call_config(callback_call_id)
-        logger.info(f"Call config {call_config}", call_id=callback_call_id)
+        logger.info(f"Call config {call_config}")
         call_config["telephony_provider"] = "exotel"
 
         # Run the bot with the established WebSocket connection and stream ID
@@ -976,17 +975,13 @@ async def exotel_websocket_endpoint(
         )  # Pass redis_client
 
     except Exception as e:
-        logger.error(
-            f"Error in WebSocket connection: {str(e)}", flush=True, call_id=callback_call_id
-        )
+        logger.error(f"Error in WebSocket connection for {callback_call_id}: {str(e)}", flush=True)
         await websocket.close()
     finally:
         # Ensure the WebSocket is removed from the dictionary when closed
         if callback_call_id and callback_call_id in websocket_connections:
             del websocket_connections[callback_call_id]
-            logger.info(
-                f"Removed connection {callback_call_id} from tracking.", call_id=callback_call_id
-            )
+            logger.info(f"Removed connection {callback_call_id} from tracking.")
 
 
 # TODO: We have optimised. So delete this. Call now directly has the websocket connection.
@@ -1022,13 +1017,9 @@ async def exotel_hangup_callback(
     """
     # add any post call hangup processing
     request_form = await request.form()
+    logger.info(f"Exotel callback request body for call_id: {callback_call_id} is {request_form}")
     logger.info(
-        f"Exotel callback request body for call_id: {callback_call_id} is {request_form}",
-        call_id=callback_call_id,
-    )
-    logger.info(
-        f"Query params: {request.query_params} \n {update_call_status_url} \n {callback_call_id}",
-        call_id=callback_call_id,
+        f"Query params: {request.query_params} \n {update_call_status_url} \n {callback_call_id}"
     )
     try:
         if update_call_status_url:
@@ -1039,8 +1030,7 @@ async def exotel_hangup_callback(
             await delete_call_config(callback_call_id)
             transcript = get_transcript_url(callback_call_id)
             logger.info(
-                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_sid}",
-                call_id=callback_call_id,
+                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_sid}"
             )
             async with aiohttp.ClientSession() as session:
                 async with session.patch(
@@ -1065,24 +1055,20 @@ async def exotel_hangup_callback(
                         res_message = f"{response_text}"
                     res_message = res_message.replace("{", "").replace("}", "")
                     logger.info(
-                        f"Hangup callback Response status: {response.status}, Response body {res_message}",
-                        call_id=callback_call_id,
+                        f"Hangup callback Response status: {response.status}, Response body {res_message} for {callback_call_id}"
                     )
     except Exception as e:
-        logger.error("Error in hangup callback", flush=True, call_id=callback_call_id)
+        logger.error(f"Error in hangup callback {callback_call_id}: {e}", flush=True)
         traceback.print_exc()
     try:
         if callback_call_id:
             websocket = websocket_connections.get(callback_call_id)
             if websocket:
                 await websocket.close()
-                logger.info(
-                    f"WebSocket connection closed for callback_call_id: {callback_call_id}",
-                    call_id=callback_call_id,
-                )
+                logger.info(f"WebSocket connection closed for callback_call_id: {callback_call_id}")
                 del websocket_connections[callback_call_id]
     except Exception as e:
-        logger.error("Websocket might be already closed", call_id=callback_call_id)
+        logger.warning("Websocket might be already closed", call_id=callback_call_id)
 
     return PlainTextResponse("", status_code=200)
 
@@ -1149,9 +1135,9 @@ app.include_router(router, prefix="/pc/v1")
 
 if __name__ == "__main__":
     print("Executing __main__ block")
-    print(f"ENVIRONMENT value: {os.getenv('ENVIRONMENT')}")
+    print(f"ENVIRONMENT value: {api_config.ENVIRONMENT}")
 
-    environment = os.getenv("ENVIRONMENT", "development")
+    environment = getattr(api_config, 'ENVIRONMENT', 'development')
     reload = environment == "development" or environment == "local"
     workers = 2 if environment == "production" else 1
     uvicorn.run(

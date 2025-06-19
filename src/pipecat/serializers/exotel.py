@@ -6,6 +6,7 @@
 
 import base64
 import json
+from typing import Optional
 
 from pydantic import BaseModel
 
@@ -16,7 +17,10 @@ from pipecat.frames.frames import (
     InputAudioRawFrame,
     InputDTMFFrame,
     KeypadEntry,
+    StartFrame,
     StartInterruptionFrame,
+    TransportMessageFrame,
+    TransportMessageUrgentFrame,
 )
 from pipecat.serializers.base_serializer import FrameSerializer, FrameSerializerType
 
@@ -24,20 +28,23 @@ from pipecat.serializers.base_serializer import FrameSerializer, FrameSerializer
 class ExotelFrameSerializer(FrameSerializer):
     class InputParams(BaseModel):
         exotel_sample_rate: int = 8000
-        sample_rate: int = 16000
+        sample_rate: Optional[int] = None  # Pipeline input rate
 
     def __init__(self, stream_sid: str, params: InputParams = InputParams()):
         self._stream_sid = stream_sid
         self._params = params
 
         self._exotel_sample_rate = self._params.exotel_sample_rate
-        self._sample_rate = self._params.sample_rate
+        self._sample_rate = 0  # Pipeline input rate
 
         self._resampler = create_default_resampler()
 
     @property
     def type(self) -> FrameSerializerType:
         return FrameSerializerType.TEXT
+
+    async def setup(self, frame: StartFrame):
+        self._sample_rate = self._params.sample_rate or frame.audio_in_sample_rate
 
     async def serialize(self, frame: Frame) -> str | bytes | None:
         if isinstance(frame, AudioRawFrame):
@@ -55,9 +62,11 @@ class ExotelFrameSerializer(FrameSerializer):
 
             return json.dumps(answer)
 
-        if isinstance(frame, StartInterruptionFrame):
+        elif isinstance(frame, StartInterruptionFrame):
             answer = {"event": "clear", "stream_sid": self._stream_sid}
             return json.dumps(answer)
+        elif isinstance(frame, (TransportMessageFrame, TransportMessageUrgentFrame)):
+            return json.dumps(frame.message)
 
     async def deserialize(self, data: str | bytes) -> Frame | None:
         message = json.loads(data)

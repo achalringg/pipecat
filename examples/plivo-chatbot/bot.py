@@ -83,9 +83,9 @@ from pipecat.transports.network.fastapi_websocket import (
 load_dotenv(override=True)
 
 # sentry_sdk.init(
-#     dsn=os.getenv("SENTRY_DSN"),
+#     dsn=api_config.SENTRY_DSN,  # updated from os.getenv("SENTRY_DSN")
 #     server_name=get_hostname(),
-#     environment=os.getenv("ENVIRONMENT"),
+#     environment=api_config.ENVIRONMENT,  # updated from os.getenv("ENVIRONMENT")
 #     sample_rate=0.5,
 # )
 
