@@ -876,7 +876,7 @@ async def make_exotel_call(request: Request):  # Renamed function to avoid confl
         exotel_api_key = api_config.EXOTEL_API_KEY
         exotel_api_token = api_config.EXOTEL_API_TOKEN
         # Default to Singapore region
-        exotel_region = getattr(api_config, 'EXOTEL_REGION', 'api.exotel.com')
+        exotel_region = getattr(api_config, "EXOTEL_REGION", "api.exotel.com")
         app_id = api_config.APP_ID
         # Construct the Exotel API URL
         exotel_api_url = f"https://{exotel_api_key}:{exotel_api_token}@{exotel_region}/v1/Accounts/{exotel_sid}/Calls/connect.json"
@@ -914,9 +914,7 @@ async def make_exotel_call(request: Request):  # Renamed function to avoid confl
                     return {"status": "success", "call_sid": call_sid}
                 else:
                     error_message = await response.text()
-                    logger.error(
-                        f"Error initiating Exotel call: {error_message}", call_id=callback_call_id
-                    )
+                    logger.error(f"Error initiating Exotel call: {error_message}")
                     raise HTTPException(status_code=response.status, detail=error_message)
     except HTTPException as e:
         logger.exception("Exception occurred in make_call", call_id=callback_call_id)
@@ -1137,7 +1135,7 @@ if __name__ == "__main__":
     print("Executing __main__ block")
     print(f"ENVIRONMENT value: {api_config.ENVIRONMENT}")
 
-    environment = getattr(api_config, 'ENVIRONMENT', 'development')
+    environment = getattr(api_config, "ENVIRONMENT", "development")
     reload = environment == "development" or environment == "local"
     workers = 2 if environment == "production" else 1
     uvicorn.run(
