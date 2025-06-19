@@ -37,6 +37,11 @@ if os.path.isdir(SECRETS_DIR):
     # Define the list of secrets expected to be mounted as files
     secrets_to_read = [
         "OPENAI_API_KEY",
+        "EXOTEL_SID",
+        "EXOTEL_API_KEY",
+        "EXOTEL_API_TOKEN",
+        "EXOTEL_REGION",
+        "APP_ID",
         "DEEPGRAM_API_KEY",
         "ELEVENLABS_API_KEY",
         "ELEVENLABS_VOICE_ID",
@@ -90,6 +95,11 @@ else:
 # (set either by mounted secrets or local .env file)
 class Config(BaseSettings):
     OPENAI_API_KEY: str = "openai_api_key"
+    EXOTEL_SID: str = "exotel_sid"
+    EXOTEL_API_KEY: str = "exotel_api_key"
+    EXOTEL_API_TOKEN: str = "exotel_api_token"
+    EXOTEL_REGION: str = "exotel_region"
+    APP_ID: str = "app_id"
     DEEPGRAM_API_KEY: str = "deepgram_api_key"
     ELEVENLABS_API_KEY: str = "elevenlabs_api_key"
     ELEVENLABS_VOICE_ID: str = "elevenlabs_voice_id"
