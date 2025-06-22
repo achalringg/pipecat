@@ -17,6 +17,7 @@ from pipecat.transcriptions.language import Language
 def initialize_stt_service(
     stt_provider: str,
     language: str,
+    stt_model: Optional[str],
     additional_languages: List[str],
     logger,
     record_locally=False,

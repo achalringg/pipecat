@@ -680,7 +680,7 @@ async def websocket_endpoint(
         )  # Pass redis_client
 
     except Exception as e:
-        logger.error(traceback.print_exc(), call_id=callback_call_id)
+        logger.exception(f"Error in websocket_endpoint for call_id: {callback_call_id}")
         logger.error(
             "Error in WebSocket connection: {}".format(str(e)), flush=True, call_id=callback_call_id
         )
