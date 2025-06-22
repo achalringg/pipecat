@@ -973,7 +973,7 @@ async def exotel_websocket_endpoint(
         )  # Pass redis_client
 
     except Exception as e:
-        logger.error(f"Error in WebSocket connection for {callback_call_id}: {str(e)}", flush=True)
+        logger.error(f"Error in WebSocket connection for {callback_call_id}: {str(e)}")
         await websocket.close()
     finally:
         # Ensure the WebSocket is removed from the dictionary when closed
@@ -1056,8 +1056,7 @@ async def exotel_hangup_callback(
                         f"Hangup callback Response status: {response.status}, Response body {res_message} for {callback_call_id}"
                     )
     except Exception as e:
-        logger.error(f"Error in hangup callback {callback_call_id}: {e}", flush=True)
-        traceback.print_exc()
+        logger.exception(f"Error in hangup callback {callback_call_id}: {e}")
     try:
         if callback_call_id:
             websocket = websocket_connections.get(callback_call_id)
