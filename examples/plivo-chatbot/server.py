@@ -256,14 +256,27 @@ async def make_plivo_inbound_call(request: Request):
                 url,
                 json={"from_number": from_number, "to_number": to_number, "call_sid": call_sid},
             ) as response:
-                response.raise_for_status()
-                call_details = await response.json()
-                logger.info(
-                    "Ringing callback Response status: {}, Response body: {}",
-                    response.status,
-                    call_details,
-                    call_id=call_sid,
-                )
+                try:
+                    response.raise_for_status()
+                    call_details = await response.json()
+                    logger.info(
+                        "Ringing callback Response status: {}, Response body: {}",
+                        response.status,
+                        call_details,
+                        call_id=call_sid,
+                    )
+                except aiohttp.ClientResponseError as cre:
+                    if 400 <= cre.status < 500:
+                        # Return Plivo Hangup XML
+                        with open("templates/plivo-hangup.xml") as f:
+                            hangup_xml = f.read()
+                        logger.warning(
+                            f"Returning Plivo Hangup XML due to 4xx from backend: {cre.status}",
+                            call_id=call_sid,
+                        )
+                        return HTMLResponse(hangup_xml, media_type="application/xml")
+                    else:
+                        raise
 
         call_config_validator(call_details.get("call_config"))
         max_call_length = call_details.get("call_config").get("max_call_length", 240)

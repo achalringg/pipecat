@@ -114,3 +114,4 @@ To deploy new verison fo pipecat, use
 rm -rf dist/
 python -m build
 twine upload dist/*
+But before that make sure you have access to the pypi dv account.
