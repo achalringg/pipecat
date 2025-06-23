@@ -17,35 +17,62 @@ from pipecat.transcriptions.language import Language
 def initialize_stt_service(
     stt_provider: str,
     language: str,
+    stt_model: Optional[str],
     additional_languages: List[str],
     logger,
     record_locally=False,
     vocab: Optional[List[str]] = None,
 ):
-    if stt_provider == "deepgram":
-        deepgram_language = language
-        if any(lang in additional_languages for lang in ["hi", "hi-IN"]):
-            deepgram_language = "hi"
-        # Start with default keywords
-        keywords = []
-        if deepgram_language.startswith("hi"):
-            keywords.extend(["हाँ:1.5", "हाँ जी:1.5"])
-        elif deepgram_language.startswith("en"):
-            keywords.extend(["ha:1.5", "haan:1.5"])
+    """Initializes a speech-to-text (STT) service based on the specified provider.
 
-        # Add custom vocab if provided
-        if vocab:
-            for word in vocab:
-                # Ensure word is a string and not empty before adding
-                if isinstance(word, str) and word.strip():
-                    keywords.append(f"{word.strip()}:1.1")  # Add boost
-            logger.info(f"Final Deepgram keywords: {keywords}")  # Log final list
-        keywords = keywords if len(keywords) < 100 else keywords[:100]
+    This function supports multiple STT providers like Deepgram, Google, Azure, and Gladia.
+    For Deepgram, it can conditionally use the Nova-3 model or fall back to Nova-2 models.
+    * English  → nova-phonecall
+    * Hindi    → nova-2
+    Vocabulary routing:
+    * nova-3 → keyterms   (no boost values)
+    * nova-2 / phonecall → keywords (word:boost)
+    """
+    if stt_provider == "deepgram":
+        dg_lang = "hi" if any(l in additional_languages for l in ("hi", "hi-IN")) else language
+        model = stt_model or ("nova-2-phonecall" if dg_lang.startswith("en") else "nova-2")
+
+        def _clean_vocab(words: Optional[List[str]]) -> List[str]:
+            return [w.strip() for w in words or [] if isinstance(w, str) and w.strip()]
+
+        keywords: List[str] = []
+        keyterms: List[str] = []
+        base_fillers_hi = ["हाँ", "हाँ जी"]
+        base_fillers_en = ["ha", "haan"]
+
+        is_nova3 = model.startswith("nova-3")
+
+        if dg_lang.startswith("hi"):
+            fillers = base_fillers_hi
+        else:
+            fillers = base_fillers_en
+        if is_nova3:
+            # KEYTERMS (no boosts)
+            keyterms.extend(fillers)
+            keyterms.extend(_clean_vocab(vocab))
+            keyterms = keyterms[:100]
+            addons = {"keyterms": keyterms} if keyterms else None
+            kw_args = {}
+        else:
+            # KEYWORDS (needs boost)
+            keywords.extend(f"{w}:1.5" for w in fillers)
+            keywords.extend(f"{w}:1.1" for w in _clean_vocab(vocab))
+            keywords = keywords[:100]
+            addons = None
+            kw_args = {"keywords": keywords} if keywords else {}
+        logger.info(
+            f"Deepgram model={model}, lang={dg_lang}, "
+            f"{'keyterms' if is_nova3 else 'keywords'}={keyterms or keywords}"
+        )
 
         live_options = LiveOptions(
-            model="nova-2-phonecall" if deepgram_language.startswith("en") else "nova-2",
-            language=deepgram_language,
-            # sample_rate=16000,
+            model=model,
+            language=dg_lang,
             encoding="linear16",
             channels=1,
             interim_results=True,
@@ -54,13 +81,13 @@ def initialize_stt_service(
             punctuate=True,
             profanity_filter=True,
             vad_events=False,
-            keywords=keywords,  # Pass the combined list
+            **kw_args,  # ← keywords only for nova-2 / phonecall
         )
         stt = DeepgramSTTService(
             api_key=api_config.DEEPGRAM_API_KEY,
             live_options=live_options,
             audio_passthrough=record_locally,
-            # metrics=SentryMetrics(),
+            addons=addons,  # ← keyterms only for nova-3
         )
     elif stt_provider == "google":
         logger.debug("Google STT initilaising")

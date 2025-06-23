@@ -165,7 +165,15 @@ elif GRAFANA_HOST:
     # logger.add(loki_handler, serialize=True, level="DEBUG", catch=True)
 
     logger.configure(
-        handlers=[{"sink": loki_handler, "serialize": True, "level": "DEBUG", "catch": True}]
+        handlers=[
+            {
+                "sink": loki_handler,
+                "serialize": True,
+                "level": "DEBUG",
+                "catch": True,
+                "enqueue": True,
+            }
+        ]
     )
 else:
     # If not in development and no Grafana host, add a basic console handler

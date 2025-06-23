@@ -140,6 +140,7 @@ async def run_bot(
     additional_languages = []
     prompt = "You are a helpful LLM in an audio call. Your goal is to demonstrate your capabilities in a succinct way. Your output will be converted to audio so don't include special characters in your answers. Respond to what the user said in a creative and helpful way. When you feel the conversation has reached a natural conclusion, you can use the end_call function to end the call."
     stt_provider = "azure"
+    stt_model = None  # Default STT model
     mute_during_intro = False
     mute_while_bot_speaking = False
     advanced_vad = True
@@ -158,6 +159,7 @@ async def run_bot(
 
     if call_config:
         bot_logger.debug("Overrriding values", call_config)
+        stt_model = call_config.get("stt_model", None)
         pre_query_phrases = call_config.get("pre_query_response_phrases", pre_query_phrases)
         llm_model = call_config.get("llm_model", llm_model)
         llm_provider = call_config.get(
@@ -424,10 +426,11 @@ async def run_bot(
     stt = initialize_stt_service(
         stt_provider=stt_provider,
         language=language,
+        stt_model=stt_model,
         additional_languages=additional_languages,
         logger=bot_logger,
         record_locally=record_locally,
-        vocab=vocab,  # Pass the vocab list here
+        vocab=vocab,
     )
 
     tts = initialize_tts_service(
