@@ -11,12 +11,12 @@ WORKDIR /app
 # install ffmpeg for audio
 RUN apt-get update && apt-get install -y ffmpeg
 # Copy the requirements file and install dependencies
-# COPY examples/plivo-chatbot/requirements.txt /app/
+# COPY examples/ringg-chatbot/requirements.txt /app/
 COPY . /app/
 RUN pip install --no-cache-dir -r /app/remote-requirements.txt
 
 # Copy application files
-# COPY examples/plivo-chatbot/ /app/
+# COPY examples/ringg-chatbot/ /app/
 
 
 # Expose the necessary port

@@ -11,10 +11,10 @@
   - name: Copy .env file
     copy:
       src: "{{ env_file_source }}"
-      dest: "{{ repo_dest }}/examples/plivo-chatbot/.env"
+      dest: "{{ repo_dest }}/examples/ringg-chatbot/.env"
       remote_src: no
   - name: Copy creds.json file
     copy:
       src: "{{ gcp_creds_file_source }}"
-      dest: "{{ repo_dest }}/examples/plivo-chatbot/creds.json"
+      dest: "{{ repo_dest }}/examples/ringg-chatbot/creds.json"
       remote_src: no

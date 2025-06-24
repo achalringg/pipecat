@@ -1,0 +1,2418 @@
+This file is a merged representation of a subset of the codebase, containing specifically included files, combined into a single document by Repomix.
+
+================================================================
+File Summary
+================================================================
+
+Purpose:
+--------
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+
+File Format:
+------------
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Multiple file entries, each consisting of:
+  a. A separator line (================)
+  b. The file path (File: path/to/file)
+  c. Another separator line
+  d. The full contents of the file
+  e. A blank line
+
+Usage Guidelines:
+-----------------
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+
+Notes:
+------
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Only files matching these patterns are included: server.py, bot.py, templates/*, helpers.py, transcript_service.py
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+
+Additional Info:
+----------------
+
+================================================================
+Directory Structure
+================================================================
+templates/
+  streams.xml
+  uv-stream.xml
+bot.py
+helpers.py
+server.py
+transcript_service.py
+
+================================================================
+Files
+================================================================
+
+================
+File: templates/streams.xml
+================
+<Response>
+    <Record fileFormat="mp3" maxLength="{max_call_length}" recordSession="true"/>
+    <Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000">{ngrok_url}</Stream>
+</Response>
+
+================
+File: templates/uv-stream.xml
+================
+<Response> 
+    <Record fileFormat="mp3" maxLength="240" recordSession="true"/>
+    <Stream keepCallAlive="true" bidirectional="true" contentType="audio/x-l16;rate=16000">{ultravox_join_url}</Stream> 
+</Response>
+
+================
+File: bot.py
+================
+"""Plivo Chatbot Implementation.
+
+This module sets up and runs the Plivo chatbot using various services and processors
+from the Pipecat framework.
+"""
+
+# Standard Library Imports
+import asyncio
+import base64
+import json
+import os
+import random
+import sys
+import time
+from typing import List, Union
+
+import aiocache
+
+# Third-Party Imports
+import aiohttp
+import google.ai.generativelanguage as glm
+import sentry_sdk
+from backchannel import BackchannelProcessor
+from deepgram import LiveOptions
+from dotenv import load_dotenv
+from helpers import (
+    convert_tools_for_llm_provider,
+    format_tts_text,
+    get_cache_key,
+    get_hostname,
+    get_vad_params,
+    initialize_tts_service,
+    make_api_request,
+)
+from hold_detector import HoldDetector
+from loguru import logger
+from openai.types.chat import ChatCompletionToolParam
+from rag.helpers import rag_tool
+from rag.weaviate_script import get_weaviate_client
+from response_handler import response_formatters
+from starlette.websockets import WebSocket, WebSocketState
+from transcript_service import store_transcript
+from voicemail_detector import VoicemailDetector
+from weaviate.classes.query import Filter
+
+# First-Party Imports
+from pipecat.audio.filters.noisereduce_filter import NoisereduceFilter
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.frames.frames import (
+    BotSpeakingFrame,
+    BotStartedSpeakingFrame,
+    BotStoppedSpeakingFrame,
+    CancelFrame,
+    EndFrame,
+    EndTaskFrame,
+    Frame,
+    LLMFullResponseEndFrame,
+    LLMFullResponseStartFrame,
+    LLMMessagesFrame,
+    LLMTextFrame,
+    TextFrame,
+    TranscriptionFrame,
+    TranscriptionMessage,
+    TranscriptionUpdateFrame,
+    TTSSpeakFrame,
+    VADParamsUpdateFrame,
+)
+from pipecat.observers.base_observer import BaseObserver
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.runner import PipelineRunner
+from pipecat.pipeline.task import PipelineParams, PipelineTask
+from pipecat.processors.aggregators.llm_response import (
+    LLMAssistantResponseAggregator,
+    LLMUserContextAggregator,
+    LLMUserResponseAggregator,
+)
+from pipecat.processors.aggregators.openai_llm_context import (
+    OpenAILLMContext,
+    OpenAILLMContextFrame,
+)
+from pipecat.processors.audio.vad.silero import SileroVAD
+from pipecat.processors.dtmf_aggregator import DTMFAggregator
+from pipecat.processors.filters.stt_mute_filter import (
+    STTMuteConfig,
+    STTMuteFilter,
+    STTMuteStrategy,
+)
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.processors.metrics.sentry import SentryMetrics
+
+# Local Application Imports
+from pipecat.processors.transcript_processor import TranscriptProcessor, UserTranscriptProcessor
+from pipecat.processors.two_stage_user_idle_processor import TwoStageUserIdleProcessor
+from pipecat.processors.user_idle_processor import UserIdleProcessor
+from pipecat.serializers.exotel import ExotelFrameSerializer
+from pipecat.serializers.plivo import PlivoFrameSerializer
+from pipecat.services.ai_services import LLMService, STTService
+from pipecat.services.azure import AzureSTTService, AzureTTSService
+from pipecat.services.cartesia import CartesiaHttpTTSService, CartesiaTTSService
+from pipecat.services.deepgram import DeepgramSTTService, DeepgramTTSService
+from pipecat.services.elevenlabs import ElevenLabsTTSService
+from pipecat.services.gladia import GladiaSTTService
+from pipecat.services.google import (
+    GoogleLLMContext,
+    GoogleLLMOpenAIBetaService,
+    GoogleLLMService,
+    GoogleSTTService,
+    GoogleTTSService,
+)
+from pipecat.services.groq import GroqLLMService
+from pipecat.services.openai import BaseOpenAILLMService, OpenAILLMService
+from pipecat.transcriptions.language import Language
+from pipecat.transports.network.fastapi_websocket import (
+    FastAPIWebsocketParams,
+    FastAPIWebsocketTransport,
+)
+from pipecat.vad.silero import SileroVADAnalyzer
+
+
+class TranscriptHandler:
+    """Handles real-time transcript processing and output.
+
+    Maintains a list of conversation messages and outputs them to a log
+    as they are received. Each message includes its timestamp and role.
+
+    Attributes:
+        messages: List of all processed transcript messages
+    """
+
+    def __init__(self):
+        """Initialize handler with log output."""
+        self.messages: List[TranscriptionMessage] = []
+
+    async def on_transcript_update(
+        self, processor: TranscriptProcessor, frame: TranscriptionUpdateFrame
+    ):
+        """Handle new transcript messages.
+
+        Args:
+            processor: The TranscriptProcessor that emitted the update
+            frame: TranscriptionUpdateFrame containing new messages
+        """
+        logger.debug(f"Received transcript update with {len(frame.messages)} new messages")
+
+        for msg in frame.messages:
+            self.messages.append(msg)
+
+
+# Initialize Environment Variables
+load_dotenv(override=True)
+
+# sentry_sdk.init(
+#     dsn=os.getenv("SENTRY_DSN"),
+#     server_name=get_hostname(),
+#     environment=os.getenv("ENVIRONMENT"),
+#     sample_rate=0.5,
+# )
+
+logger.remove(0)
+logger.add(sys.stderr, level="DEBUG")
+
+
+# Define TTSCompletionListener
+class TTSCompletionListener(FrameProcessor):
+    def __init__(self, tts_done_event, **kwargs):
+        super().__init__(**kwargs)
+        self.tts_done_event = tts_done_event
+        self.waiting_for_final_tts = False  # Initialize the flag
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await self.push_frame(frame, direction)
+        if self.waiting_for_final_tts and isinstance(frame, BotStoppedSpeakingFrame):
+            self.tts_done_event.set()
+            self.waiting_for_final_tts = False  # Reset the flag
+
+
+def create_plivo_auth_headers(call_id, stream_id):
+    auth_id = os.getenv("PLIVO_AUTH_ID")
+    auth_token = os.getenv("PLIVO_AUTH_TOKEN")
+
+    # Create the Basic Auth token
+    auth_string = f"{auth_id}:{auth_token}"
+    auth_bytes = auth_string.encode("ascii")
+    base64_bytes = base64.b64encode(auth_bytes)
+    base64_auth = base64_bytes.decode("ascii")
+    plivo_url = f"https://api.plivo.com/v1/Account/{auth_id}/Call/{call_id}/Stream/{stream_id}/"
+    headers = {
+        "Authorization": f"Basic {base64_auth}",
+        "Content-Type": "application/json",
+    }
+    return plivo_url, headers
+
+
+# Create cache instance
+cache = aiocache.Cache(aiocache.SimpleMemoryCache)
+
+
+def get_telephony_serialiser(provider, stream_id):
+    if provider == "plivo":
+        return PlivoFrameSerializer(stream_id=stream_id)
+    elif provider == "exotel":
+        return ExotelFrameSerializer(stream_sid=stream_id)
+    elif provider == "custom":
+        return ExotelFrameSerializer(stream_sid=stream_id)
+
+
+async def cleanup_connection(
+    callback_call_id,
+    context_aggregator,
+    transcript_handler: TranscriptHandler,
+    task,
+    task_references,
+    function_call_monitor=list(),
+):
+    logger.info(f"Performing connection cleanup for {callback_call_id}")
+    if transcript_handler.messages:
+        history = [
+            {"role": msg.role, "content": msg.content} for msg in transcript_handler.messages
+        ]
+    else:
+        history = context_aggregator.assistant().context.get_messages_for_persistent_storage()
+    await store_transcript(callback_call_id, history)
+    logger.debug(f"Stored transcript with length: {len(history)}")
+    # await task.queue_frame(CancelFrame())
+    await task.cancel()
+    for t in task_references:
+        logger.debug("Cancelling new bot tasks")
+        t.cancel()
+    task_references.clear()
+    if function_call_monitor:
+        function_call_monitor_dict = {i: True for i in list(set(function_call_monitor))}
+        logger.info(f"updating db for all function calls {function_call_monitor_dict}")
+        current_analysis_value = await fetch_column_value("calls", callback_call_id, ["analysis"])
+        if current_analysis_value.get("data"):
+            current_analysis_value = current_analysis_value["data"][0]["analysis"]
+            current_analysis_value.update(function_call_monitor_dict)
+            update_db_response = await update_db(
+                "calls", callback_call_id, {"analysis": current_analysis_value}
+            )
+            logger.info(f"Update db response for id {callback_call_id}: {update_db_response}")
+        else:
+            logger.error(f"Failed to fetch column value for id {callback_call_id} ")
+
+
+async def end_call(
+    provider,
+    call_id,
+    stream_id,
+    websocket: WebSocket,
+    callback_call_id,
+    context_aggregator,
+    transcript_handler,
+    task,
+    task_references,
+):
+    try:
+        if provider == "plivo":
+            async with aiohttp.ClientSession() as session:
+                plivo_url, headers = create_plivo_auth_headers(call_id, stream_id)
+                logger.debug(f"Making call to Plivo URL to end call:{plivo_url}")
+
+                async with session.delete(plivo_url, headers=headers) as response:
+                    if response.status == 204:
+                        logger.info("Successfully informed Plivo to end the call.")
+                        return True
+                    else:
+                        logger.error(
+                            f"Failed to end the call with Plivo. Status: {response.status}"
+                        )
+                        return False
+        elif provider == "exotel":
+            if websocket.client_state != WebSocketState.DISCONNECTED:
+                await websocket.close()
+                await cleanup_connection(
+                    callback_call_id, context_aggregator, transcript_handler, task, task_references
+                )
+            return True
+        elif provider == "custom":
+            if websocket.client_state != WebSocketState.DISCONNECTED:
+                await websocket.close()
+                await cleanup_connection(
+                    callback_call_id, context_aggregator, transcript_handler, task, task_references
+                )
+            return True
+    except Exception as e:
+        logger.exception("End call failed")
+        return False
+
+
+async def fetch_column_value(table_name: str, primary_id: str, column_name: list[str]):
+    logger.info(f"Fetching column value for call {primary_id} from table {table_name}")
+    url = f"{os.getenv('CALLING_BACKEND_URL')}/external_hook/fetch_column_value"
+    payload = {"table_name": table_name, "column_info": {"id": primary_id, "values": column_name}}
+    headers = {
+        "X-API-KEY": os.getenv("CALLING_BACKEND_API_KEY"),
+        "Content-Type": "application/json",
+    }
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(url, json=payload, headers=headers) as response:
+                if response.status != 200:
+                    logger.error(f"Failed API call. Status: {response.status}, Response: {await response.text()}")
+                    return {}
+                response_data = await response.json()
+                return response_data
+    except Exception as e:
+        logger.exception(f"Error in fetch_column_value: {str(e)}")
+        return {}
+
+
+
+async def update_db(table_name: str, primary_id: str, column_values: dict[str, any]):
+    url = f"{os.getenv('CALLING_BACKEND_URL')}/external_hook/update_db"
+
+    payload = {
+        "table_name": table_name,
+        "update_info": [{"id": primary_id, "values": column_values}],
+    }
+
+    headers = {
+        "X-API-KEY": os.getenv("CALLING_BACKEND_API_KEY"),
+        "Content-Type": "application/json",
+    }
+
+    async with aiohttp.ClientSession() as session:
+        async with session.post(url, json=payload, headers=headers) as response:
+            if response.status == 200:
+                return True
+            else:
+                logger.error(f"{primary_id} Failed to update db: {response.text}")
+                return False
+
+# Define BotSpeakingFrameMonitor
+class BotSpeakingFrameMonitor(FrameProcessor):
+    def __init__(self, final_message_done_event, vad_params_idle, vad_params_speaking, **kwargs):
+        super().__init__(**kwargs)
+        self.final_message_done_event = final_message_done_event
+        self.waiting_for_final_message = False
+        self.last_frame_time = None
+        self.vad_params_idle = vad_params_idle
+        self.vad_params_speaking = vad_params_speaking
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        await self.push_frame(frame, direction)
+        if self.vad_params_speaking:
+            if isinstance(frame, BotStoppedSpeakingFrame):
+                await self.push_frame(
+                    VADParamsUpdateFrame(self.vad_params_idle), FrameDirection.UPSTREAM
+                )
+
+            elif isinstance(frame, BotStartedSpeakingFrame):
+                await self.push_frame(
+                    VADParamsUpdateFrame(self.vad_params_speaking), FrameDirection.UPSTREAM
+                )
+        if self.waiting_for_final_message and isinstance(frame, BotSpeakingFrame):
+            self.last_frame_time = asyncio.get_event_loop().time()
+
+
+async def cache_and_process_api_response(
+    response_json, tool_config, function_name, args, use_cache, cache_ttl
+):
+    """Process API response: cache raw result and apply response handler if needed."""
+    # Cache the raw result before applying response handler
+    if use_cache:
+        cache_key = await get_cache_key(function_name, args)
+        await cache.set(cache_key, response_json, ttl=cache_ttl)
+        logger.debug(f"Cached result for {function_name} with key {cache_key}, TTL {cache_ttl}s")
+
+    # Apply response handler if specified
+    response_handler = tool_config.get("response_formatter")
+    if response_handler and response_handler in response_formatters:
+        response_json = await response_formatters[response_handler](response_json, args)
+
+    return response_json
+
+
+async def run_bot(
+    websocket_client: WebSocket, call_id, stream_id, callback_call_id, call_config=None
+):
+    # Default configurations
+    llm_model = "gpt-4o-mini"
+    llm_provider = "openai"  # Added llm_provider to config Groq
+    tts_provider = "azure"
+    voicemail_detect = False
+    call_hold_config = {"detect": False, "end_count": 3}
+    tts_voice = "en-US-SaraNeural"
+    intro_message = "Hi there!"
+    language = "en-IN"
+    prompt = "You are a helpful LLM in an audio call. Your goal is to demonstrate your capabilities in a succinct way. Your output will be converted to audio so don't include special characters in your answers. Respond to what the user said in a creative and helpful way. When you feel the conversation has reached a natural conclusion, you can use the end_call function to end the call."
+    stt_provider = "azure"
+    mute_during_intro = False
+    mute_while_bot_speaking = False
+    advanced_vad = True
+    telephony_provider = "plivo"
+    collection_name = os.getenv("WEAVIATE_COLLECTION_NAME")
+    kb_name_to_id_map = {}
+    idle_timeout_warning = 5
+    idle_timeout_end = 10
+    pre_query_phrases = [
+        "Let me check this for you",
+        "Give me a second to look this up",
+        "Hang on, I'm checking for that!",
+        "Give me a moment to find that information!",
+    ]
+    # Override defaults with call_config if provided
+    
+    function_call_monitor = list()
+    
+    if call_config:
+        logger.debug("Overrriding values", call_config)
+        pre_query_phrases = call_config.get("pre_query_response_phrases", pre_query_phrases)
+        llm_model = call_config.get("llm_model", llm_model)
+        llm_provider = call_config.get(
+            "llm_provider", llm_provider
+        )  # Getting llm_provider from config
+        tts_provider = call_config.get("tts_provider", tts_provider)
+        tts_voice = call_config.get("voice", tts_voice)
+        intro_message = call_config.get("intro_message") or intro_message
+
+        kb_name_to_id_map = call_config.get("kb_name_to_id_map", kb_name_to_id_map)
+        collection_name = call_config.get("collection_name", collection_name)
+        voicemail_detect = call_config.get("voicemail_detect", voicemail_detect)
+        call_hold_config = call_config.get("call_hold_config", call_hold_config)
+        prompt = call_config.get("prompt", prompt)
+        prompt += "\nNote: Today's date is : " + time.strftime("%d %B,%Y and day is %A.")
+
+        if call_config.get("use_rag", False):
+            prompt += "\nTo retrieve information using the knowledgebase invoke the function query_knowledge_base with user query and the name of the knowledgebase."
+            # connect to weaviate
+            weaviate_client = get_weaviate_client()
+            await weaviate_client.connect()
+
+        language = call_config.get("language", language)
+        stt_provider = call_config.get("stt_provider", stt_provider)
+        mute_during_intro = call_config.get("mute_during_intro", mute_during_intro)
+        mute_while_bot_speaking = call_config.get(
+            "mute_while_bot_speaking", mute_while_bot_speaking
+        )
+        idle_timeout_warning = call_config.get("idle_timeout_warning", idle_timeout_warning)
+        idle_timeout_end = call_config.get("idle_timeout_end", idle_timeout_end)
+        if language.lower() == "hi-in":
+            language = "hi"
+        advanced_vad = call_config.get("advanced_vad", advanced_vad)
+        telephony_provider = call_config.get("telephony_provider", telephony_provider)
+
+    logger.info(f"Call config: {call_config}")
+    # Create the final_message_done_event for synchronization
+    final_message_done_event = asyncio.Event()
+    vad_params_speaking, vad_params_bot_silent = get_vad_params(advanced_vad)
+    bot_speaking_frame_monitor = BotSpeakingFrameMonitor(
+        final_message_done_event, vad_params_bot_silent, vad_params_speaking
+    )
+
+    # Create transcript processor and handler
+    transcript = TranscriptProcessor()
+    transcript_handler = TranscriptHandler()
+
+    transport = FastAPIWebsocketTransport(
+        websocket=websocket_client,
+        params=FastAPIWebsocketParams(
+            audio_out_enabled=True,
+            add_wav_header=False,
+            vad_enabled=True,
+            vad_analyzer=SileroVADAnalyzer(),
+            vad_audio_passthrough=True,
+            serializer=get_telephony_serialiser(telephony_provider, stream_id),
+            # audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
+            # audio_in_filter=NoisereduceFilter(),
+        ),
+    )
+
+    if llm_provider == "groq":  # Condition to use GroqLLMService
+        llm = GroqLLMService(
+            api_key=os.getenv("GROQ_API_KEY"),
+            model=llm_model,
+            metrics=SentryMetrics(),
+        )
+    elif llm_provider == "google":
+        llm = GoogleLLMOpenAIBetaService(api_key=os.getenv("GEMINI_API_KEY"), model=llm_model)
+    else:  # Default to OpenAILLMService if llm_provider is not groq
+        llm = OpenAILLMService(
+            api_key=os.getenv("OPENAI_API_KEY"),
+            model=llm_model,
+            # metrics=SentryMetrics(),
+        )
+
+    # In the run_bot function, before defining end_call_function
+    task_references = []
+
+    async def end_call_function(function_name, tool_call_id, args, llm, context, result_callback):
+        function_call_monitor.append("end_call_called")
+ 
+        logger.debug("End call function called")
+
+        final_message = args["final_message"]
+        await llm.push_frame(TTSSpeakFrame(final_message))
+
+        # Set the flag to start monitoring
+        bot_speaking_frame_monitor.waiting_for_final_message = True
+        bot_speaking_frame_monitor.last_frame_time = None
+
+        # Start monitoring for BotSpeakingFrame inactivity
+        async def wait_for_bot_speaking_inactivity():
+            try:
+                while True:
+                    await asyncio.sleep(0.2)
+                    if bot_speaking_frame_monitor.last_frame_time is None:
+                        continue
+                    elapsed = (
+                        asyncio.get_event_loop().time() - bot_speaking_frame_monitor.last_frame_time
+                    )
+                    if elapsed >= 1.5:
+                        # No BotSpeakingFrame received for 2 seconds
+                        break
+                # Set the event
+                final_message_done_event.set()
+            except asyncio.CancelledError:
+                final_message_done_event.set()
+                raise
+
+        # Start the monitoring task
+        inactivity_task = asyncio.create_task(wait_for_bot_speaking_inactivity())
+        task_references.append(inactivity_task)
+
+        # Wait for the event
+        logger.debug("Waiting for final message audio to finish...")
+        await final_message_done_event.wait()
+        logger.debug("Final message audio has been sent.")
+
+        # Reset the flag
+        bot_speaking_frame_monitor.waiting_for_final_message = False
+
+        success = await end_call(
+            telephony_provider,
+            call_id,
+            stream_id,
+            websocket_client,
+            callback_call_id,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+        )
+
+    async def generic_function_handler(
+        function_name, tool_call_id, args, llm, context, result_callback
+    ):
+        logger.debug(f"Generic function handler called for function: {function_name}")
+        function_call_monitor.append(f"{function_name}_called")
+        # speak a filler word only 60% of the times
+        if random.random() < 0.6:
+            phrase = random.choice(pre_query_phrases)
+            await tts.say(phrase)
+        tool_config = None
+        if call_config and call_config.get("tools"):
+            for tool in call_config.get("tools"):
+                if tool["name"] == function_name:
+                    tool_config = tool
+                    break
+        if not tool_config:
+            await result_callback(
+                {"status": "error", "message": f"Tool '{function_name}' not found in call config."}
+            )
+            return
+
+        if "http" in tool_config:
+            # Check if caching is enabled for this tool
+            use_cache = tool_config.get("cache_response", False)
+            cache_ttl = tool_config.get("cache_ttl", 300)  # Default 5 minutes TTL
+
+            # Try to get from cache if caching is enabled
+            if use_cache:
+                cache_key = await get_cache_key(function_name, args)
+                cached_result = await cache.get(cache_key)
+                if cached_result:
+                    logger.debug(f"Cache hit for {function_name} with key {cache_key}")
+
+                    # Apply response handler if specified
+                    response_formatter = tool_config.get("response_formatter")
+                    if response_formatter and response_formatter in response_formatters:
+                        cached_result = await response_formatters[response_formatter](
+                            cached_result, args
+                        )
+                    await result_callback({"status": "success", "data": cached_result})
+                    return
+            http_config = tool_config["http"]
+            # Get the URL from http_config - note that modifying this local variable
+            # won't affect the original http_config dictionary
+            url = http_config.get("url")
+            method = http_config.get("method", "POST")
+            headers = http_config.get("headers", {}).copy()  # Create a copy of headers
+
+            # Add Content-Type header if not present
+            if "Content-Type" not in headers:
+                headers["Content-Type"] = "application/json"
+
+            body = http_config.get("body")
+            if body and isinstance(body, dict):
+                body = body.copy()  # Create a copy of body if it exists and is a dict
+
+            # Replace variables in headers
+            for header_key, header_value in headers.items():
+                if isinstance(header_value, str) and "{{" in header_value:
+                    for arg_key, arg_value in args.items():
+                        headers[header_key] = header_value.replace(
+                            f"{{{{{arg_key}}}}}", str(arg_value)
+                        )
+
+            # Prepare data for the request
+            request_data = {}
+            if body:
+                if isinstance(body, dict):
+                    # Replace variables in the body
+                    for body_key, body_value in body.items():
+                        if isinstance(body_value, str) and "{{" in body_value:
+                            for arg_key, arg_value in args.items():
+                                body[body_key] = body_value.replace(
+                                    f"{{{{{arg_key}}}}}", str(arg_value)
+                                )
+                    request_data = body
+                else:
+                    await result_callback(
+                        {
+                            "status": "error",
+                            "message": f"Body for tool '{function_name}' must be a dictionary.",
+                        }
+                    )
+                    return
+            else:
+                request_data = args
+
+            if "{{" in url:
+                for arg_key, arg_value in args.items():
+                    url = url.replace(f"{{{{{arg_key}}}}}", str(arg_value))
+
+            logger.debug(f"Making API call: url: {url} headers: {headers} body:{request_data}")
+
+            try:
+                async with aiohttp.ClientSession() as session:
+                    response_json = await make_api_request(
+                        session,
+                        method,
+                        url,
+                        headers,
+                        request_data if method.upper() != "GET" else None,
+                    )
+
+                    # Process the response
+                    processed_response = await cache_and_process_api_response(
+                        response_json, tool_config, function_name, args, use_cache, cache_ttl
+                    )
+                    await result_callback({"status": "success", "data": processed_response})
+            except Exception as e:
+                logger.error(f"Error executing HTTP request for function '{function_name}': {e}")
+                await result_callback({"status": "error", "message": str(e)})
+        else:
+            await result_callback(
+                {
+                    "status": "error",
+                    "message": f"No HTTP configuration found for tool '{function_name}'.",
+                }
+            )
+
+    # Register the end_call function
+    llm.register_function("end_call", end_call_function)
+
+    base_tools = [
+        {
+            "name": "end_call",
+            "description": "End the current call when the conversation has reached a natural conclusion or user says bye or tells to cut the call or speak with you later as they are busy.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "final_message": {
+                        "type": "string",
+                        "description": "The final message to say to the user before ending the call. Should be a polite goodbye message appropriate for the conversation context. Keep is short and less than 15 words.",
+                    }
+                },
+                "required": ["final_message"],
+            },
+        }
+    ]
+
+    async def query_knowledge_base(
+        function_name, tool_call_id, arguments, llm, context, result_callback
+    ):
+        function_call_monitor.append("query_knowledge_base_called")
+        phrase = random.choice(pre_query_phrases)
+        await tts.say(phrase)
+        """Query the knowledge base for the answer to the question."""
+        print(f"Querying knowledge base for question: {arguments['question']}")
+        question = arguments["question"]
+        formatting_instructions = """
+        Format the result in a concise answer the number of words should be less than 50 words. Answer only to the query which user asked and don't add anything from your side. Also this will be used in a call conversation so change the numbers to words wherever relevant. query-> 
+        """
+        formatting_instructions += question
+
+        kb_id = kb_name_to_id_map[arguments["rag_file_name"]]
+        start = time.perf_counter()
+
+        collection = weaviate_client.collections.get(collection_name)
+        answer = (
+            await collection.generate.near_text(
+                query=question,
+                limit=4,
+                grouped_task=formatting_instructions,
+                filters=Filter.by_property("knowledge_base_id").equal(kb_id),
+            )
+        ).generated
+
+        # in case someone passes invalid knowledgebase
+        if answer == None:
+            logger.debug("kb_id not found on weaviate!")
+            answer = "I am sorry i couldn't find anything!"
+
+        end = time.perf_counter()
+        print(f"Time taken: {end - start:.2f} seconds")
+        await result_callback(answer)
+
+    # make this dynamic later on
+    if call_config and call_config.get("use_rag", False):
+        base_tools.append(rag_tool)
+        llm.register_function("query_knowledge_base", query_knowledge_base)
+
+    if call_config and call_config.get("tools"):
+        for tool in call_config.get("tools"):
+            if tool["name"] != "end_call":  # avoid duplicates
+                llm.register_function(tool["name"], generic_function_handler)
+                base_tools.append(tool)
+
+    # Convert to provider-specific format
+    tools = convert_tools_for_llm_provider(base_tools, llm_provider)
+
+    if stt_provider == "deepgram":
+        keywords = []
+        if language.startswith("hi"):
+            keywords.extend(["हाँ:1.5", "हाँ जी:1.5"])
+        elif language.startswith("en"):
+            keywords.extend(["ha:1.5", "haan:1.5"])
+        live_options = LiveOptions(
+            model="nova-2-phonecall" if language.startswith("en") else "nova-2",
+            language=language,
+            # sample_rate=16000,
+            encoding="linear16",
+            channels=1,
+            interim_results=True,
+            smart_format=False,
+            numerals=False,
+            punctuate=True,
+            profanity_filter=True,
+            vad_events=False,
+            keywords=keywords,
+        )
+        stt = DeepgramSTTService(
+            api_key=os.getenv("DEEPGRAM_API_KEY"),
+            live_options=live_options,
+            # metrics=SentryMetrics(),
+        )
+    elif stt_provider == "google":
+        logger.debug("Google STT initilaising")
+        languages = list({Language(language)})
+        # list of languages you want to support; adjust if needed
+        stt = GoogleSTTService(
+            params=GoogleSTTService.InputParams(
+                languages=languages, enable_automatic_punctuation=False, model="latest_short"
+            ),
+            credentials_path="creds.json",  # your service account JSON file,
+            location="us",
+            # metrics=SentryMetrics(),
+        )
+        logger.debug("Google STT initiaised")
+    elif stt_provider == "azure":
+        stt = AzureSTTService(
+            api_key=os.getenv("AZURE_SPEECH_API_KEY"),
+            region=os.getenv("AZURE_SPEECH_REGION"),
+            language=Language(language),
+            # metrics=SentryMetrics(),
+            # multi_lingual=[Language(language), Language.EN_IN],
+        )
+    elif stt_provider == "gladia":
+        params = GladiaSTTService.InputParams(language=Language(language))
+        stt = GladiaSTTService(
+            api_key=os.getenv("GLADIA_API_KEY"),
+            params=params,
+            metrics=SentryMetrics(),
+        )
+
+    tts = initialize_tts_service(
+        tts_provider=tts_provider,
+        language=language,
+        voice=tts_voice,
+        text_formatter=lambda text: format_tts_text(text, language),
+        azure_api_key=os.getenv("AZURE_SPEECH_API_KEY"),
+        azure_region=os.getenv("AZURE_SPEECH_REGION"),
+        elevenlabs_api_key=os.getenv("ELEVENLABS_API_KEY"),
+        google_credentials_path="creds.json",
+        deepgram_api_key=os.getenv("DEEPGRAM_API_KEY"),
+        cartesia_api_key=os.getenv("CARTESIA_API_KEY"),
+        tts_model=call_config.get(
+            "tts_model", "sonic-2" if tts_provider == "cartesia" else "eleven_turbo_v2_5"
+        ),
+    )
+
+    messages = [
+        {
+            "role": "system",
+            "content": prompt,
+        },
+        {"role": "assistant", "content": intro_message},
+    ]
+
+    async def warning_callback(idle_processor: TwoStageUserIdleProcessor):
+        function_call_monitor.append("warning_callback_called")
+        logger.debug("Idle warning: asking the user if they are present.")
+        # await tts.say("I couldn't catch that. Are you still there?")
+        if idle_processor.last_speaker == "user":
+            message = {
+                "role": "system",
+                "content": "Politely and briefly ask them to repeat as you couldn't hear. Eg: English: Sorry can you please reapeat?; Hindi: माफ़ कीजिए, क्या आप कृपया दुबारा बोल सकते हैं?",
+            }
+
+        else:
+            message = {
+                "role": "system",
+                "content": "The user has been quiet. Politely and briefly ask if they're still there.",
+            }
+
+        # if llm_provider == "google":
+        #     google_message = glm.Content(role="user", parts=[glm.Part(text=message["content"])])
+        #     context.add_message(google_message)
+        #     # await llm.queue_frame(OpenAILLMContextFrame(context), FrameDirection.DOWNSTREAM)
+        #     await user_idle.push_frame(LLMMessagesFrame(context.messages))
+
+        #     # await user_idle.push_frame(
+        #     #     LLMMessagesFrame(
+        #     #         GoogleLLMContext.from_standard_message(message=m) for m in context.messages
+        #     #     )
+        #     # )
+        # else:
+        context.add_message(message)
+        await user_idle.push_frame(LLMMessagesFrame(context.messages))
+
+    async def end_callback(
+        idle_processor: Union[UserIdleProcessor, TwoStageUserIdleProcessor, None],
+    ):
+        logger.debug("Ending call")
+        success = await end_call(
+            telephony_provider,
+            call_id,
+            stream_id,
+            websocket_client,
+            callback_call_id,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+        )
+        # try:
+        #     if not success:
+        #         await user_idle.cleanup()
+        # except Exception as e:
+        #     logger.error(f"Exception while cleaning useridle processor: {e}")
+
+    if idle_timeout_warning == 0 or idle_timeout_warning == idle_timeout_end:
+        user_idle = UserIdleProcessor(callback=end_callback, timeout=idle_timeout_end)
+    else:
+        user_idle = TwoStageUserIdleProcessor(
+            warning_timeout=idle_timeout_warning,
+            end_timeout=idle_timeout_end,
+            warning_callback=warning_callback,
+            end_callback=end_callback,
+        )
+
+    # if llm_provider == "google":
+    #     context = OpenAILLMContext(messages, tools)
+    #     context = GoogleLLMContext.upgrade_to_google(context)
+    # else:
+    context = OpenAILLMContext(messages, tools)
+
+    # Add call_id and stream_id to context for end_call function
+    context.call_id = call_id
+    context.stream_id = stream_id
+    context_aggregator = llm.create_context_aggregator(context)
+
+    pipeline_steps = [
+        transport.input(),  # Websocket input from client
+    ]
+
+    if mute_during_intro or mute_while_bot_speaking:
+        # Mute during first speech only
+        mute_strategy = {STTMuteStrategy.FUNCTION_CALL}
+        if mute_during_intro:
+            mute_strategy.add(STTMuteStrategy.MUTE_UNTIL_FIRST_BOT_COMPLETE)
+        if mute_while_bot_speaking:
+            mute_strategy.add(STTMuteStrategy.ALWAYS)
+        stt_mute_filter_config = STTMuteConfig(strategies=mute_strategy)
+        stt_mute_filter = STTMuteFilter(config=stt_mute_filter_config)
+        pipeline_steps.append(stt_mute_filter)
+    pipeline_steps.extend(
+        [
+            stt,  # Speech-To-Text
+        ]
+    )
+    if mute_during_intro or mute_while_bot_speaking:
+        # Processor to handle voicemail and when the user puts the call on hold.
+        if voicemail_detect:
+            voicemail_detector = VoicemailDetector(
+                end_callback=end_callback, vad_params_bot_silent=vad_params_bot_silent
+            )
+            pipeline_steps.append(voicemail_detector)
+
+    if call_hold_config.get("detect", False):
+        hold_detector = HoldDetector(
+            end_callback=end_callback, end_count=call_hold_config.get("end_count", 3)
+        )
+        pipeline_steps.append(hold_detector)
+
+    if call_config.get("filler_config", {}).get("enable_filler_words", False):
+        backchannel_processor = BackchannelProcessor(
+            transport=transport.output(),
+            backchannel_base_dir="fillers",
+            voice=tts_voice,
+            words=call_config.get("filler_config", {}).get("filler_words", []),
+            language=language,
+            filler_frequency=call_config.get("filler_config", {}).get("filler_frequency", 0.2),
+        )
+        pipeline_steps.append(backchannel_processor)
+
+    if call_config.get("dtmf_input"):
+        dtmf_input = call_config.get("dtmf_input")
+        dtmf_timeout = dtmf_input.get("timeout", 3.0)
+        dtmf_digits = dtmf_input.get("digits")
+        end_on_str = dtmf_input.get("end", "")
+        reset_on_str = dtmf_input.get("reset", "")
+        dtmf_end_on = set(end_on_str.split(",")) if end_on_str else set()
+        dtmf_reset_on = set(reset_on_str.split(",")) if reset_on_str else set()
+        dtmf_aggregator = DTMFAggregator(
+            timeout=dtmf_timeout,
+            digits=dtmf_digits,
+            end_on=dtmf_end_on,
+            reset_on=dtmf_reset_on,
+        )
+        pipeline_steps.extend([dtmf_aggregator])
+
+    pipeline_steps.extend(
+        [
+            transcript.user(),
+            user_idle,
+            context_aggregator.user(),
+            llm,  # LLM
+            tts,  # Text-To-Speech
+            bot_speaking_frame_monitor,  # Add BotSpeakingFrameMonitor here
+            transport.output(),  # Websocket output to client
+            transcript.assistant(),
+            context_aggregator.assistant(),
+        ]
+    )
+
+    pipeline = Pipeline(pipeline_steps)
+
+    task = PipelineTask(
+        pipeline,
+        params=PipelineParams(
+            allow_interruptions=True,
+            enable_metrics=True,
+            audio_in_sample_rate=8000,
+            audio_out_sample_rate=8000,
+            start_metadata={"voicemail_detect": voicemail_detect},
+        ),
+    )
+
+    @transport.event_handler("on_client_connected")
+    async def on_client_connected(transport, client):
+        logger.info("New client connection")
+        # Kick off the conversation.
+        await tts.say(intro_message)
+        # messages.append({"role": "system", "content": "Please introduce yourself to the user."})
+        # await task.queue_frames([LLMMessagesFrame(messages)])
+
+    # Register event handler for transcript updates
+    @transcript.event_handler("on_transcript_update")
+    async def on_transcript_update(processor, frame):
+        await transcript_handler.on_transcript_update(processor, frame)
+
+    @transport.event_handler("on_client_disconnected")
+    async def on_client_disconnected(transport, client):
+        logger.info("Client disconnected")
+
+        # close weaviate connection
+        if call_config:
+            if call_config.get("use_rag", False):
+                await weaviate_client.close()
+        else:
+            logger.error(f"call_config is null: {callback_call_id}")
+        await cleanup_connection(
+            callback_call_id, context_aggregator, transcript_handler, task, task_references, function_call_monitor
+        )
+
+    runner = PipelineRunner(handle_sigint=False)
+
+    await runner.run(task)
+
+================
+File: helpers.py
+================
+import json
+import re
+import socket
+from datetime import datetime
+from typing import Callable, Optional
+
+import aiohttp
+from fastapi import HTTPException
+from loguru import logger
+from typing import Dict
+from num_to_words import num_to_word as num2words
+from openai.types.chat import ChatCompletionToolParam
+
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.services.ai_services import TTSService
+from pipecat.services.azure import AzureTTSService
+from pipecat.services.cartesia import CartesiaHttpTTSService, CartesiaTTSService
+from pipecat.services.deepgram import DeepgramTTSService
+from pipecat.services.elevenlabs import ElevenLabsTTSService
+from pipecat.services.google import GoogleTTSService
+from pipecat.transcriptions.language import Language
+
+
+def get_vad_params(advanced_vad):
+    if advanced_vad:
+        # Params to use when the bot is speaking
+        logger.debug("Setting Advanced VAD")
+        vad_params_speaking = VADParams(
+            confidence=0.75, start_secs=0.30, stop_secs=0.7, min_volume=0.6
+        )
+        vad_params_bot_silent = VADParams(
+            confidence=0.65, start_secs=0.10, stop_secs=0.7, min_volume=0.5
+        )
+    else:
+        vad_params_speaking = None
+        vad_params_bot_silent = VADParams()
+
+    return vad_params_speaking, vad_params_bot_silent
+
+
+def call_config_validator(call_config):
+    if call_config.get("language") in ["te-IN", "gu-IN", "kn-IN"]:
+        if call_config.get("tts_provider") not in ["azure", "google"]:
+            raise HTTPException(
+                status_code=400,
+                detail="For 'te-IN' or 'gu-IN' language, 'tts_provider' must be 'azure'",
+            )
+        if call_config.get("stt_provider") not in ["azure", "google"]:
+            raise HTTPException(
+                status_code=400,
+                detail="For 'te-IN' or 'gu-IN' language, 'stt_provider' must be 'azure'",
+            )
+    dtmf_input = call_config.get("dtmf_input")
+    if dtmf_input:
+        if not isinstance(dtmf_input, dict):
+            raise HTTPException(status_code=400, detail="dtmf_input must be a dictionary")
+
+        digits = dtmf_input.get("digits")
+        timeout = dtmf_input.get("timeout")
+        end = dtmf_input.get("end")
+        reset = dtmf_input.get("reset")
+
+        if digits is not None and not isinstance(digits, int):
+            raise HTTPException(status_code=400, detail="dtmf_input.digits must be an integer")
+
+        if timeout is not None and not isinstance(timeout, (int, float)):
+            raise HTTPException(
+                status_code=400, detail="dtmf_input.timeout must be an integer or float"
+            )
+
+        if end is not None and not isinstance(end, str):
+            raise HTTPException(status_code=400, detail="dtmf_input.end must be a string")
+
+        if reset is not None and not isinstance(reset, str):
+            raise HTTPException(status_code=400, detail="dtmf_input.reset must be a string")
+
+        if not digits and not end:
+            raise HTTPException(
+                status_code=400, detail="Either dtmf_input.digits or dtmf_input.end must be present"
+            )
+
+
+def convert_tools_for_llm_provider(tools, llm_provider):
+    """Convert tools to provider-specific format.
+
+    Args:
+        tools: List of tools in format [{"name": str, "description": str, "parameters": dict}]
+        llm_provider: One of "gemini" or "openai compatible like openai/groq"
+
+    Returns:
+        - For Google: List of {"function_declarations": [...]}
+        - For OpenAI: List of ChatCompletionToolParam objects
+    """
+    # if llm_provider == "google":
+    #     return [{"function_declarations": [tool]} for tool in tools]
+    # else:
+    return [
+        ChatCompletionToolParam(
+            type="function",
+            function={
+                "name": tool["name"],
+                "description": tool["description"],
+                "parameters": tool["parameters"],
+            },
+        )
+        for tool in tools
+    ]
+
+
+def get_hostname():
+    return socket.gethostname()
+
+
+# Define a function to check if the text is in Hindi
+def is_hindi(text):
+    hindi_chars = re.findall(r"[\u0900-\u097F]+", text)
+    hindi_chars_count = sum(len(word) for word in hindi_chars)
+    threshold = 0.5
+    return hindi_chars_count / len(text) > threshold if text else False
+
+
+# Language-specific mappings
+CURRENCY_UNITS = {
+    "en": {
+        "₹": ("rupees", "paisa"),
+        "$": ("dollars", "cents"),
+        "€": ("euros", "cents"),
+        "£": ("pounds", "pence"),
+    },
+    "hi": {"₹": ("रुपये", "पैसे"), "$": ("डॉलर", "सेंट"), "€": ("यूरो", "सेंट"), "£": ("पाउंड", "पेंस")},
+}
+
+MONTH_NAMES = {
+    "en": [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ],
+    "hi": [
+        "जनवरी",
+        "फरवरी",
+        "मार्च",
+        "अप्रैल",
+        "मई",
+        "जून",
+        "जुलाई",
+        "अगस्त",
+        "सितंबर",
+        "अक्टूबर",
+        "नवंबर",
+        "दिसंबर",
+    ],
+}
+
+SYMBOL_TRANSLATIONS = {
+    "en": {
+        "@": "at",
+        "#": "hash",
+        "%": "percent",
+        "&": "and",
+        "+": "plus",
+        "=": "equals",
+        "_": "underscore",
+    },
+    "hi": {
+        "@": "एट",
+        "#": "हैश",
+        "%": "प्रतिशत",
+        "&": "और",
+        "+": "जोड़",
+        "=": "बराबर",
+        "_": "अंडरस्कोर",
+    },
+}
+
+
+def my_num2words(n, lang):
+    if isinstance(n, float):
+        integer_part = int(n)
+        frac_str = str(n).split(".")[1]
+        int_words = my_num2words(integer_part, lang)
+        frac_words = " ".join(num2words(int(d), lang=lang) for d in frac_str)
+        return f"{int_words} point {frac_words}"
+    else:
+        return num2words(n, lang=lang).replace(",", "")  # Remove commas for TTS
+
+
+def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
+    # Extract base language code (first 2 letters)
+    lang = lang_code[0:2]
+    # Only override with Hindi detection if explicitly using Hindi/English locale
+    if lang in ["hi", "en"]:
+        lang = "hi" if is_hindi(text) else "en"
+    symbols = SYMBOL_TRANSLATIONS.get(lang, SYMBOL_TRANSLATIONS["en"])
+    month_names = MONTH_NAMES.get(lang, MONTH_NAMES["en"])
+
+    # Preprocessing
+    text = re.sub(r"[―–—]", "-", text)
+
+    # Currency handling
+    def replace_currency(match):
+        symbol = match.group(1)
+        amount_str = match.group(2).replace(",", "")
+        scale = match.group(3)
+        units = CURRENCY_UNITS.get(lang, CURRENCY_UNITS["en"])[symbol]
+        if "." in amount_str:
+            integer_part, fractional_part = amount_str.split(".", 1)
+            fractional_part = fractional_part.ljust(2, "0")[:2]
+            frac_num = int(fractional_part)
+            frac_words = f"{my_num2words(frac_num, lang)} {units[1]}" if frac_num > 0 else ""
+            integer_num = int(integer_part)
+        else:
+            integer_num = int(amount_str)
+            frac_words = ""
+        int_words = my_num2words(integer_num, lang) + (f" {scale.lower()}" if scale else "")
+        result = f"{int_words} {units[0]}"
+        if frac_words:
+            result += f" {frac_words}"
+        return result
+
+    text = re.sub(
+        r"(\$|₹|€|£)\s*(\d+(?:[\d,.]*)?)\s*(lakhs?|crores?|k|m)?\b", replace_currency, text
+    )
+
+    # Phone number processing , "hi": ["दोहरा", "तिहरा"]
+    repetition_terms = {"en": ["double", "triple"]}.get(lang, ["double", "triple"])
+
+    def partition_run(count):
+        groups = []
+        while count > 0:
+            if count == 4:  # Split four repeats into two doubles
+                groups.extend([2, 2])
+                count = 0
+            elif count >= 3:  # Use triple for three repeats
+                groups.append(3)
+                count -= 3
+            elif count == 2:  # Use double for two repeats
+                groups.append(2)
+                count -= 2
+            else:  # Single digit
+                groups.append(1)
+                count -= 1
+        return groups
+
+    # Helper function to process phone numbers
+    def process_phone(number):
+        result = []
+        i = 0
+        while i < len(number):
+            current = number[i]
+            run_length = 1
+            j = i + 1
+            if lang == "en":
+                while j < len(number) and number[j] == current:
+                    run_length += 1
+                    j += 1
+            if run_length > 1:
+                groups = partition_run(run_length)
+                for group in groups:
+                    digit_word = num2words(int(current), lang=lang)
+                    if group == 2:
+                        result.append(f"{repetition_terms[0]} {digit_word}")
+                    elif group == 3:
+                        result.append(f"{repetition_terms[1]} {digit_word}")
+                    else:
+                        result.append(digit_word)
+            else:
+                result.append(num2words(int(current), lang=lang))
+            i = j
+        return " ".join(result)
+
+    text = re.sub(
+        r"(\+\d{1,3}[- ]?)?(\d{10})",  # Match +91 or standalone 10-digit numbers
+        lambda m: process_phone(re.sub(r"\D", "", m.group(2)[-10:]))
+        if m.group(1) and m.group(1).startswith("+91")
+        else process_phone(re.sub(r"\D", "", m.group(0))),
+        text,
+    )
+    text = re.sub(r"([@#%&=+_=])", lambda m: f" {symbols[m.group(1)]} ", text)
+    # Date handling
+    # current_year = datetime.now().year
+    current_year = 2025
+
+    def replace_date_extended(match):
+        day = match.group(1)
+        month_part = match.group(2)
+        year_part = match.group(4)
+        day_word = my_num2words(int(day), lang)
+        if month_part.isdigit():
+            month_index = int(month_part)
+            month_word = month_names[month_index - 1] if 1 <= month_index <= 12 else month_part
+        else:
+            candidate = month_part.lower()
+            month_word = next(
+                (name for name in month_names if name.lower().startswith(candidate)), month_part
+            )
+        if year_part:
+            full_year = (
+                int(year_part)
+                if len(year_part) == 4
+                else (
+                    2000 + int(year_part)
+                    if int(year_part) <= current_year % 100
+                    else 1900 + int(year_part)
+                )
+            )
+            year_word = my_num2words(full_year, lang)
+            return (
+                f"{day_word} {month_word}, {year_word}"
+                if full_year != current_year
+                else f"{day_word} {month_word}"
+            )
+        return f"{day_word} {month_word}"
+
+    text = re.sub(
+        r"\b(\d{1,2})[-/](\d{1,2}|[A-Za-z]+)([-/](\d{2,4}))?\b", replace_date_extended, text
+    )
+
+    # Time handling
+    text = re.sub(
+        r"(\d{1,2}):(\d{2})(?:\s*([AaPp][Mm]))?",
+        lambda m: f"{my_num2words(int(m.group(1)) % 12 or 12, lang)} {'' if int(m.group(2)) == 0 else my_num2words(int(m.group(2)), lang)} {m.group(3) or ('PM' if int(m.group(1)) >= 12 else 'AM')}",
+        text,
+    )
+
+    # URL/Email handling
+    text = re.sub(
+        r"\b(https?://\S+|www\.\S+)\b",
+        lambda m: " ".join(symbols.get(c, c) for c in m.group().lower()),
+        text,
+    )
+    text = re.sub(
+        r"\b(\w+@\w+\.\w+)\b",
+        lambda m: " ".join(symbols.get(c, c) for c in m.group().lower()),
+        text,
+    )
+
+    # Handle standalone decimal numbers first
+    text = re.sub(r"\b(\d+\.\d+)\b", lambda m: my_num2words(float(m.group()), lang), text)
+
+    text = re.sub(
+        r"\b\d{1,3}(,\d{2,3})+(?!\d)\b", lambda m: num2words(m.group().replace(",", ""), lang), text
+    )
+    text = re.sub(r"\b(\d+)(st|nd|rd|th)\b", lambda m: my_num2words(int(m.group(1)), lang), text)
+    text = re.sub(r"\b(\d{1,})\b", lambda m: my_num2words(int(m.group()), lang), text)
+
+    # Clean up
+    return " ".join(text.split())
+
+
+def initialize_tts_service(
+    tts_provider: str,
+    language: str,
+    voice: str,
+    text_formatter: Optional[Callable[[str], str]] = None,
+    **kwargs,
+) -> TTSService:
+    """Initializes and returns a TTSService instance based on the given configuration.
+
+    Args:
+        tts_provider: The TTS provider to use (e.g., "azure", "elevenlabs").
+        language: The language code (e.g., "en-US").
+        voice: The voice ID or name.
+        text_formatter: Optional text processing function.
+        **kwargs: Additional keyword arguments to pass to the TTSService constructor.
+
+    Returns:
+        A configured TTSService instance.
+    """
+    if tts_provider == "azure":
+        input_params = AzureTTSService.InputParams(language=Language(language), rate="1.25")
+        tts = AzureTTSService(
+            api_key=kwargs.get("azure_api_key"),
+            region=kwargs.get("azure_region"),
+            voice=voice,
+            params=input_params,
+            text_formatter=text_formatter,
+        )
+    elif tts_provider == "elevenlabs":
+        tts_model = kwargs.get("tts_model", "eleven_turbo_v2_5")
+        input_params = ElevenLabsTTSService.InputParams(language=Language(language))
+        tts = ElevenLabsTTSService(
+            api_key=kwargs.get("elevenlabs_api_key"),
+            voice_id=voice,
+            params=input_params,
+            model=tts_model,
+            sample_rate=16000,
+            text_formatter=text_formatter,
+        )
+    elif tts_provider == "google":
+        input_params = GoogleTTSService.InputParams(language=Language(language), rate="1.25")
+        tts = GoogleTTSService(
+            credentials_path=kwargs.get("google_credentials_path"),
+            voice_id=voice,
+            params=input_params,
+            text_formatter=text_formatter,
+        )
+    elif tts_provider == "deepgram":
+        tts = DeepgramTTSService(
+            api_key=kwargs.get("deepgram_api_key"),
+            voice=voice,
+            text_formatter=text_formatter,
+        )
+    elif tts_provider == "cartesia":
+        input_params = CartesiaTTSService.InputParams(language=Language(language))
+        tts_model = kwargs.get("tts_model", "sonic")
+        if language == "hi":
+            tts = CartesiaHttpTTSService(
+                api_key=kwargs.get("cartesia_api_key"),
+                voice_id=voice,
+                params=input_params,
+                model=tts_model,
+                text_formatter=text_formatter,
+            )
+        else:
+            tts = CartesiaTTSService(
+                api_key=kwargs.get("cartesia_api_key"),
+                voice_id=voice,
+                params=input_params,
+                model=tts_model,
+                text_formatter=text_formatter,
+            )
+    else:
+        raise ValueError(f"Unsupported TTS provider: {tts_provider}")
+
+    return tts
+
+
+# print(format_tts_text("23-October-2025", "en"))
+# print(format_tts_text("31-October-2024", "hi"))
+# print(format_tts_text("23-Oct", "en"))
+# print(format_tts_text("23-10", "hi"))
+# print(format_tts_text("23-10-2025", "en"))
+# print(format_tts_text("23,00,000", "en"))
+# print(format_tts_text("23000000", "hi"))
+# print(format_tts_text("230,000", "hi"))
+# print(format_tts_text("10.06", "hi"))
+# print(format_tts_text("23.90", "hi"))
+# print(format_tts_text("23.90", "en"))
+# print(format_tts_text("100000", "en"))
+# print(format_tts_text("25th lakhs", "hi"))
+# print(format_tts_text("25th lakhs", "en"))
+# print(format_tts_text("10%", "hi"))
+# print(format_tts_text("25 %", "en"))
+# print(format_tts_text("+919999876598", "en"))  # The +91 should be stripped off.
+# print(format_tts_text("9999876598", "en"))
+# print(format_tts_text("9999876598", "hi"))
+# print(format_tts_text("121st Friday", "en"))
+# print(format_tts_text("$12223.80", "en"))
+# print(format_tts_text("₹23.08", "en"))
+# print(format_tts_text("₹23 lakh", "en"))
+# print(format_tts_text("₹23 lakhs", "en"))
+# s = """
+# Your order details are as follows:
+
+# - **Order ID:** 1111
+# - **Order Date:** 02-02-2025
+# - **Amount:** ₹67,549
+# - **Order Status:** Completed
+# - **Payment Method:** UPI
+# - **Masked Card Number:** XXXX-XXXX-XXXX-1111
+
+
+# Since the order was completed before the promised timestamp of 04-02-2025, late fees are not applicable"""
+async def get_cache_key(function_name, args):
+    """Generate a cache key from function name and arguments.
+
+    Args:
+        function_name (str): Name of the function being called
+        args (dict): Arguments passed to the function
+
+    Returns:
+        str: A unique cache key string
+    """
+    # Sort the args dictionary to ensure consistent keys
+    sorted_args = dict(sorted(args.items()))
+    args_str = json.dumps(sorted_args, sort_keys=True)
+    return f"{function_name}:{args_str}"
+
+
+async def make_api_request(
+    session: aiohttp.ClientSession, method: str, url, headers, request_data=None
+):
+    """Make API request and return the JSON response."""
+    if method.upper() == "GET":
+        async with session.request(method, url, headers=headers) as response:
+            response.raise_for_status()  # This will raise an HTTPError for 4xx/5xx responses
+            return await response.json()
+    else:
+        async with session.request(method, url, headers=headers, json=request_data) as response:
+            response.raise_for_status()  # This will raise an HTTPError for 4xx/5xx responses
+            return await response.json()
+
+================
+File: server.py
+================
+import json
+import os
+import traceback
+import urllib.parse
+from contextlib import asynccontextmanager
+from urllib.parse import parse_qs
+
+import aioboto3
+import aiohttp
+import plivo
+import redis.asyncio as redis
+import uvicorn
+from bot import run_bot
+from botocore.exceptions import ClientError
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
+from fastapi.middleware.cors import CORSMiddleware
+from helpers import call_config_validator
+from rag.weaviate_client import weaviate_client_manager
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from transcript_service import get_transcript_text, get_transcript_url
+
+# Add after the existing imports
+session = aioboto3.Session(
+    aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
+    aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
+    region_name=os.getenv("AWS_REGION", "us-east-1"),
+)
+BUCKET_NAME = os.getenv("S3_BUCKET_NAME")
+
+REDIS_URL = os.getenv("REDIS_URL")
+redis_pool = redis.ConnectionPool.from_url(REDIS_URL, decode_responses=True)
+redis_client = redis.Redis.from_pool(redis_pool)
+print("Redis connection pool initialized")
+
+
+# @asynccontextmanager
+# async def lifespan(app: FastAPI):
+#     # Initialize connection
+#     await weaviate_client_manager.connect()
+#     yield
+#     # Cleanup connection
+#     await weaviate_client_manager.close()
+
+
+app = FastAPI()
+ngrok_url = os.getenv("NGROK_URL")
+print("ngrok_url:", ngrok_url)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # Allow all origins for testing
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+websocket_connections = {}
+redis_prefix = "pc_"
+
+
+@app.get("/data")
+def handle_schema():
+    from rag.helpers import agent
+
+    return agent("prahlad से इंस्टामार्ट के नजदीकी जोन कौन से हैं?")
+
+    import weaviate.classes as wvc
+
+    # FOR sheet
+    # query = "which is the best zone for me?"
+    # field_descriptions = """
+    # **Field Information:**
+    # - City: Where deliveries occur (e.g., Ahmedabad)
+    # - Zone: Specific delivery area within city (e.g., Prahlad Nagar)
+    # - Fleet: Service type (Instamart/Food)
+    # - day21_orders: Orders needed to qualify for bonus
+    # - day21_bonus: Bonus amount for completing 21-day orders
+    # - total_bonus: Bonus amount that the user will receive
+    # - bag_price: Upfront equipment cost
+    # - nearest_zone: Nearby alternative zones
+    # - nearest_zone_bonus: Bonus amounts in nearby zones
+    # """
+
+    # formatting_instructions = f"""
+    # DIRECTIVES:
+    # 1. Report exact bonus numbers from day21_bonus/total_bonus if available
+    # 2. Compare with nearest_zone_bonus when higher
+    # 3. Only say 'no info' if ALL bonus fields = 0 \n
+    # '{query}'
+
+    # {field_descriptions}
+    # """
+
+    # # FOR faq
+    # # query = "How can i maximize my earnings?"
+    # # formatting_instructions = f"Keep the answer short and concise to the query - {query}"
+    # return weaviate_client.collections.get(collection_name2).generate.near_text(query=query, limit=10, grouped_task=formatting_instructions, )
+
+
+def get_redis_key(call_id: str) -> str:
+    """Generates a prefixed Redis key for a given call ID."""
+    return f"{redis_prefix}{call_id}"
+
+
+async def get_call_config(call_id: str):
+    """Gets call config from or Redis."""
+    call_config_json = await redis_client.get(get_redis_key(call_id))
+    call_config = json.loads(call_config_json) if call_config_json else None
+    return call_config
+
+
+async def set_call_config(call_id: str, call_config):
+    """Sets call config in Redis."""
+    await redis_client.setex(get_redis_key(call_id), 48 * 60 * 60, json.dumps(call_config))
+
+
+async def delete_call_config(call_id: str):
+    """Deletes call config from  Redis."""
+    try:
+        redis_key = get_redis_key(call_id)
+        if await redis_client.exists(redis_key):
+            await redis_client.delete(redis_key)
+    except Exception as e:
+        print(f"Error deleting call config for call_id {call_id}: {e}")
+
+
+@app.post("/inbound_plivo_hangup")
+async def inbound_plivo_hangup_callback(request: Request):
+    try:
+        request_body = await request.body()
+        body_str = request_body.decode("utf-8")
+        parsed_params = parse_qs(body_str)
+        call_sid = parsed_params.get("CallUUID", [None])[0]
+        url = f"{os.getenv('CALLING_BACKEND_URL')}/calling/inbound/status"
+
+        call_status = parsed_params.get("CallStatus", [None])[0]
+        call_sub_status = parsed_params.get("HangupCauseName", [None])[0]
+        if call_sub_status and "XML" in call_sub_status:
+            call_sub_status = "Normal Hangup"
+
+        # Delete call config using helper function
+        await delete_call_config(call_sid)
+        transcript = get_transcript_url(call_sid)
+        print(f"Status update payload: url {url}; callback_call_id {call_sid}, {call_status}")
+        async with aiohttp.ClientSession() as session:
+            async with session.patch(
+                url,
+                json={
+                    "call_sid": call_sid,
+                    "status": call_status,
+                    "sub_status": call_sub_status,
+                    "call_provider": "plivo",
+                    "transcript": transcript,
+                },
+            ) as response:
+                print("Got response for plivo_hangup_callback to backend")
+                response_text = await response.text()
+                print(
+                    f"Hangup callback Response status: {response.status}, Response body: {response_text}"
+                )
+        print("")
+    except HTTPException as e:
+        print(f"Exception occurred in inbound_plivo_hangup_callback: {e}")
+        raise e  # Re-raise the HTTPException to send the same status code and message
+    except Exception as e:
+        print(f"Exception occurred in inbound_plivo_hangup_callback: {e}")
+        raise HTTPException(status_code=500, detail="Internal Server Error")
+
+
+@app.post("/inbound_call")
+async def make_plivo_inbound_call(request: Request):
+    try:
+        request_body = await request.body()
+        body_str = request_body.decode("utf-8")
+        parsed_params = parse_qs(body_str)
+        from_number = parsed_params.get("From", [None])[0]
+        to_number = parsed_params.get("To", [None])[0]
+        call_sid = parsed_params.get("CallUUID", [None])[0]
+
+        url = f"{os.getenv('CALLING_BACKEND_URL')}/calling/inbound"
+
+        print("data", from_number, to_number, call_sid)
+
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                url,
+                json={"from_number": from_number, "to_number": to_number, "call_sid": call_sid},
+            ) as response:
+                call_details = await response.json()
+                print(
+                    f"Ringing callback Response status: {response.status}, Response body: {call_details}"
+                )
+
+        call_config_validator(call_details.get("call_config"))
+        max_call_length = call_details.get("call_config").get("max_call_length", 240)
+        encoded_call_sid = urllib.parse.quote(call_sid)
+
+        # Using call_sid instead of call_id because the hangup url doesn't send call_id
+        await set_call_config(call_sid, call_details.get("call_config"))
+
+        wss_ngrok_url = ngrok_url.replace("https:", "wss:") + "/ws"
+        if not max_call_length:
+            # Note this case would arise only if the user passes 0 in the  max_call_length in the call_config.
+            max_call_length = 240
+
+        wss_ngrok_url += f"?callback_call_id={encoded_call_sid}"
+        print(f"encoded wss_ngrok_url: {wss_ngrok_url}")
+        with open("templates/streams.xml") as f:
+            formated_xml = f.read().format(ngrok_url=wss_ngrok_url, max_call_length=max_call_length)
+
+        # get_call_config_url.format(callback_call_id)
+        return HTMLResponse(formated_xml, media_type="application/xml")
+
+    except HTTPException as e:
+        print(f"Exception occurred in make_inbound_call: {e}")
+        raise e  # Re-raise the HTTPException to send the same status code and message
+    except Exception as e:
+        print(f"Exception occurred in make_inbound_call: {e}")
+        raise HTTPException(status_code=500, detail="Internal Server Error")
+
+
+@app.post("/call")
+async def make_call(request: Request):
+    try:
+        call_details = await request.json()
+        print(f"make_call request body:{call_details}")
+        call_config_validator(call_details.get("call_config"))
+        plivo_client = plivo.RestClient(os.getenv("PLIVO_AUTH_ID"), os.getenv("PLIVO_AUTH_TOKEN"))
+        update_call_status_url = call_details.get("update_call_status_url")
+        call_id = call_details.get("call_id")
+        max_call_length = call_details.get("call_config").get("max_call_length", 240)
+        encoded_call_id = urllib.parse.quote(call_id)
+        if update_call_status_url:
+            encoded_update_call_status_url = urllib.parse.quote(update_call_status_url)
+            await set_call_config(call_id, call_details.get("call_config"))
+            answer_url = f"{ngrok_url}/start_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}&max_call_length={max_call_length}"
+            hangup_url = f"{ngrok_url}/plivo_hangup_callback?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
+            ring_url = f"{ngrok_url}/ring_call?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
+        else:
+            await set_call_config(call_id, call_details.get("call_config"))
+            answer_url = f"{ngrok_url}/start_call?callback_call_id={encoded_call_id}"
+            hangup_url = f"{ngrok_url}/plivo_hangup_callback?callback_call_id={encoded_call_id}"
+            ring_url = f"{ngrok_url}/ring_call?callback_call_id={encoded_call_id}"
+
+        plivo_client.calls.create(
+            from_=call_details.get("from"),
+            to_=call_details.get("recipient_phone_number"),
+            answer_url=answer_url,
+            hangup_url=hangup_url,
+            ring_url=ring_url,
+            answer_method="POST",
+        )
+        # plivo_client.calls.create(
+        #     from_=call_details.get("from"),
+        #     to_=call_details.get("recipient_phone_number"),
+        #     answer_url=f"{ngrok_url}/start_call",
+        #     hangup_url=f"{ngrok_url}/plivo_hangup_callback",
+        #     answer_method="POST",
+        # )
+    except HTTPException as e:
+        print(f"Exception occurred in make_call: {e}")
+        raise e  # Re-raise the HTTPException to send the same status code and message
+    except Exception as e:
+        print(f"Exception occurred in make_call: {e}")
+        raise HTTPException(status_code=500, detail="Internal Server Error")
+
+
+@app.post("/start_call")
+async def start_call(
+    request: Request,
+):
+    request_body = await request.body()
+
+    query_params = dict(request.query_params)
+    update_call_status_url: str = query_params.get("update_call_status_url", None)
+    callback_call_id: str = query_params.get("callback_call_id", None)
+    max_call_length: int = query_params.get("max_call_length", None)
+
+    """
+    Request body: b'ALegRequestUUID=38cb006a-e25d-4455-9862-27550dbea7e9&ALegUUID=38cb006a-e25d-4455-9862-27550dbea7e9&BillRate=0.005&CallStatus=in-progress&CallUUID=38cb006a-e25d-4455-9862-27550dbea7e9&CountryCode=IN&Direction=outbound&Event=StartApp&From=918035735900&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=38cb006a-e25d-4455-9862-27550dbea7e9&RouteType=Domestic_Anchored&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-25+14%3A13%3A37.779297&To=919494865411'
+    """
+    wss_ngrok_url = ngrok_url.replace("https:", "wss:") + "/ws"
+    if not max_call_length:
+        # Note this case would arise only if the user passes 0 in the  max_call_length in the call_config.
+        max_call_length = 240
+
+    encoded_call_id = urllib.parse.quote(callback_call_id)
+    wss_ngrok_url += f"?callback_call_id={encoded_call_id}"
+    print(f"encoded wss_ngrok_url: {wss_ngrok_url}")
+    with open("templates/streams.xml") as f:
+        formated_xml = f.read().format(ngrok_url=wss_ngrok_url, max_call_length=max_call_length)
+    # get_call_config_url.format(callback_call_id)
+    return HTMLResponse(formated_xml, media_type="application/xml")
+
+
+@app.post("/ring_call")
+async def ring_call(request: Request):
+    request_body = await request.body()
+    update_call_status_url: str = request.query_params.get("update_call_status_url", None)
+    callback_call_id: str = request.query_params.get("callback_call_id", None)
+    print(f"Ring Request body: {request_body}")
+    parsed_body = parse_qs(request_body.decode())
+    call_uuid = parsed_body.get("CallUUID", [None])[0]
+    print(f"Ringing: Call UUID: {call_uuid}")
+    """
+    Request body: b'CallStatus=ringing&CallUUID=38cb006a-e25d-4455-9862-27550dbea7e9&CallerName=&Direction=outbound&Event=Ring&From=%2B918035735900&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=38cb006a-e25d-4455-9862-27550dbea7e9&SessionStart=2024-10-25+14%3A13%3A35.846244&To=919494865411'
+    """
+    try:
+        if update_call_status_url:
+            # Parse the request body to extract CallUUID
+            parsed_body = parse_qs(request_body.decode())
+            call_uuid = parsed_body.get("CallUUID", [None])[0]
+            print(f"Update call status URL: {update_call_status_url}")
+            url = update_call_status_url.format(callback_call_id)
+            async with aiohttp.ClientSession() as session:
+                async with session.patch(
+                    url,
+                    json={
+                        "call_id": callback_call_id,
+                        "status": "ringing",
+                        "call_provider": "plivo",
+                        "call_provider_call_id": call_uuid,
+                    },
+                ) as response:
+                    response_text = await response.text()
+                    print(
+                        f"Ringing callback Response status: {response.status}, Response body: {response_text}"
+                    )
+    except Exception as e:
+        print("Exception occurred in updating status call back in ring_call")
+    return PlainTextResponse("", status_code=200)
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(
+    websocket: WebSocket,
+    update_call_status_url: str = Query(None),
+    callback_call_id: str = Query(None),
+):
+    await websocket.accept()
+    print("WebSocket connection accepted")
+    if callback_call_id:
+        websocket_connections[callback_call_id] = websocket
+
+    try:
+        # Wait for the initial connection message
+        start_event = await websocket.receive_json()
+        print("Start event received:", start_event, flush=True)
+        if start_event.get("event") != "start":
+            raise ValueError("Expected 'start' event not received")
+
+        # Extract the stream ID from the connection data
+        stream_id = start_event.get("start").get("streamId")
+        if not stream_id:
+            raise ValueError("Stream ID not found in connection data")
+
+        print(f"Stream ID: {stream_id}")
+
+        call_id = start_event.get("start").get("callId")
+        print("call_id is here", callback_call_id)
+        if not call_id:
+            raise ValueError("Call ID not found in connection data")
+
+        call_config = await get_call_config(callback_call_id)
+
+        # Run the bot with the established WebSocket connection and stream ID
+        await run_bot(websocket, call_id, stream_id, callback_call_id, call_config)
+
+    except Exception as e:
+        print(traceback.print_exc())
+        print(f"Error in WebSocket connection: {str(e)}", flush=True)
+        await websocket.close()
+    finally:
+        # Ensure the WebSocket is removed from the dictionary when closed
+        if callback_call_id and callback_call_id in websocket_connections:
+            del websocket_connections[callback_call_id]
+
+
+@app.post("/plivo_hangup_callback")
+async def plivo_hangup_callback(
+    request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
+):
+    """Sample request.body()
+    Request body: b'ALegRequestUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&ALegUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&AnswerTime=2024-09-26+14%3A05%3A18&BillDuration=120&BillRate=0.005&CallStatus=completed&CallUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&Direction=outbound&Duration=66&EndTime=2024-09-26+14%3A06%3A23&Event=Hangup&From=917658035735900&HangupCause=NORMAL_CLEARING&HangupCauseCode=4000&HangupCauseName=Normal+Hangup&HangupSource=Callee&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=64d3290a-87a6-46b4-a6e2-20f5f4e07a02&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-09-26+08%3A35%3A10.910772&StartTime=2024-09-26+14%3A05%3A08&To=91773345553974342&TotalCost=0.01000'
+    """
+    # add any post call hangup processing
+    request_body = await request.body()
+    print(f"Plivo hangup callback request body for call_id: {callback_call_id} is {request_body}")
+    parsed_body = parse_qs(request_body.decode())
+    call_uuid = parsed_body.get("CallUUID", [None])[0]
+    try:
+        if update_call_status_url:
+            url = update_call_status_url.format(callback_call_id)
+            call_status = parsed_body.get("CallStatus", [None])[0]
+            call_sub_status = parsed_body.get("HangupCauseName", [None])[0]
+            if call_sub_status and "XML" in call_sub_status:
+                call_sub_status = "Normal Hangup"
+
+            # Delete call config using helper function
+            await delete_call_config(callback_call_id)
+            transcript = get_transcript_url(callback_call_id)
+            print(
+                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_uuid}"
+            )
+            async with aiohttp.ClientSession() as session:
+                async with session.patch(
+                    url,
+                    json={
+                        "call_id": callback_call_id,
+                        "status": call_status,
+                        "sub_status": call_sub_status,
+                        "call_provider": "plivo",
+                        "call_provider_call_id": call_uuid,
+                        "transcript": transcript,
+                    },
+                ) as response:
+                    print("Got response for plivo_hangup_callback to backend")
+                    response_text = await response.text()
+                    print(
+                        f"Hangup callback Response status: {response.status}, Response body: {response_text}"
+                    )
+    except Exception as e:
+        print("Error in hangup callback", flush=True)
+        traceback.print_exc()
+    try:
+        if callback_call_id:
+            websocket = websocket_connections.get(callback_call_id)
+            if websocket:
+                await websocket.close()
+                print(f"WebSocket connection closed for callback_call_id: {callback_call_id}")
+                del websocket_connections[callback_call_id]
+    except Exception as e:
+        print("Websocket might be already closed")
+
+    return PlainTextResponse("", status_code=200)
+    """
+    User cut the call: b'AnswerTime=&BillDuration=0&BillRate=0.005&CallStatus=busy&CallUUID=672b0b3f-e4b9-46e7-8fa9-3b48c7da8683&Direction=outbound&Duration=0&EndTime=2024-10-22+16%3A41%3A21&Event=Hangup&From=%2B918035735900&HangupCause=USER_BUSY&HangupCauseCode=3010&HangupCauseName=Busy+Line&HangupSource=Carrier&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=672b0b3f-e4b9-46e7-8fa9-3b48c7da8683&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-22+11%3A10%3A48.129660&StartTime=2024-10-22+16%3A40%3A48&To=919494865411&TotalCost=0.00000'
+    We eneded the call due to timeout: b'ALegRequestUUID=cc32f844-e376-4dd7-b514-d55553f8f854&ALegUUID=cc32f844-e376-4dd7-b514-d55553f8f854&AnswerTime=2024-10-22+18%3A01%3A01&BillDuration=60&BillRate=0.005&CallStatus=completed&CallUUID=cc32f844-e376-4dd7-b514-d55553f8f854&Direction=outbound&Duration=8&EndTime=2024-10-22+18%3A01%3A09&Event=Hangup&From=918035735900&HangupCause=NORMAL_CLEARING&HangupCauseCode=4010&HangupCauseName=End+Of+XML+Instructions&HangupSource=Plivo&ParentAuthID=MAZJNLNJIYNWMZYZHIMM&RequestUUID=cc32f844-e376-4dd7-b514-d55553f8f854&STIRAttestation=Not+Applicable&STIRVerification=Not+Applicable&SessionStart=2024-10-22+12%3A30%3A58.640040&StartTime=2024-10-22+18%3A00%3A57&To=919494865411&TotalCost=0.00500'
+    Call Statuses: 
+    in-progress	
+The call was answered and is in progress. Calls with this status can be terminated using the Hangup API.
+
+completed	
+The call was completed, terminated either by the Hangup API or by one of the parties in the call.
+
+ringing	
+The call is ringing. This status is sent to the Ring URL.
+
+no-answer	
+The call was not answered.
+
+busy	
+The called line is busy.
+
+cancel	
+The call was canceled by the caller.
+
+timeout	
+There was a timeout while connecting your call, caused by either an issue with one of the terminating carriers or network lag in our system
+    """
+
+
+@app.get("/transcript/{call_id}")
+async def get_call_transcript(call_id: str):
+    try:
+        transcript = await get_transcript_text(call_id)
+        if transcript:
+            return {"status": "success", "transcript": transcript}
+        else:
+            raise HTTPException(status_code=404, detail="Transcript not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/transcript_url/{call_id}")
+async def get_call_transcript_url(call_id: str):
+    try:
+        transcript_url = get_transcript_url(call_id)
+        if transcript_url:
+            return {"status": "success", "transcript": transcript_url}
+        else:
+            raise HTTPException(status_code=404, detail="Transcript not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# This is for external clients
+@app.websocket("/api/v1/ws")
+async def external_websocket_endpoint(websocket: WebSocket):
+    await websocket.accept()
+    print("WebSocket connection accepted")
+    # if callback_id:
+    #     websocket_connections[callback_id] = websocket
+
+    try:
+        # Wait for the initial connection message
+        start_event = await websocket.receive_json()
+        print("Start event received:", start_event, flush=True)
+        if start_event.get("event") != "start":
+            raise ValueError("Expected 'start' event not received")
+
+        # Extract the stream ID from the connection data
+        stream_id = start_event.get("start").get("stream_sid")
+        call_config = start_event.get("call_config")
+        call_config["tts_provider"] = "elevenlabs"
+        call_config["stt_provider"] = "deepgram"
+        call_config["llm_model"] = "gpt-4o-mini"
+        call_config["mute_during_intro"] = True
+        call_config["telephony_provider"] = "custom"
+        if not stream_id:
+            raise ValueError("Stream ID not found in connection data")
+
+        print(f"Stream ID: {stream_id}")
+
+        call_id = start_event.get("start").get("call_sid")
+        websocket_connections[call_id] = websocket
+        if not call_id:
+            raise ValueError("Call ID not found in connection data")
+
+        # call_config = await get_call_config(callback_id)
+
+        # Run the bot with the established WebSocket connection and stream ID
+        await run_bot(websocket, call_id, stream_id, call_id, call_config)
+
+    except Exception as e:
+        print(f"Error in WebSocket connection: {str(e)}", flush=True)
+        await websocket.close()
+    finally:
+        # Ensure the WebSocket is removed from the dictionary when closed
+        if call_id and call_id in websocket_connections:
+            del websocket_connections[call_id]
+
+
+@app.post("/exotel/call")
+async def make_call(request: Request):
+    try:
+        call_details = await request.json()
+        print("make_call:", call_details)
+        call_config_validator(call_details.get("call_config"))
+        # Exotel API details
+        exotel_sid = os.getenv("EXOTEL_SID")
+        exotel_api_key = os.getenv("EXOTEL_API_KEY")
+        exotel_api_token = os.getenv("EXOTEL_API_TOKEN")
+        # Default to Singapore region
+        exotel_region = os.getenv("EXOTEL_REGION", "api.exotel.com")
+        app_id = os.getenv("APP_ID")
+        # Construct the Exotel API URL
+        exotel_api_url = f"https://{exotel_api_key}:{exotel_api_token}@{exotel_region}/v1/Accounts/{exotel_sid}/Calls/connect.json"
+        exotel_flow_url = f"http://my.exotel.com/{exotel_sid}/exoml/start_voice/{app_id}"
+        # Prepare the payload for the Exotel API
+        call_id = call_details.get("call_id")
+        time_limit = call_details.get("call_config").get("time_limit", "180")
+        encoded_call_id = urllib.parse.quote(call_id)
+        update_call_status_url = call_details.get("update_call_status_url")
+        encoded_update_call_status_url = urllib.parse.quote(update_call_status_url)
+
+        payload = {
+            "From": call_details.get("recipient_phone_number"),
+            # Assuming you have a caller_id field
+            "CallerId": call_details.get("from"),
+            "Url": exotel_flow_url,  # Assuming you have a field for the Exotel flow URL
+            "TimeLimit": time_limit,  # Optional
+            "StatusCallback": f"{ngrok_url}/exotel/callback?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}",
+            "CustomField": call_id,  # Optional
+        }
+        print("Payload:", payload)
+
+        await set_call_config(call_id, call_details.get("call_config"))
+        print("Exotel api url", exotel_api_url)
+        # Make the API call to Exotel using aiohttp
+        async with aiohttp.ClientSession() as session:
+            async with session.post(exotel_api_url, data=payload) as response:
+                if response.status == 200:
+                    response_json = await response.json()
+                    print("Exotel API response:", response_json)
+                    call_sid = response_json["Call"]["Sid"]
+                    print(f"Exotel call initiated successfully. Call SID: {call_sid}")
+                    return {"status": "success", "call_sid": call_sid}
+                else:
+                    error_message = await response.text()
+                    print(f"Error initiating Exotel call: {error_message}")
+                    raise HTTPException(status_code=response.status, detail=error_message)
+        # )
+    except HTTPException as e:
+        print(f"Exception occurred in make_call: {e}")
+        raise e  # Re-raise the HTTPException to send the same status code and message
+    except Exception as e:
+        print(f"Exception occurred in make_call: {e}")
+        raise HTTPException(status_code=500, detail="Internal Server Error")
+
+
+@app.websocket("/exotel/ws")
+async def exotel_websocket_endpoint(
+    websocket: WebSocket,
+    update_call_status_url: str = Query(None),
+    callback_call_id: str = Query(None, alias="CustomField"),
+):
+    await websocket.accept()
+    print("WebSocket connection accepted")
+    # print("Query Parameters:")
+    # print("callback_call_id:", callback_call_id)
+    # query_params = websocket.query_params
+    # for key, value in query_params.items():
+    #     print(f"{key}: {value}")
+    # if callback_call_id:
+    #     websocket_connections[callback_call_id] = websocket
+
+    try:
+        # Wait for the initial connection message
+        connected_event = await websocket.receive_json()
+        if connected_event.get("event") != "connected":
+            raise ValueError("Expected 'connected' event not received")
+        start_event = await websocket.receive_json()
+        print("Start event received:", start_event, flush=True)
+        if start_event.get("event") != "start":
+            raise ValueError("Expected 'start' event not received")
+        callback_call_id = next(iter(start_event.get("start").get("custom_parameters")))
+        print("callback_call_id:", callback_call_id)
+        websocket_connections[callback_call_id] = websocket
+
+        # Extract the stream ID from the connection data
+        stream_id = start_event.get("start").get("stream_sid")
+        if not stream_id:
+            raise ValueError("Stream ID not found in connection data")
+
+        print(f"Stream ID: {stream_id}")
+
+        call_id = start_event.get("start").get("call_sid")
+        if not call_id:
+            raise ValueError("Call ID not found in connection data")
+
+        call_config = await get_call_config(callback_call_id)
+        print("Call config", call_config)
+        call_config["telephony_provider"] = "exotel"
+
+        # Run the bot with the established WebSocket connection and stream ID
+        await run_bot(websocket, call_id, stream_id, callback_call_id, call_config)
+
+    except Exception as e:
+        print(f"Error in WebSocket connection: {str(e)}", flush=True)
+        await websocket.close()
+    finally:
+        # Ensure the WebSocket is removed from the dictionary when closed
+        if callback_call_id and callback_call_id in websocket_connections:
+            del websocket_connections[callback_call_id]
+
+
+# TODO: We have optimised. So delete this. Call now directly has the websocket connection.
+# @app.get("/exotel/start_call")
+# async def start_call(
+#     request: Request,
+#     update_call_status_url: str = Query(None),
+#     callback_call_id: str = Query(None, alias="CustomField"),
+# ):
+#     # Request body: /exotel/start_call?CallSid=5979a54734e3bf7505cb8e41b96e1917&CallFrom=09494865411&CallTo=08047113155&Direction=outbound-dial&Created=Tue%2C+07+Jan+2025+15%3A51%3A06&DialWhomNumber=&HangupLatencyStartTimeExocc=&HangupLatencyStartTime=&From=09494865411&To=09513886363&CustomField=7e9095cd-b91d-4df0-945b-6b851-ss69-ex1&CurrentTime=2025-01-07+15%3A51%3A06
+#     wss_ngrok_url = ngrok_url.replace("https:", "wss:") + "/exotel/ws"
+
+#     if callback_call_id:
+#         encoded_call_id = urllib.parse.quote(callback_call_id)
+#         wss_ngrok_url += f"?callback_call_id={encoded_call_id}"
+#     print(f"encoded wss_ngrok_url: {wss_ngrok_url}")
+
+#     response_data = {"url": wss_ngrok_url}
+
+#     return JSONResponse(content=response_data)
+
+
+# TODO: Handle this properly.
+@app.post("/exotel/callback")
+async def exotel_hangup_callback(
+    request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
+):
+    """CallSid - an alpha-numeric unique identifier
+    Status - one of: completed, failed, busy, no-answer
+    RecordingUrl - link to the call recording (if it exists)
+    DateUpdated - time when the call state was updated last
+    b'--form-data-boundary-lebu8d9e3h8xzvhf\r\nContent-Disposition: form-data; name="CallSid"\r\n\r\n4c1888cf5d9f430b8dd424dd85aa191f\r\n--form-data-boundary-lebu8d9e3h8xzvhf\r\nContent-Disposition: form-data; name="Status"\r\n\r\ncompleted\r\n--form-data-boundary-lebu8d9e3h8xzvhf\r\nContent-Disposition: form-data; name="DateUpdated"\r\n\r\n2025-01-15 18:14:07\r\n--form-data-boundary-lebu8d9e3h8xzvhf--\r\n\r\n'
+    """
+    # add any post call hangup processing
+    request_form = await request.form()
+    print(f"Exotel callback request body for call_id: {callback_call_id} is {request_form}")
+    print(f"Query params: {request.query_params} \n {update_call_status_url} \n {callback_call_id}")
+    try:
+        if update_call_status_url:
+            url = update_call_status_url.format(callback_call_id)
+            call_status = request_form.get("Status")
+            call_sid = request_form.get("CallSid")
+            # Delete call config using helper function
+            await delete_call_config(callback_call_id)
+            transcript = get_transcript_url(callback_call_id)
+            print(
+                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_sid}"
+            )
+            async with aiohttp.ClientSession() as session:
+                async with session.patch(
+                    url,
+                    json={
+                        "call_id": callback_call_id,
+                        "status": call_status,
+                        "call_provider": "exotel",
+                        "call_provider_call_id": call_sid,
+                        "transcript": transcript,
+                    },
+                ) as response:
+                    print("Got response for exotel_hangup_callback to backend")
+                    response_text = await response.text()
+                    print(
+                        f"Hangup callback Response status: {response.status}, Response body: {response_text}"
+                    )
+    except Exception as e:
+        print("Error in hangup callback", flush=True)
+        traceback.print_exc()
+    try:
+        if callback_call_id:
+            websocket = websocket_connections.get(callback_call_id)
+            if websocket:
+                await websocket.close()
+                print(f"WebSocket connection closed for callback_call_id: {callback_call_id}")
+                del websocket_connections[callback_call_id]
+    except Exception as e:
+        print("Websocket might be already closed")
+
+    return PlainTextResponse("", status_code=200)
+
+
+@app.get("/healthcheck")
+async def healthcheck():
+    return {"status": "ok"}
+
+
+if __name__ == "__main__":
+    print("Executing __main__ block")
+    print(f"ENVIRONMENT value: {os.getenv('ENVIRONMENT')}")
+
+    environment = os.getenv("ENVIRONMENT", "production")
+    reload = environment == "development"
+    workers = 1 if environment == "development" else 2
+    uvicorn.run("server:app", host="0.0.0.0", port=8765, reload=reload, workers=2)
+
+================
+File: transcript_service.py
+================
+import os
+import sys
+import json
+import aioboto3
+from botocore.exceptions import ClientError
+from loguru import logger
+from dotenv import load_dotenv
+import aiofiles
+
+load_dotenv(override=True)
+
+# Initialize aioboto3 session
+session = aioboto3.Session(
+    aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
+    aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
+    region_name=os.getenv("AWS_REGION", "us-east-1"),
+)
+
+BUCKET_NAME = os.getenv("S3_BUCKET_NAME")
+FOLDER = "call-transcripts"
+
+
+async def store_transcript(call_id: str, transcript: list):
+    # Filter out system messages
+    filtered_transcript = (
+        transcript[1:] if transcript and transcript[0].get("role") == "system" else transcript
+    )
+    # Use this? if item.get('role') != 'tool' and 'tool_calls' not in item
+
+    try:
+        # Convert transcript to JSON string
+        transcript_json = json.dumps(filtered_transcript, ensure_ascii=False)
+
+        async with session.client("s3") as s3:
+            # Upload to S3
+            await s3.put_object(
+                Bucket=BUCKET_NAME,
+                Key=f"{FOLDER}/{call_id}.json",
+                Body=transcript_json,
+                ContentType="application/json",
+            )
+        return True
+    except Exception as e:
+        logger.error(f"Error storing transcript in S3: {str(e)}")
+        # Fallback to local storage
+        try:
+            temp_file_path = f"/tmp/{call_id}.json"
+            async with aiofiles.open(temp_file_path, mode="w", encoding="utf-8") as f:
+                await f.write(transcript_json)
+            logger.info(f"Transcript stored locally at: {temp_file_path}")
+        except Exception as local_error:
+            logger.error(f"Failed to store transcript locally: {str(local_error)}")
+        return False
+
+
+async def get_transcript_text(call_id: str):
+    try:
+        async with session.client("s3") as s3:
+            # Get object from S3
+            response = await s3.get_object(Bucket=BUCKET_NAME, Key=f"{FOLDER}/{call_id}.json")
+            # Read and parse JSON content
+            async with response["Body"] as stream:
+                data = await stream.read()
+                transcript = json.loads(data.decode("utf-8"))
+                return transcript
+    except ClientError as e:
+        if e.response["Error"]["Code"] == "NoSuchKey":
+            return None
+        logger.error(f"Error retrieving transcript from S3: {str(e)}")
+        return None
+    except Exception as e:
+        logger.error(f"Unexpected error retrieving transcript: {str(e)}")
+        return None
+
+
+def get_transcript_url(call_id: str) -> str:
+    """
+    Returns the S3 URL for the transcript
+    """
+    region = os.getenv("AWS_REGION", "us-east-1")
+    return f"https://{BUCKET_NAME}.s3.{region}.amazonaws.com/{FOLDER}/{call_id}.json"
+
+
+
+================================================================
+End of Codebase
+================================================================

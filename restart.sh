@@ -1,7 +1,7 @@
 #!/bin/bash
 
-# Step 1: Find the container ID of the running or stopped 'plivo-chatbot' container
-container_id=$(sudo docker ps -a --filter "ancestor=plivo-chatbot" --format "{{.ID}}")
+# Step 1: Find the container ID of the running or stopped 'ringg-chatbot' container
+container_id=$(sudo docker ps -a --filter "ancestor=ringg-chatbot" --format "{{.ID}}")
 
 # Step 2: Check if a container exists
 if [ -n "$container_id" ]; then
@@ -16,5 +16,5 @@ if [ -n "$container_id" ]; then
     fi
     echo "Container restarted/started successfully."
 else
-    echo "No existing container found for plivo-chatbot. Please run the deployment script first."
+    echo "No existing container found for ringg-chatbot. Please run the deployment script first."
 fi

@@ -4,11 +4,11 @@ This project is a FastAPI-based chatbot that integrates with Twilio to handle We
 
 #To deploy on remote Dv machine
 On the root folder. run the following commands:
-1. sudo docker build  -t plivo-chatbot -f examples/plivo-chatbot/Dockerfile .
-(or) sudo docker build --no-cache -t plivo-chatbot -f examples/plivo-chatbot/Dockerfile .
+1. sudo docker build  -t ringg-chatbot -f examples/ringg-chatbot/Dockerfile .
+(or) sudo docker build --no-cache -t ringg-chatbot -f examples/ringg-chatbot/Dockerfile .
 2. sudo docker ps -a
 3. sudo docker stop <Id of the running contianer>
-4. sudo docker run -p 8765:8765 -d plivo-chatbot
+4. sudo docker run -p 8765:8765 -d ringg-chatbot
 
 ## Table of Contents
 
@@ -99,13 +99,13 @@ To start a call, simply make a call to your Twilio phone number. The webhook URL
 1. ngrok http 8765
 2. Put the ngrok url in the .env file https://8bde-4-186-62-155.ngrok-free.app
 3. pip install -r dev-requirements.txt
-4. pip install -r examples/plivo-chatbot/requirements.txt
+4. pip install -r examples/ringg-chatbot/requirements.txt
 5. To use local: pip install --editable ".[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,google]" -> This should be run in the root dir
-6. cd examples/plivo-chatbot
+6. cd examples/ringg-chatbot
 7. python server.py
 
 #To convert mp3 to pcm for fillers[Not required anymore]:
-ffmpeg -i examples/plivo-chatbot/fillers/en-IN-RehaanNeural/en_got_it.mp3 -acodec pcm_s16le -ar 8000 -ac 1 -f s16le examples/plivo-chatbot/fillers/en-IN-RehaanNeural/en_got_it.pcm
+ffmpeg -i examples/ringg-chatbot/fillers/en-IN-RehaanNeural/en_got_it.mp3 -acodec pcm_s16le -ar 8000 -ac 1 -f s16le examples/ringg-chatbot/fillers/en-IN-RehaanNeural/en_got_it.pcm
 
 #For filler words to be powered from local, create a directory with the voice name(voice key in the call_config) and then copy the mp3 files to that directory with the filler phrase name as the filename. Replace spaces with _ in the file name.
 

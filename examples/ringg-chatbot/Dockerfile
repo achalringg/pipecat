@@ -17,11 +17,11 @@ RUN set -eux; \
 RUN apt-get update && apt-get install -y ffmpeg
 
 # install example requirements
-COPY examples/plivo-chatbot/requirements.txt /app/requirements.txt
+COPY examples/ringg-chatbot/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
 # copy your app
-COPY examples/plivo-chatbot/ /app/
+COPY examples/ringg-chatbot/ /app/
 
 EXPOSE 8765
 CMD ["python", "server.py"]
