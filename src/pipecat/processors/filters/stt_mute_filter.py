@@ -24,10 +24,12 @@ from pipecat.frames.frames import (
     FunctionCallInProgressFrame,
     FunctionCallResultFrame,
     InputAudioRawFrame,
+    InterimTranscriptionFrame,
     StartFrame,
     StartInterruptionFrame,
     StopInterruptionFrame,
     STTMuteFrame,
+    TranscriptionFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
 )
@@ -181,6 +183,8 @@ class STTMuteFilter(FrameProcessor):
             StopInterruptionFrame,
             UserStartedSpeakingFrame,
             UserStoppedSpeakingFrame,
+            InterimTranscriptionFrame,
+            TranscriptionFrame,
         )
         if not self._voicemail_detection_enabled:
             suppression_types = suppression_types + (InputAudioRawFrame,)

@@ -109,9 +109,13 @@ class TTSCompletionListener(FrameProcessor):
 
 def get_telephony_serialiser(provider, stream_id):
     if provider == "plivo":
-        return PlivoFrameSerializer(stream_id=stream_id)
+        return PlivoFrameSerializer(
+            stream_id=stream_id, params=PlivoFrameSerializer.InputParams(auto_hang_up=False)
+        )
     elif provider == "twilio":
-        return TwilioFrameSerializer(stream_sid=stream_id)
+        return TwilioFrameSerializer(
+            stream_sid=stream_id, params=TwilioFrameSerializer.InputParams(auto_hang_up=False)
+        )
     elif provider == "exotel":
         return ExotelFrameSerializer(stream_sid=stream_id)
     elif provider == "custom":
