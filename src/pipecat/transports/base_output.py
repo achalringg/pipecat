@@ -392,7 +392,7 @@ class BaseOutputTransport(FrameProcessor):
 
         async def _bot_started_speaking(self):
             if not self._bot_speaking:
-                self.logger.debug(
+                self._transport.logger.debug(
                     f"Bot{f' [{self._destination}]' if self._destination else ''} started speaking"
                 )
 
@@ -407,7 +407,7 @@ class BaseOutputTransport(FrameProcessor):
 
         async def _bot_stopped_speaking(self):
             if self._bot_speaking:
-                self.logger.debug(
+                self._transport.logger.debug(
                     f"Bot{f' [{self._destination}]' if self._destination else ''} stopped speaking"
                 )
 
@@ -625,160 +625,4 @@ class BaseOutputTransport(FrameProcessor):
                     # Push frame downstream.
                     await self._transport.push_frame(frame)
 
-<<<<<<< HEAD
-                    # Also, push frame downstream in case anyone else needs it.
-                    await self.push_frame(frame)
-
-                self._sink_clock_queue.task_done()
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                self.logger.exception(f"{self} error processing sink clock queue: {e}")
-
-    def _next_frame(self) -> AsyncGenerator[Frame, None]:
-        async def without_mixer(vad_stop_secs: float) -> AsyncGenerator[Frame, None]:
-            while True:
-                try:
-                    frame = await asyncio.wait_for(self._sink_queue.get(), timeout=vad_stop_secs)
-                    yield frame
-                except asyncio.TimeoutError:
-                    # Notify the bot stopped speaking upstream if necessary.
-                    await self._bot_stopped_speaking()
-
-        async def with_mixer(vad_stop_secs: float) -> AsyncGenerator[Frame, None]:
-            last_frame_time = 0
-            silence = b"\x00" * self._audio_chunk_size
-            while True:
-                try:
-                    frame = self._sink_queue.get_nowait()
-                    if isinstance(frame, OutputAudioRawFrame):
-                        frame.audio = await self._params.audio_out_mixer.mix(frame.audio)
-                    last_frame_time = time.time()
-                    yield frame
-                except asyncio.QueueEmpty:
-                    # Notify the bot stopped speaking upstream if necessary.
-                    diff_time = time.time() - last_frame_time
-                    if diff_time > vad_stop_secs:
-                        await self._bot_stopped_speaking()
-                    # Generate an audio frame with only the mixer's part.
-                    frame = OutputAudioRawFrame(
-                        audio=await self._params.audio_out_mixer.mix(silence),
-                        sample_rate=self._sample_rate,
-                        num_channels=self._params.audio_out_channels,
-                    )
-                    yield frame
-
-        if self._params.audio_out_mixer:
-            return with_mixer(BOT_VAD_STOP_SECS)
-        else:
-            return without_mixer(BOT_VAD_STOP_SECS)
-
-    async def _sink_task_handler(self):
-        # Push a BotSpeakingFrame every 200ms, we don't really need to push it
-        # at every audio chunk. If the audio chunk is bigger than 200ms, push at
-        # every audio chunk.
-        TOTAL_CHUNK_MS = self._params.audio_out_10ms_chunks * 10
-        BOT_SPEAKING_CHUNK_PERIOD = max(int(200 / TOTAL_CHUNK_MS), 1)
-        bot_speaking_counter = 0
-        async for frame in self._next_frame():
-            # Notify the bot started speaking upstream if necessary and that
-            # it's actually speaking.
-            if isinstance(frame, TTSAudioRawFrame):
-                await self._bot_started_speaking()
-                if bot_speaking_counter % BOT_SPEAKING_CHUNK_PERIOD == 0:
-                    await self.push_frame(BotSpeakingFrame())
-                    await self.push_frame(BotSpeakingFrame(), FrameDirection.UPSTREAM)
-                    bot_speaking_counter = 0
-                bot_speaking_counter += 1
-
-            # No need to push EndFrame, it's pushed from process_frame().
-            if isinstance(frame, EndFrame):
-                break
-
-            # Handle frame.
-            await self._sink_frame_handler(frame)
-
-            # Also, push frame downstream in case anyone else needs it.
-            await self.push_frame(frame)
-
-            # Send audio.
-            if isinstance(frame, OutputAudioRawFrame):
-                await self.write_raw_audio_frames(frame.audio)
-
-    #
-    # Camera task
-    #
-
-    def _create_camera_task(self):
-        # Create camera output queue and task if needed.
-        if not self._camera_out_task and self._params.camera_out_enabled:
-            self._camera_out_queue = asyncio.Queue()
-            self._camera_out_task = self.create_task(self._camera_out_task_handler())
-
-    async def _cancel_camera_task(self):
-        # Stop camera output task.
-        if self._camera_out_task and self._params.camera_out_enabled:
-            await self.cancel_task(self._camera_out_task)
-            self._camera_out_task = None
-
-    async def _draw_image(self, frame: OutputImageRawFrame):
-        desired_size = (self._params.camera_out_width, self._params.camera_out_height)
-
-        if frame.size != desired_size:
-            image = Image.frombytes(frame.format, frame.size, frame.image)
-            resized_image = image.resize(desired_size)
-            self.logger.warning(f"{frame} does not have the expected size {desired_size}, resizing")
-            frame = OutputImageRawFrame(
-                resized_image.tobytes(), resized_image.size, resized_image.format
-            )
-
-        await self.write_frame_to_camera(frame)
-
-    async def _set_camera_image(self, image: OutputImageRawFrame):
-        self._camera_images = itertools.cycle([image])
-
-    async def _set_camera_images(self, images: List[OutputImageRawFrame]):
-        self._camera_images = itertools.cycle(images)
-
-    async def _camera_out_task_handler(self):
-        self._camera_out_start_time = None
-        self._camera_out_frame_index = 0
-        self._camera_out_frame_duration = 1 / self._params.camera_out_framerate
-        self._camera_out_frame_reset = self._camera_out_frame_duration * 5
-        while True:
-            if self._params.camera_out_is_live:
-                await self._camera_out_is_live_handler()
-            elif self._camera_images:
-                image = next(self._camera_images)
-                await self._draw_image(image)
-                await asyncio.sleep(self._camera_out_frame_duration)
-            else:
-                await asyncio.sleep(self._camera_out_frame_duration)
-
-    async def _camera_out_is_live_handler(self):
-        image = await self._camera_out_queue.get()
-
-        # We get the start time as soon as we get the first image.
-        if not self._camera_out_start_time:
-            self._camera_out_start_time = time.time()
-            self._camera_out_frame_index = 0
-
-        # Calculate how much time we need to wait before rendering next image.
-        real_elapsed_time = time.time() - self._camera_out_start_time
-        real_render_time = self._camera_out_frame_index * self._camera_out_frame_duration
-        delay_time = self._camera_out_frame_duration + real_render_time - real_elapsed_time
-
-        if abs(delay_time) > self._camera_out_frame_reset:
-            self._camera_out_start_time = time.time()
-            self._camera_out_frame_index = 0
-        elif delay_time > 0:
-            await asyncio.sleep(delay_time)
-            self._camera_out_frame_index += 1
-
-        # Render image
-        await self._draw_image(image)
-
-        self._camera_out_queue.task_done()
-=======
                 self._clock_queue.task_done()
->>>>>>> dv0.0.72
