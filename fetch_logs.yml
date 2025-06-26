@@ -5,12 +5,12 @@
   tasks:
   - name: Check if log file exists
     ansible.builtin.stat:
-      path: /tmp/plivo-chatbot-logs.txt
+      path: /tmp/ringg-chatbot-logs.txt
     register: log_file
 
   - name: Fetch logs from remote machines
     ansible.builtin.fetch:
-      src: /tmp/plivo-chatbot-logs.txt
+      src: /tmp/ringg-chatbot-logs.txt
       dest: ./logs/plivo-logs-{{ inventory_hostname }}.txt
       flat: yes
     when: log_file.stat.exists

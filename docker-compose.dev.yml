@@ -4,10 +4,10 @@ services:
   app:
     build:
       context: .
-      dockerfile: examples/plivo-chatbot/Dockerfile
+      dockerfile: examples/ringg-chatbot/Dockerfile
     restart: always
     ports:
       - "8765:8765"
     volumes:
-      - ./examples/plivo-chatbot:/app
+      - ./examples/ringg-chatbot:/app
     command: python server.py

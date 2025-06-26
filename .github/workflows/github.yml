@@ -48,7 +48,7 @@ jobs:
 
     - name: Build multi-arch Docker image (amd64 + arm64)
       run: |
-        cd examples/plivo-chatbot
+        cd examples/ringg-chatbot
         docker buildx create --use || true
         docker buildx build \
           --platform linux/${{ github.ref == 'refs/heads/dv-main' && 'arm64' || 'amd64' }} \
@@ -58,7 +58,7 @@ jobs:
 
     # - name: Build Docker image
     #   run: |
-    #     cd examples/plivo-chatbot
+    #     cd examples/ringg-chatbot
     #     docker build -t $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA -f remote-Dockerfile .
 
     # - name: Push Docker image to Artifact Registry

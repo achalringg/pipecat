@@ -83,12 +83,12 @@
   - name: Copy .env file
     copy:
       src: "{{ env_file_source }}"
-      dest: ~/dv-pipecat/examples/plivo-chatbot/.env
+      dest: ~/dv-pipecat/examples/ringg-chatbot/.env
       remote_src: no
   - name: Copy creds.json file
     copy:
       src: "{{ gcp_creds_file_source }}"
-      dest: ~/dv-pipecat/examples/plivo-chatbot/creds.json
+      dest: ~/dv-pipecat/examples/ringg-chatbot/creds.json
       remote_src: no
 
   - name: Build and deploy
