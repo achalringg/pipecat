@@ -298,14 +298,9 @@ class FrameProcessor(WatchdogReseter, BaseObject):
         self.__should_block_frames = True
 
     async def resume_processing_frames(self):
-<<<<<<< HEAD
         self.logger.trace(f"{self}: resuming frame processing")
-        self.__input_event.set()
-=======
-        logger.trace(f"{self}: resuming frame processing")
         if self.__input_event:
             self.__input_event.set()
->>>>>>> dv0.0.72
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         if isinstance(frame, StartFrame):
@@ -443,13 +438,8 @@ class FrameProcessor(WatchdogReseter, BaseObject):
 
     async def __input_frame_task_handler(self):
         while True:
-<<<<<<< HEAD
-            if self.__should_block_frames:
-                self.logger.trace(f"{self}: frame processing paused")
-=======
             if self.__should_block_frames and self.__input_event:
-                logger.trace(f"{self}: frame processing paused")
->>>>>>> dv0.0.72
+                self.logger.trace(f"{self}: frame processing paused")
                 await self.__input_event.wait()
                 self.__input_event.clear()
                 self.__should_block_frames = False
