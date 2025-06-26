@@ -22,6 +22,7 @@ from pipecat.services.azure.common import language_to_azure_language
 from pipecat.services.tts_service import TTSService
 from pipecat.transcriptions.language import Language
 from pipecat.utils.utils import detect_language_from_script
+from pipecat.utils.tracing.service_decorators import traced_tts
 
 try:
     from azure.cognitiveservices.speech import (
@@ -71,10 +72,12 @@ class AzureBaseTTSService(TTSService):
         additional_languages: list[str] | None = None,  # e.g., ["te-IN"]
         additional_voices: dict[str, str] | None = None,  # e.g., {"te-IN": "te-IN-MohanNeural"}
         sample_rate: Optional[int] = None,
-        params: InputParams = InputParams(),  # For SSML prosody/style settings ONLY
+        params: Optional[InputParams] = None,
         **kwargs,
     ):
         super().__init__(sample_rate=sample_rate, **kwargs)
+
+        params = params or AzureBaseTTSService.InputParams()
 
         # 1. Set Primary Language/Voice (use direct params, ignore params.language here)
         primary_lang_code = self.language_to_service_language(language or params.language)
@@ -83,11 +86,12 @@ class AzureBaseTTSService(TTSService):
             primary_lang_code = "en-US"
         self._primary_language = primary_lang_code
         self._primary_voice_id = voice
-        logger.debug(
+        self.logger.debug(
             f"Primary TTS language set to: {self._primary_language}, voice: {self._primary_voice_id}"
         )
 
         # 2. Store SSML settings from InputParams (excluding language)
+
         self._settings = {
             "emphasis": params.emphasis,
             "language": primary_lang_code,
@@ -278,6 +282,7 @@ class AzureTTSService(AzureBaseTTSService):
                 break
         self._clear_audio = False
 
+    @traced_tts
     async def run_tts(self, text: str) -> AsyncGenerator[Frame, None]:
         text = text.lstrip()
         self.logger.debug(f"{self}: Generating TTS [{text}]")
@@ -342,6 +347,7 @@ class AzureHttpTTSService(AzureBaseTTSService):
             speech_config=self._speech_config, audio_config=None
         )
 
+    @traced_tts
     async def run_tts(self, text: str) -> AsyncGenerator[Frame, None]:
         logger.debug(f"{self}: Generating TTS [{text}]")
 

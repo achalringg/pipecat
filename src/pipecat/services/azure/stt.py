@@ -20,6 +20,7 @@ from pipecat.services.azure.common import language_to_azure_language
 from pipecat.services.stt_service import STTService
 from pipecat.transcriptions.language import Language
 from pipecat.utils.time import time_now_iso8601
+from pipecat.utils.tracing.service_decorators import traced_stt
 
 try:
     from azure.cognitiveservices.speech import (
@@ -64,14 +65,22 @@ class AzureSTTService(STTService):
 
         self._audio_stream = None
         self._speech_recognizer = None
+        self._settings = {
+            "region": region,
+            "language": language_to_azure_language(language),
+            "sample_rate": sample_rate,
+        }
+
+    def can_generate_metrics(self) -> bool:
+        return True
 
     async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame, None]:
         # Entry point for streaming audio to Azure STT and yielding transcription frames
         await self.start_processing_metrics()
+        await self.start_ttfb_metrics()
         if self._audio_stream:
             # Write audio to the Azure PushAudioInputStream for recognition
             self._audio_stream.write(audio)
-        await self.stop_processing_metrics()
         yield None
 
     async def start(self, frame: StartFrame):
@@ -148,12 +157,29 @@ class AzureSTTService(STTService):
             # Close the audio stream on cancel
             self._audio_stream.close()
 
+    @traced_stt
+    async def _handle_transcription(
+        self, transcript: str, is_final: bool, language: Optional[Language] = None
+    ):
+        """Handle a transcription result with tracing."""
+        await self.stop_ttfb_metrics()
+        await self.stop_processing_metrics()
+
     def _on_handle_recognized(self, event):
         # Azure event handler for recognized speech
         if event.result.reason == ResultReason.RecognizedSpeech and len(event.result.text) > 0:
             self.logger.debug(f"Transcript: {event.result.text}")
-            frame = TranscriptionFrame(event.result.text, "", time_now_iso8601())
-            # Push transcription frame to the event loop for further processing
+            language = getattr(event.result, "language", None) or self._settings.get("language")
+            frame = TranscriptionFrame(
+                event.result.text,
+                "",
+                time_now_iso8601(),
+                language,
+                result=event,
+            )
+            asyncio.run_coroutine_threadsafe(
+                self._handle_transcription(event.result.text, True, language), self.get_event_loop()
+            )
             asyncio.run_coroutine_threadsafe(self.push_frame(frame), self.get_event_loop())
 
     def _apply_phrase_list(self, recognizer: SpeechRecognizer):
