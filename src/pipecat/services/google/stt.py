@@ -9,8 +9,8 @@ import json
 import os
 import time
 
+from pipecat.utils.asyncio.watchdog_async_iterator import WatchdogAsyncIterator
 from pipecat.utils.tracing.service_decorators import traced_stt
-from pipecat.utils.watchdog_async_iterator import WatchdogAsyncIterator
 
 # Suppress gRPC fork warnings
 os.environ["GRPC_ENABLE_FORK_SUPPORT"] = "false"
@@ -785,7 +785,7 @@ class GoogleSTTService(STTService):
         """Process streaming recognition responses."""
         try:
             async for response in WatchdogAsyncIterator(
-                streaming_recognize, reseter=self, watchdog_enabled=self.watchdog_timers_enabled
+                streaming_recognize, manager=self.task_manager
             ):
                 # Check streaming limit
                 if (int(time.time() * 1000) - self._stream_start_time) > self.STREAMING_LIMIT:
