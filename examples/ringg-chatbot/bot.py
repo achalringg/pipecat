@@ -344,7 +344,7 @@ async def run_bot(
         llm_svc,
         context,
         result_callback: switch_language_handler(
-            fn, tool_call_id, args, llm_svc, context, result_callback, bot_logger
+            fn, tool_call_id, args, llm_svc, tts, tts_provider, context, result_callback, function_call_monitor, bot_logger
         ),
         "call_transfer": lambda fn,
         tool_call_id,

@@ -21,7 +21,7 @@ from pipecat.services.azure.tts import AzureTTSService
 from pipecat.services.cartesia.tts import CartesiaHttpTTSService, CartesiaTTSService
 from pipecat.services.deepgram.tts import DeepgramTTSService
 from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
-from pipecat.services.google.tts import GoogleTTSService
+from pipecat.services.google.tts import GoogleTTSService, language_to_google_tts_language
 from pipecat.services.tts_service import TTSService
 from pipecat.transcriptions.language import Language
 from pipecat.transports.network.fastapi_websocket import FastAPIWebsocketTransport
@@ -107,8 +107,11 @@ def initialize_tts_service(
             text_formatter=text_formatter,
         )
     elif tts_provider == "google":
-        speed_config = kwargs.get("voice_config", {}).get("speed")
-        google_speed = str(speed_config) if speed_config is not None else "1.25"
+        is_chirp_voice = "chirp" in voice.lower()
+        if is_chirp_voice:
+            voice = f"{str(language_to_google_tts_language(Language(language))).lower()}-{str(voice).lower()}"
+
+        google_speed = kwargs.get("voice_config", {}).get("speed", "1.0")
         input_params = GoogleTTSService.InputParams(language=Language(language), rate=google_speed)
         tts = GoogleTTSService(
             credentials_path=kwargs.get("google_credentials_path"),
@@ -465,8 +468,7 @@ async def resample_to_8k_mp3_and_cache(
     ttl_seconds: int = 86_400,  # one day
     out_bitrate: str = "24k",  # keep file tiny, still good enough for 8 kHz
 ) -> str:
-    """
-    • Decode original MP3 (any sample‑rate) to PCM.
+    """• Decode original MP3 (any sample‑rate) to PCM.
     • soxr‑resample → 8 kHz mono.
     • Re‑encode to MP3 @ 8 kHz (bit‑rate ~24 kbps).
     • Push compressed result into Redis.
@@ -508,8 +510,7 @@ async def cache_tts_mp3(
     mp3_bytes: bytes,
     ttl_seconds: int = 10_000,
 ) -> str:
-    """
-    Cache an MP3 blob so `say_with_cache()` can play it later.
+    """Cache an MP3 blob so `say_with_cache()` can play it later.
     Returns the Redis key used, so callers can log/inspect.
     """
     key = f"intro_tts_{hashlib.sha256(text.encode()).hexdigest()}"
