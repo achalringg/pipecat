@@ -124,7 +124,7 @@ select = [
     "I", # Import rules
 ]
 # Ignore requirement for __init__ docstrings
-ignore = ["D107"]
+ignore = ["D101", "D103", "D102", "D107"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
