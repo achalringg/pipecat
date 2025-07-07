@@ -23,14 +23,14 @@ from loguru import logger
 from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.status import HTTP_503_SERVICE_UNAVAILABLE  # Import status code
+from starlette.websockets import WebSocketDisconnect
+from twilio.rest import Client
 from utils.generic_functions.common import call_config_validator
 from utils.transcript import get_transcript_text, get_transcript_url
 from utils.tts import (
     get_tts_file_from_redis,  # Import the new function
     put_file_on_redis,
 )
-from twilio.rest import Client
-
 
 # IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
 from pipecat.utils import logger_config
@@ -692,20 +692,17 @@ async def websocket_endpoint(
             websocket, call_id, stream_id, callback_call_id, call_config, redis_client
         )  # Pass redis_client
 
+    except WebSocketDisconnect as e:
+        if e.code == 1000:
+            logger.info("WebSocket closed normally", call_id=callback_call_id)
+        else:
+            logger.warning("WebSocket closed abnormally: {}", str(e), call_id=callback_call_id)
     except Exception as e:
-        logger.exception(f"Error in websocket_endpoint for call_id: {callback_call_id}")
-        logger.error(
-            "Error in WebSocket connection: {}".format(str(e)), flush=True, call_id=callback_call_id
+        logger.exception(
+            "Unhandled error in websocket_endpoint: {}", str(e), call_id=callback_call_id
         )
-        await websocket.close()
     finally:
-        # Ensure the WebSocket is removed from the dictionary when closed
-        if callback_call_id and callback_call_id in websocket_connections:
-            del websocket_connections[callback_call_id]
-            logger.info(
-                "Removed connection {} from tracking.".format(callback_call_id),
-                call_id=callback_call_id,
-            )
+        websocket_connections.pop(callback_call_id, None)
 
 
 @router.post("/plivo_hangup_callback")
@@ -985,14 +982,17 @@ async def exotel_websocket_endpoint(
             websocket, call_id, stream_id, callback_call_id, call_config, redis_client
         )  # Pass redis_client
 
+    except WebSocketDisconnect as e:
+        if e.code == 1000:
+            logger.info("WebSocket closed normally", call_id=callback_call_id)
+        else:
+            logger.warning("WebSocket closed abnormally: {}", str(e), call_id=callback_call_id)
     except Exception as e:
-        logger.error(f"Error in WebSocket connection for {callback_call_id}: {str(e)}")
-        await websocket.close()
+        logger.exception(
+            "Unhandled error in exotel_websocket_endpoint: {}", str(e), call_id=callback_call_id
+        )
     finally:
-        # Ensure the WebSocket is removed from the dictionary when closed
-        if callback_call_id and callback_call_id in websocket_connections:
-            del websocket_connections[callback_call_id]
-            logger.info(f"Removed connection {callback_call_id} from tracking.")
+        websocket_connections.pop(callback_call_id, None)
 
 
 # TODO: We have optimised. So delete this. Call now directly has the websocket connection.
