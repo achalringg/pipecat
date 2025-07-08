@@ -68,10 +68,6 @@ def format_timestamp(ts=None):
 #         return "127.0.0.1"
 
 
-# Get the host IP once at module load time
-HOST_IP = os.getenv("HOST_IP", "unknown")
-
-
 def formatter(record: Dict[str, Any]) -> str:
     """Format log record with call_id and host IP, ensuring they exist."""
     if "extra" not in record:
@@ -82,14 +78,13 @@ def formatter(record: Dict[str, Any]) -> str:
         "application": "pipecat",
         "call_id": call_id,
         "level": record["level"].name.lower(),
-        "host_ip": HOST_IP,
     }
 
     # Updated format string to include host IP
-    format_str = "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | [{call_id}] | {host_ip} | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>\n"
+    format_str = "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | <level>{level: <8}</level> | [{call_id}] | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>\n"
 
     # Replace placeholders with actual values
-    return format_str.replace("{call_id}", call_id).replace("{host_ip}", HOST_IP)
+    return format_str.replace("{call_id}", call_id)
 
 
 # Add file handler with custom formatter
@@ -140,7 +135,6 @@ elif GRAFANA_HOST:
                 formatted["message"] = (
                     f"{formatted.get('level', 'INFO'):<8} |"
                     f" [{formatted.get('call_id', 'unknown')}] |"
-                    f" {HOST_IP} |"
                     f" {formatted.get('name', 'unknown')}:{formatted.get('function', 'unknown')}:{formatted.get('line', '')} - "
                     f" {original_message}"
                 )

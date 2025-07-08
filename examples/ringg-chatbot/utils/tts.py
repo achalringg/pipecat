@@ -22,7 +22,11 @@ from pipecat.services.azure.tts import AzureTTSService
 from pipecat.services.cartesia.tts import CartesiaHttpTTSService, CartesiaTTSService
 from pipecat.services.deepgram.tts import DeepgramTTSService
 from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
-from pipecat.services.google.tts import GoogleTTSService, language_to_google_tts_language
+from pipecat.services.google.tts import (
+    GoogleHttpTTSService,
+    GoogleTTSService,
+    language_to_google_tts_language,
+)
 from pipecat.services.tts_service import TTSService
 from pipecat.transcriptions.language import Language
 from pipecat.transports.network.fastapi_websocket import FastAPIWebsocketTransport
@@ -108,18 +112,31 @@ def initialize_tts_service(
             text_formatter=text_formatter,
         )
     elif tts_provider == "google":
-        is_chirp_voice = "chirp" in voice.lower()
-        if is_chirp_voice:
-            voice = f"{str(language_to_google_tts_language(Language(language))).lower()}-{str(voice).lower()}"
-
+        voice_lower = voice.lower()
+        is_chirp_or_journey = ("chirp" in voice_lower) or ("journey" in voice_lower)
         google_speed = kwargs.get("voice_config", {}).get("speed", "1.0")
-        input_params = GoogleTTSService.InputParams(language=Language(language), rate=google_speed)
-        tts = GoogleTTSService(
-            credentials_path=kwargs.get("google_credentials_path"),
-            voice_id=voice,
-            params=input_params,
-            text_formatter=text_formatter,
-        )
+
+        if is_chirp_or_journey:
+            voice = f"{str(language_to_google_tts_language(Language(language))).lower()}-{str(voice).lower()}"
+            input_params = GoogleTTSService.InputParams(
+                language=Language(language), rate=google_speed
+            )
+            tts = GoogleTTSService(
+                credentials_path=kwargs.get("google_credentials_path"),
+                voice_id=voice,
+                params=input_params,
+                text_formatter=text_formatter,
+            )
+        else:
+            input_params = GoogleHttpTTSService.InputParams(
+                language=Language(language), rate=google_speed
+            )
+            tts = GoogleHttpTTSService(
+                credentials_path=kwargs.get("google_credentials_path"),
+                voice_id=voice,
+                params=input_params,
+                text_formatter=text_formatter,
+            )
     elif tts_provider == "deepgram":
         tts = DeepgramTTSService(
             api_key=kwargs.get("deepgram_api_key"),

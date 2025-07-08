@@ -30,6 +30,7 @@ async def dtmf_output_handler(
     telephony_provider: str,
     call_id: str,  # Plivo CallUUID or Exotel CallSid
     bot_logger,
+    function_call_monitor,
 ):
     """
     Handles the dtmf_output function call from the LLM.
@@ -94,6 +95,7 @@ async def dtmf_output_handler(
             async with aiohttp.ClientSession() as session:
                 async with session.post(dtmf_api_url, json=payload, headers=headers) as response:
                     response_text = await response.text()
+                    function_call_monitor.append(f"DTMF digits sent: {digits}")
                     # Plivo Send Digits API returns 202 Accepted on success
                     if response.status == 202:
                         bot_logger.info(

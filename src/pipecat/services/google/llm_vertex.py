@@ -74,9 +74,10 @@ class GoogleVertexLLMService(OpenAILLMService):
 
     @staticmethod
     def _get_base_url(params: InputParams) -> str:
-        """Constructs the base URL for Vertex AI API."""
+        """Constructs the base URL for the Vertex AI API."""
+        hostname_prefix = "" if params.location == "global" else f"{params.location}-"
         return (
-            f"https://{params.location}-aiplatform.googleapis.com/v1/"
+            f"https://{hostname_prefix}aiplatform.googleapis.com/v1/"
             f"projects/{params.project_id}/locations/{params.location}/endpoints/openapi"
         )
 

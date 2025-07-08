@@ -1,6 +1,8 @@
 import aiohttp
 from env_config import api_config
 
+from pipecat.frames.frames import CancelFrame
+
 from ..transcript import TranscriptHandler, store_transcript  # noqa: D100
 
 
@@ -73,19 +75,13 @@ async def cleanup_connection(
 
     await store_transcript(callback_call_id, history, record_locally)
     logger.debug(f"Stored transcript with length: {len(history)}", call_id=callback_call_id)
-    # await task.queue_frame(CancelFrame())
-    # await task.cancel()
     for t in task_references:
         logger.debug("Cancelling new bot tasks", call_id=callback_call_id)
         t.cancel()
     task_references.clear()
     if function_call_monitor:
         function_call_monitor_dict = {i: True for i in list(set(function_call_monitor))}
-        print("function_call_monitor_dict", function_call_monitor_dict)
         logger.info("updating db for all function calls: {}", function_call_monitor_dict)
-        current_analysis_value = await fetch_column_value(
-            "calls", callback_call_id, ["analysis"], logger
-        )
         current_analysis_value = await fetch_column_value(
             "calls", callback_call_id, ["analysis"], logger
         )
