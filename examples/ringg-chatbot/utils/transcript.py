@@ -211,7 +211,9 @@ async def store_transcript(call_id: str, transcript: list, should_upload_recordi
                     ContentType="application/json",
                 )
             transcript_stored = True
-            logger.info(f"Transcript successfully uploaded to S3 for call {call_id}")
+            logger.info(
+                "Transcript successfully uploaded to S3 for call {}", str(call_id), call_id=call_id
+            )
         except Exception as e:
             logger.error(f"Error storing transcript in S3: {str(e)}")
             # Fallback to local storage

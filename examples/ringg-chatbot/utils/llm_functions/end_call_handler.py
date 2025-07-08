@@ -10,6 +10,7 @@ from starlette.websockets import WebSocket, WebSocketState
 from pipecat.frames.frames import (
     TTSSpeakFrame,
 )
+from pipecat.pipeline.task import PipelineTask
 
 from ..api_calls import update_webcall_status
 from ..generic_functions.cleanup import cleanup_connection
@@ -68,30 +69,30 @@ async def end_call(
         elif provider == "exotel":
             if websocket.client_state != WebSocketState.DISCONNECTED:
                 await websocket.close()
-                await cleanup_connection(
-                    callback_call_id,
-                    context_aggregator,
-                    transcript_handler,
-                    task,
-                    task_references,
-                    function_call_monitor,
-                    logger,
-                    record_locally,
-                )
+                # await cleanup_connection(
+                #     callback_call_id,
+                #     context_aggregator,
+                #     transcript_handler,
+                #     task,
+                #     task_references,
+                #     function_call_monitor,
+                #     logger,
+                #     record_locally,
+                # )
             return True
         elif provider == "custom":
             if websocket.client_state != WebSocketState.DISCONNECTED:
                 await websocket.close()
-                await cleanup_connection(
-                    callback_call_id,
-                    context_aggregator,
-                    transcript_handler,
-                    task,
-                    task_references,
-                    function_call_monitor,
-                    logger,
-                    record_locally,
-                )
+                # await cleanup_connection(
+                #     callback_call_id,
+                #     context_aggregator,
+                #     transcript_handler,
+                #     task,
+                #     task_references,
+                #     function_call_monitor,
+                #     logger,
+                #     record_locally,
+                # )
             return True
         elif provider == "livekit":
             # make a call to calling backend with status as completed
@@ -133,7 +134,7 @@ async def end_call_function(
     callback_call_id,
     context_aggregator,
     transcript_handler,
-    task,
+    task: PipelineTask,
     task_references,
     bot_speaking_frame_monitor,
     final_message_done_event,

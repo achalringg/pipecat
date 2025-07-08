@@ -734,7 +734,12 @@ async def plivo_hangup_callback(
             await delete_call_config(callback_call_id)
             transcript = get_transcript_url(callback_call_id)
             logger.info(
-                f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_uuid}"
+                "Status update payload: url {}, callback_call_id {}, call_status {}, call_uuid {}",
+                str(url),
+                str(callback_call_id),
+                str(call_status),
+                str(call_uuid),
+                call_id=callback_call_id,
             )
             async with aiohttp.ClientSession() as session:
                 async with session.patch(

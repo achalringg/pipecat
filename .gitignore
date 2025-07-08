@@ -57,3 +57,6 @@ memory-bank/
 
 # Logs
 logs/*
+
+# Repomix
+repomix*

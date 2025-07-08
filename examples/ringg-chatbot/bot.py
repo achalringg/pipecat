@@ -233,6 +233,10 @@ async def run_bot(
     transcript = TranscriptProcessor()
     transcript_handler = TranscriptHandler(bot_logger)
 
+    # Idempotency flag and lock for cleanup
+    cleaning_up = False
+    cleanup_lock = asyncio.Lock()
+
     transport = FastAPIWebsocketTransport(
         websocket=websocket_client,
         params=FastAPIWebsocketParams(
@@ -240,7 +244,7 @@ async def run_bot(
             add_wav_header=False,
             vad_enabled=True,
             vad_analyzer=SileroVADAnalyzer(),
-            vad_audio_passthrough=True,
+            audio_in_passthrough=True,
             serializer=get_telephony_serialiser(telephony_provider, stream_id),
             # audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
             # audio_in_filter=NoisereduceFilter(),
@@ -600,6 +604,7 @@ async def run_bot(
                 "call_id": callback_call_id or call_id,
             },
         ),
+        conversation_id=str(callback_call_id or call_id),
     )
 
     @transport.event_handler("on_client_connected")
@@ -628,15 +633,30 @@ async def run_bot(
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
-        bot_logger.info("Client disconnected")
+        nonlocal cleaning_up
+        async with cleanup_lock:
+            if cleaning_up:
+                bot_logger.info("Cleanup already performed, skipping.")
+                return
+            cleaning_up = True
+
+        bot_logger.info("Client disconnected, performing cleanup.")
 
         # Stop audio recording if enabled
-        if record_locally and audio_buffer:
-            await audio_buffer.stop_recording()
+        try:
+            if record_locally and audio_buffer:
+                await audio_buffer.stop_recording()
+        except Exception as e:
+            bot_logger.error(f"Error stopping audio recording: {e}")
 
         # close weaviate connection
-        if call_config and call_config.get("user_rag", False):
-            await weaviate_client.close()
+        try:
+            if call_config and call_config.get("user_rag", False):
+                if weaviate_client:
+                    await weaviate_client.close()
+        except Exception as e:
+            bot_logger.error(f"Error closing Weaviate connection: {e}")
+
         await cleanup_connection(
             callback_call_id,
             context_aggregator,

@@ -441,7 +441,7 @@ class PipelineTask(BasePipelineTask):
 
     async def _cancel(self):
         if not self._cancelled:
-            logger.debug(f"Canceling pipeline task {self}")
+            logger.debug(f"Canceling pipeline task {self}", call_id=self._conversation_id)
             self._cancelled = True
             # Make sure everything is cleaned up downstream. This is sent
             # out-of-band from the main streaming task which is what we want since
@@ -619,13 +619,13 @@ class PipelineTask(BasePipelineTask):
                 await self.queue_frame(StopFrame())
             elif isinstance(frame, ErrorFrame):
                 if frame.fatal:
-                    logger.error(f"A fatal error occurred: {frame}")
+                    logger.error(f"A fatal error occurred: {frame}", call_id=self._conversation_id)
                     # Cancel all tasks downstream.
                     await self.queue_frame(CancelFrame())
                     # Tell the task we should stop.
                     await self.queue_frame(StopTaskFrame())
                 else:
-                    logger.warning(f"Something went wrong: {frame}")
+                    logger.warning(f"Something went wrong: {frame}", call_id=self._conversation_id)
             self._up_queue.task_done()
 
     async def _process_down_queue(self):
@@ -688,7 +688,8 @@ class PipelineTask(BasePipelineTask):
                 self._heartbeat_queue.task_done()
             except asyncio.TimeoutError:
                 logger.warning(
-                    f"{self}: heartbeat frame not received for more than {wait_time} seconds"
+                    f"{self}: heartbeat frame not received for more than {wait_time} seconds",
+                    call_id=self._conversation_id,
                 )
 
     async def _idle_monitor_handler(self):
@@ -743,7 +744,10 @@ class PipelineTask(BasePipelineTask):
 
         await self._call_event_handler("on_idle_timeout")
         if self._cancel_on_idle_timeout:
-            logger.warning(f"Idle pipeline detected, cancelling pipeline task...")
+            logger.warning(
+                f"Idle pipeline detected, cancelling pipeline task...",
+                call_id=self._conversation_id,
+            )
             await self.cancel()
             return False
         return True
@@ -751,4 +755,4 @@ class PipelineTask(BasePipelineTask):
     def _print_dangling_tasks(self):
         tasks = [t.get_name() for t in self._task_manager.current_tasks()]
         if tasks:
-            logger.warning(f"Dangling tasks detected: {tasks}")
+            logger.warning(f"Dangling tasks detected: {tasks}", call_id=self._conversation_id)
