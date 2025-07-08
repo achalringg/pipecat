@@ -662,7 +662,7 @@ class LLMAssistantContextAggregator(LLMContextResponseAggregator):
 
     async def _handle_function_calls_started(self, frame: FunctionCallsStartedFrame):
         function_names = [f"{f.function_name}:{f.tool_call_id}" for f in frame.function_calls]
-        logger.debug(f"{self} FunctionCallsStartedFrame: {function_names}")
+        self.logger.debug(f"{self} FunctionCallsStartedFrame: {function_names}")
         for function_call in frame.function_calls:
             self._function_calls_in_progress[function_call.tool_call_id] = None
 

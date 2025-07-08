@@ -36,7 +36,7 @@ class PipelineRunner(BaseObject):
             self._setup_sigint()
 
     async def run(self, task: PipelineTask):
-        logger.debug(f"Runner {self} started running {task}")
+        logger.debug(f"Runner {self} started running {task}", call_id=task._conversation_id)
         self._tasks[task.name] = task
         params = PipelineTaskParams(loop=self._loop)
         await task.run(params)
@@ -53,7 +53,7 @@ class PipelineRunner(BaseObject):
         if self._force_gc:
             self._gc_collect()
 
-        logger.debug(f"Runner {self} finished running {task}")
+        logger.debug(f"Runner {self} finished running {task}", call_id=task._conversation_id)
 
     async def stop_when_done(self):
         logger.debug(f"Runner {self} scheduled to stop when all tasks are done")

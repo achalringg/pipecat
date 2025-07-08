@@ -419,7 +419,7 @@ class LLMService(AIService):
         else:
             return
 
-        logger.debug(
+        self.logger.debug(
             f"{self} Calling function [{runner_item.function_name}:{runner_item.tool_call_id}] with arguments {runner_item.arguments}"
         )
 
