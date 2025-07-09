@@ -274,9 +274,10 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
 
         self._aggregation_event = asyncio.Event()
         self._aggregation_task = None
-        self._last_llm_start_time = 0
+        self._last_llm_response_start_time = 0
         self._latest_final_transcript = ""
         self._last_user_speaking_time = 0
+        self._last_aggregation_push_time = 0
 
     async def reset(self):
         await super().reset()
@@ -332,7 +333,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         elif isinstance(frame, LLMSetToolChoiceFrame):
             self.set_tool_choice(frame.tool_choice)
         elif isinstance(frame, LLMFullResponseStartFrame):
-            self._last_llm_start_time = time.time()
+            self._last_llm_response_start_time = time.time()
         else:
             await self.push_frame(frame, direction)
 
@@ -343,24 +344,30 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         await self.handle_aggregation(aggregation)
         frame = OpenAILLMContextFrame(self._context)
         await self.push_frame(frame)
+        self._last_aggregation_push_time = time.time()
 
-    async def push_aggregation(self):
+    async def push_aggregation(self, trigger_interruption: bool = False):
         """Pushes the current aggregation based on interruption strategies and conditions."""
         if len(self._aggregation) > 0:
             if self.interruption_strategies and self._bot_speaking:
                 should_interrupt = await self._should_interrupt_based_on_strategies()
 
                 if should_interrupt:
-                    logger.debug(
+                    self.logger.debug(
                         "Interruption conditions met - pushing BotInterruptionFrame and aggregation"
                     )
                     await self.push_frame(BotInterruptionFrame(), FrameDirection.UPSTREAM)
                     await self._process_aggregation()
                 else:
-                    logger.debug("Interruption conditions not met - not pushing aggregation")
+                    self.logger.debug("Interruption conditions not met - not pushing aggregation")
                     # Don't process aggregation, just reset it
                     await self.reset()
             else:
+                if trigger_interruption:
+                    self.logger.debug(
+                        "Triggering interruption - pushing BotInterruptionFrame and aggregation"
+                    )
+                    await self.push_frame(BotInterruptionFrame(), FrameDirection.UPSTREAM)
                 # No interruption config - normal behavior (always push aggregation)
                 await self._process_aggregation()
         # Handles the case where both the user and the bot are not speaking,
@@ -370,7 +377,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         # is received, this safeguard ensures
         # the bot doesn't hang indefinitely while waiting to speak again.
         elif not self._seen_interim_results and self._was_bot_speaking and not self._bot_speaking:
-            logger.warning("User stopped speaking but no new aggregation received.")
+            self.logger.warning("User stopped speaking but no new aggregation received.")
             # Resetting it so we don't trigger this twice
             self._was_bot_speaking = False
             # TODO: we are not enabling this for now, due to some STT services which can take as long as 2 seconds two return a transcription
@@ -445,7 +452,6 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         # Make sure we really have some text.
         if not text.strip():
             return
-        self._latest_final_transcript = text
 
         self._aggregation += f" {text}" if self._aggregation else text
         # We just got a final result, so let's reset interim results.
@@ -455,22 +461,30 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         if not self._user_speaking:
             time_since_stopped = time.time() - self._last_user_speaking_time
             should_push = False
+            should_interrupt = False
 
             # Condition 1: Not user speaking and time since stopped < 1 second
             if time_since_stopped < 1.0 and self._latest_final_transcript != text:
                 self.logger.debug(
                     f"Pushing aggregation: User stopped speaking {time_since_stopped:.2f}s ago (< 1s)."
                 )
+                # That means that the aggregation push happened less than 1 second ago, so let's interrupt
+                if time.time() - self._last_aggregation_push_time < 1.0:
+                    should_interrupt = True
                 should_push = True
             # Condition 2: Not user speaking, not bot speaking, and time since stopped < 3 seconds
             elif (
                 not self._bot_speaking
                 and time_since_stopped < 3.0
-                and time.time() - self._last_llm_start_time > 3.0
+                and time.time() - self._last_llm_response_start_time > 3.0
+                and self._latest_final_transcript != text
             ):
                 self.logger.debug(
                     f"Pushing aggregation: User stopped speaking {time_since_stopped:.2f}s ago (< 3s) and bot is silent."
                 )
+                # That means that the aggregation push happened less than 1 second ago, so let's interrupt
+                if time.time() - self._last_aggregation_push_time < 3.0:
+                    should_interrupt = True
                 should_push = True
             # Optional: Keep the metadata override
             elif frame.metadata.get("push_aggregation", False):
@@ -478,7 +492,13 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
                 should_push = True
 
             if should_push:
-                await self.push_aggregation()
+                if should_interrupt:
+                    # If there is only one word, dont interrupt. Drop that.
+                    if len(self._aggregation.split()) > 1:
+                        await self.push_aggregation(should_interrupt)
+                else:
+                    await self.push_aggregation()
+        self._latest_final_transcript = text
 
     # This is for the case where you get an interim transcription (with a valid text) but never end up getting the final transcription.I've never seen empty transcriptions. We actually check for that in the Deepgram STT service here https://github.com/pipecat-ai/pipecat/blob/main/src/pipecat/services/deepgram.py#L262. So never do self._aggregation_event.set() here
     async def _handle_interim_transcription(self, _: InterimTranscriptionFrame):
