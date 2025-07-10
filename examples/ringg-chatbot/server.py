@@ -1001,83 +1001,85 @@ async def exotel_websocket_endpoint(
 
 @router.get("/exotel/inbound")
 async def exotel_inbound_call(request: Request):
-    request_query = request.query_params
-    call_sid = request_query.get("CallSid")
-    call_from = request_query.get("CallFrom")
-    call_to = request_query.get("CallTo")
+    try:
+        request_query = request.query_params
+        call_sid = request_query.get("CallSid")
+        call_from = request_query.get("CallFrom")
+        call_to = request_query.get("CallTo")
 
-    if request_query.get("client"):
-        client = request_query.get("client")
-        if client == "exotel_practo":
-            digits = request_query.get("digits")
-            if digits is None:
-                digits = ""
-            else:
-                digits = digits.replace('"', "").strip()
-            call_from = call_from + digits
-            language = request_query.get("language")
+        if request_query.get("client"):
+            client = request_query.get("client")
+            if client == "exotel_practo":
+                digits = request_query.get("digits")
+                if digits is None:
+                    digits = ""
+                else:
+                    digits = digits.replace('"', "").strip()
+                call_from = call_from + digits
+                language = request_query.get("language")
 
-    url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound"
-    url = (
-        url + f"?client={client}&language={language}"
-        if client and client == "exotel_practo"
-        else url
-    )
-    
-    async with aiohttp.ClientSession() as session:
-        async with session.post(
-            url,
-            json={"from_number": call_from, "to_number": call_to, "call_sid": call_sid},
-        ) as response:
-            try:
-                response.raise_for_status()
-                call_details = await response.json()
-                logger.info(
-                    "Ringing callback Response status: {}, Response body: {}",
-                    response.status,
-                    call_details,
-                    call_id=call_sid,
-                )
-            except aiohttp.ClientResponseError as cre:
-                if 400 <= cre.status < 500:
-                    # Return Plivo Hangup XML
-                    with open("templates/plivo-hangup.xml") as f:
-                        hangup_xml = f.read()
-                    logger.warning(
-                        f"Returning Plivo Hangup XML due to 4xx from backend: {cre.status}",
+        url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound"
+        url = (
+            url + f"?client={client}&language={language}"
+            if client and client == "exotel_practo"
+            else url
+        )
+
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                url,
+                json={"from_number": call_from, "to_number": call_to, "call_sid": call_sid},
+            ) as response:
+                try:
+                    response.raise_for_status()
+                    call_details = await response.json()
+                    logger.info(
+                        "Ringing callback Response status: {}, Response body: {}",
+                        response.status,
+                        call_details,
                         call_id=call_sid,
                     )
-                    return HTMLResponse(hangup_xml, media_type="application/xml")
-                else:
-                    raise
+                except aiohttp.ClientResponseError as cre:
+                    if 400 <= cre.status < 500:
+                        # Return Plivo Hangup XML
+                        with open("templates/plivo-hangup.xml") as f:
+                            hangup_xml = f.read()
+                        logger.warning(
+                            f"Returning Exotel Hangup XML due to 4xx from backend: {cre.status}",
+                            call_id=call_sid,
+                        )
+                        return HTMLResponse(hangup_xml, media_type="application/xml")
+                    else:
+                        raise
 
-        call_config_validator(call_details.get("call_config"))
-        max_call_length = call_details.get("call_config").get("max_call_length", 240)
-        encoded_call_sid = urllib.parse.quote(call_sid)
+            call_config_validator(call_details.get("call_config"))
+            max_call_length = call_details.get("call_config").get("max_call_length", 240)
+            encoded_call_sid = urllib.parse.quote(call_sid)
 
-        # Using call_sid instead of call_id because the hangup url doesn't send call_id
-        await set_call_config(call_sid, call_details.get("call_config"))
+            # Using call_sid instead of call_id because the hangup url doesn't send call_id
+            await set_call_config(call_sid, call_details.get("call_config"))
 
-        # Add /pc prefix to the WebSocket URL path
-        # Construct the WebSocket URL with the new prefix
-        wss_ngrok_url = f"{ngrok_url}/pc/v1/exotel/ws"
-        wss_ngrok_url = wss_ngrok_url.replace("https:", "wss:")
-        if not max_call_length:
-            # Note this case would arise only if the user passes 0 in the  max_call_length in the call_config.
-            max_call_length = 240
+            # Add /pc prefix to the WebSocket URL path
+            # Construct the WebSocket URL with the new prefix
+            wss_ngrok_url = f"{ngrok_url}/pc/v1/exotel/ws"
+            wss_ngrok_url = wss_ngrok_url.replace("https:", "wss:")
 
-        wss_ngrok_url += f"?{encoded_call_sid}"
+            wss_ngrok_url += f"?{encoded_call_sid}"
 
-        logger.info(f"Encoded wss_ngrok_url: {wss_ngrok_url}", call_id=call_sid)
+            logger.info(f"Encoded wss_ngrok_url: {wss_ngrok_url}", call_id=call_sid)
 
-        # Get record setting from call_config
-        # record_locally = call_details.get("call_config", {}).get("record", False)
+            # Get record setting from call_config
+            # record_locally = call_details.get("call_config", {}).get("record", False)
 
-        # If recording locally, disable Plivo's recording
-        # record_session = "false" if record_locally else "true"
+            # If recording locally, disable Plivo's recording
+            # record_session = "false" if record_locally else "true"
 
-        # get_call_config_url.format(callback_call_id)
-        return {"url": wss_ngrok_url}
+            # get_call_config_url.format(callback_call_id)
+            return {"url": wss_ngrok_url}
+    except Exception as e:
+        traceback_str = traceback.format_exc()
+        logger.exception(f"Error in exotel_inbound_call: {e} \n with traceback: {traceback_str}")
+        raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
 @router.post("/exotel/callback")
