@@ -955,7 +955,6 @@ async def exotel_websocket_endpoint(
         #     print(f"{key}: {value}")
         # if callback_call_id:
         #     websocket_connections[callback_call_id] = websocket
-
         # Wait for the initial connection message
         connected_event = await websocket.receive_json()
         if connected_event.get("event") != "connected":
@@ -1000,27 +999,87 @@ async def exotel_websocket_endpoint(
         websocket_connections.pop(callback_call_id, None)
 
 
-# TODO: We have optimised. So delete this. Call now directly has the websocket connection.
-# @app.get("/pc/exotel/start_call") # Added /pc prefix if this were to be used
-# async def start_exotel_call( # Renamed function
-#     request: Request,
-#     update_call_status_url: str = Query(None),
-#     callback_call_id: str = Query(None, alias="CustomField"),
-# ):
-#     # Request body: /pc/exotel/start_call?CallSid=5979a54734e3bf7505cb8e41b96e1917&CallFrom=09494865411&CallTo=08047113155&Direction=outbound-dial&Created=Tue%2C+07+Jan+2025+15%3A51%3A06&DialWhomNumber=&HangupLatencyStartTimeExocc=&HangupLatencyStartTime=&From=09494865411&To=09513886363&CustomField=7e9095cd-b91d-4df0-945b-6b851-ss69-ex1&CurrentTime=2025-01-07+15%3A51%3A06
-#     wss_ngrok_url = ngrok_url.replace("https:", "wss:") + "/pc/exotel/ws" # Added /pc prefix
+@router.get("/exotel/inbound")
+async def exotel_inbound_call(request: Request):
+    request_query = request.query_params
+    call_sid = request_query.get("CallSid")
+    call_from = request_query.get("CallFrom")
+    call_to = request_query.get("CallTo")
 
-#     if callback_call_id:
-#         encoded_call_id = urllib.parse.quote(callback_call_id)
-#         wss_ngrok_url += f"?callback_call_id={encoded_call_id}"
-#     print(f"encoded wss_ngrok_url: {wss_ngrok_url}")
+    if request_query.get("client"):
+        client = request_query.get("client")
+        if client == "exotel_practo":
+            digits = request_query.get("digits")
+            if digits is None:
+                digits = ""
+            else:
+                digits = digits.replace('"', "").strip()
+            call_from = call_from + digits
+            language = request_query.get("language")
 
-#     response_data = {"url": wss_ngrok_url}
+    url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound"
+    url = (
+        url + f"?client={client}&language={language}"
+        if client and client == "exotel_practo"
+        else url
+    )
+    
+    async with aiohttp.ClientSession() as session:
+        async with session.post(
+            url,
+            json={"from_number": call_from, "to_number": call_to, "call_sid": call_sid},
+        ) as response:
+            try:
+                response.raise_for_status()
+                call_details = await response.json()
+                logger.info(
+                    "Ringing callback Response status: {}, Response body: {}",
+                    response.status,
+                    call_details,
+                    call_id=call_sid,
+                )
+            except aiohttp.ClientResponseError as cre:
+                if 400 <= cre.status < 500:
+                    # Return Plivo Hangup XML
+                    with open("templates/plivo-hangup.xml") as f:
+                        hangup_xml = f.read()
+                    logger.warning(
+                        f"Returning Plivo Hangup XML due to 4xx from backend: {cre.status}",
+                        call_id=call_sid,
+                    )
+                    return HTMLResponse(hangup_xml, media_type="application/xml")
+                else:
+                    raise
 
-#     return JSONResponse(content=response_data)
+        call_config_validator(call_details.get("call_config"))
+        max_call_length = call_details.get("call_config").get("max_call_length", 240)
+        encoded_call_sid = urllib.parse.quote(call_sid)
+
+        # Using call_sid instead of call_id because the hangup url doesn't send call_id
+        await set_call_config(call_sid, call_details.get("call_config"))
+
+        # Add /pc prefix to the WebSocket URL path
+        # Construct the WebSocket URL with the new prefix
+        wss_ngrok_url = f"{ngrok_url}/pc/v1/exotel/ws"
+        wss_ngrok_url = wss_ngrok_url.replace("https:", "wss:")
+        if not max_call_length:
+            # Note this case would arise only if the user passes 0 in the  max_call_length in the call_config.
+            max_call_length = 240
+
+        wss_ngrok_url += f"?{encoded_call_sid}"
+
+        logger.info(f"Encoded wss_ngrok_url: {wss_ngrok_url}", call_id=call_sid)
+
+        # Get record setting from call_config
+        # record_locally = call_details.get("call_config", {}).get("record", False)
+
+        # If recording locally, disable Plivo's recording
+        # record_session = "false" if record_locally else "true"
+
+        # get_call_config_url.format(callback_call_id)
+        return {"url": wss_ngrok_url}
 
 
-# TODO: Handle this properly.
 @router.post("/exotel/callback")
 async def exotel_hangup_callback(
     request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
@@ -1090,9 +1149,7 @@ async def exotel_hangup_callback(
 
 @router.post("/cache_test_mp3")
 async def put_file_on_redis_api():
-    """
-    API to cache test_cache.mp3 in Redis using put_file_on_redis.
-    """
+    """API to cache test_cache.mp3 in Redis using put_file_on_redis."""
     global redis_client
     mp3_path = os.path.join(os.path.dirname(__file__), "utils", "test_cache_new.mp3")
     text = "Hello! bro, wassup."
@@ -1107,9 +1164,7 @@ async def put_file_on_redis_api():
 
 @router.get("/get_tts_file")
 async def get_tts_file_api(text: str = Query(...)):
-    """
-    API endpoint to retrieve a cached TTS file from Redis and save it locally.
-    """
+    """API endpoint to retrieve a cached TTS file from Redis and save it locally."""
     print("text", text)
     global redis_client
     if not redis_client:

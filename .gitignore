@@ -46,7 +46,7 @@ examples/**/*.key
 examples/**/*.mobileprovision
 examples/**/*.orig.*
 examples/**/web-build/
-
+examples/**/.env.*
 # macOS
 .DS_Store
 
