@@ -1056,9 +1056,7 @@ async def exotel_inbound_call(request: Request):
                         raise
 
             call_config_validator(call_details.get("call_config"))
-            max_call_length = call_details.get("call_config").get("max_call_length", 240)
             encoded_call_sid = urllib.parse.quote(call_sid)
-
             # Using call_sid instead of call_id because the hangup url doesn't send call_id
             await set_call_config(call_sid, call_details.get("call_config"))
 
@@ -1086,6 +1084,7 @@ async def exotel_inbound_call(request: Request):
 
 
 @router.post("/exotel/callback")
+@router.get("/exotel/callback")
 async def exotel_hangup_callback(
     request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
 ):
@@ -1097,6 +1096,7 @@ async def exotel_hangup_callback(
     """
     # add any post call hangup processing
     request_form = await request.form()
+    request_query = request.query_params
     logger.info(f"Exotel callback request body for call_id: {callback_call_id} is {request_form}")
     logger.info(
         f"Query params: {request.query_params} \n {update_call_status_url} \n {callback_call_id}"
@@ -1137,6 +1137,36 @@ async def exotel_hangup_callback(
                     logger.info(
                         f"Hangup callback Response status: {response.status}, Response body {res_message} for {callback_call_id}"
                     )
+
+        elif request.query_params.get("Direction") == "incoming":
+            url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound/status"
+
+            call_status = request_query.get("Stream[Status]")
+            call_sid = request_query.get("CallSid")
+            async with aiohttp.ClientSession() as session:
+                async with session.patch(
+                    url,
+                    json={
+                        "call_sid": call_sid,
+                        "status": call_status,
+                        "call_provider": "exotel",
+                    },
+                ) as response:
+                    logger.info(
+                        "Got response for exotel_hangup_callback to backend",
+                        call_id=call_sid,
+                    )
+                    if response.status == 200:
+                        response_json = await response.json()
+                        res_message = response_json.get("message", "no message found")
+                    else:
+                        response_text = await response.text()
+                        res_message = f"{response_text}"
+                    res_message = res_message.replace("{", "").replace("}", "")
+                    logger.info(
+                        f"Hangup callback Response status: {response.status}, Response body {res_message} for {callback_call_id}"
+                    )
+
     except Exception as e:
         logger.exception(f"Error in hangup callback {callback_call_id}: {e}")
     try:
