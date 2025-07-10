@@ -5,6 +5,7 @@
 #
 
 import asyncio
+import traceback
 from dataclasses import dataclass
 from enum import Enum
 from typing import Awaitable, Callable, Coroutine, List, Optional, Sequence
@@ -408,6 +409,9 @@ class FrameProcessor(BaseObject):
                 await self._prev.queue_frame(frame, direction)
         except Exception as e:
             self.logger.exception(f"Uncaught exception in {self}: {e}")
+            # TODO: Remove this and the import traceback
+            print(f"Issue with {frame.name} -> {direction}: {frame}")
+            traceback.print_exc()
             await self.push_error(ErrorFrame(str(e)))
 
     def _check_started(self, frame: Frame):
