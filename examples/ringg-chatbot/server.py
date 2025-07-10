@@ -1001,6 +1001,12 @@ async def exotel_websocket_endpoint(
 
 @router.get("/exotel/inbound")
 async def exotel_inbound_call(request: Request):
+    # example get request from exotel
+    """ "GET /exotel/inbound?client=exotel_practo&language=hi-IN&CallSid=4da7816ddc3ce46766600c37b576197a&
+    CallFrom=07905057363&CallTo=08047359269&Direction=incoming&Created=Thu%2C+10+Jul+2025+17%3A23%3A17&
+    DialWhomNumber=&HangupLatencyStartTimeExocc=&HangupLatencyStartTime=&digits=%22%22&From=07905057363&
+    To=08047359269&CurrentTime=2025-07-10+17%3A23%3A23 HTTP/1.1"
+    """
     try:
         request_query = request.query_params
         call_sid = request_query.get("CallSid")
@@ -1041,14 +1047,11 @@ async def exotel_inbound_call(request: Request):
                     )
                 except aiohttp.ClientResponseError as cre:
                     if 400 <= cre.status < 500:
-                        # Return Plivo Hangup XML
-                        with open("templates/plivo-hangup.xml") as f:
-                            hangup_xml = f.read()
                         logger.warning(
                             f"Returning Exotel Hangup XML due to 4xx from backend: {cre.status}",
                             call_id=call_sid,
                         )
-                        return HTMLResponse(hangup_xml, media_type="application/xml")
+                        return None
                     else:
                         raise
 
