@@ -1,6 +1,0 @@
-releaseTrack: canary
-replicaCount: 2
-
-env:
-  - name: LOGGER_NAME
-    value: "pipecat-canary"
