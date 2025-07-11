@@ -103,18 +103,40 @@ jobs:
       env:
         SECRETS_JSON: ${{ env.SECRETS_JSON }}
 
-    - name: Deploy to GKE using Helm
-      run: |
-        if [ "${{ github.ref }}" == "refs/heads/dv-main" ]; then
-          VALUES_FILE="values-prod.yaml"
-          echo "Using production values: $VALUES_FILE"
-        else
-          VALUES_FILE="values-stage.yaml"
-          echo "Using staging values: $VALUES_FILE"
-        fi
+    # Old code
+    # - name: Deploy to GKE using Helm
+    #   run: |
+    #     if [ "${{ github.ref }}" == "refs/heads/dv-main" ]; then
+    #       VALUES_FILE="values-prod.yaml"
+    #       echo "Using production values: $VALUES_FILE"
+    #     else
+    #       VALUES_FILE="values-stage.yaml"
+    #       echo "Using staging values: $VALUES_FILE"
+    #     fi
 
-        helm upgrade --install ${{ env.HELM_RELEASE_NAME }} ./k8s/dv-pipecat \
-            --set image.repository=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME \
-            --set image.tag=$GITHUB_SHA \
-            --namespace default \
-            -f ./k8s/dv-pipecat/$VALUES_FILE
+    #     helm upgrade --install ${{ env.HELM_RELEASE_NAME }} ./k8s/dv-pipecat \
+    #         --set image.repository=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME \
+    #         --set image.tag=$GITHUB_SHA \
+    #         --namespace default \
+    #         -f ./k8s/dv-pipecat/$VALUES_FILE
+    # ---------- DEPLOY ----------
+    # 1) Deploy stage
+    - name: Deploy stage service
+      if: github.ref == 'refs/heads/dv-stage'
+      run: |
+        helm upgrade --install $HELM_RELEASE_NAME ./k8s/dv-pipecat \
+          -f ./k8s/dv-pipecat/values-stage.yaml \
+          --set image.repository=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME \
+          --set image.tag=$GITHUB_SHA \
+          --namespace default
+
+    # 2) **ONLY** when branch is dv-main: deploy/update the CANARY release
+    - name: Deploy canary service
+      if: github.ref == 'refs/heads/dv-main'
+      run: |
+        helm upgrade --install ${HELM_RELEASE_NAME}-canary ./k8s/dv-pipecat \
+          -f ./k8s/dv-pipecat/values-prod.yaml \
+          -f ./k8s/dv-pipecat/values-canary.yaml \
+          --set image.repository=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME \
+          --set image.tag=$GITHUB_SHA \
+          --namespace default
