@@ -3,6 +3,7 @@
 # Declare variables to be passed into your templates.
 
 replicaCount: 1
+releaseTrack: stable
 
 image:
   repository: asia-south1-docker.pkg.dev/PROJECT_ID/REPOSITORY/dv-pipecat # Placeholder, will be set by GitHub Action
@@ -91,10 +92,10 @@ affinity: {}
 terminationGracePeriodSeconds: 270 # 4.5 minutes
 
 # Environment variables are loaded via envFrom below, plus any non-secret vars defined here.
-env: []
+env:
 # Example non-secret env var:
-# - name: LOG_LEVEL
-#   value: "INFO"
+  - name: LOGGER_NAME
+    value: "pipecat"
 
 # Load environment variables from secrets
 envFrom:
