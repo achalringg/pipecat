@@ -23,6 +23,7 @@ GRAFANA_HOST = os.getenv("GRAFANA_HOST", "").strip()
 
 # Get environment from system variables with default
 ENVIRONMENT = os.getenv("ENVIRONMENT", "prod").strip()
+LOGGER_NAME = os.getenv("LOGGER_NAME", "pipecat").strip()
 
 # Remove default handler
 try:
@@ -75,7 +76,7 @@ def formatter(record: Dict[str, Any]) -> str:
 
     call_id = record["extra"].get("call_id", "unknown")
     record["extra"]["tags"] = {
-        "application": "pipecat",
+        "application": LOGGER_NAME,
         "call_id": call_id,
         "level": record["level"].name.lower(),
     }
@@ -113,7 +114,7 @@ elif GRAFANA_HOST:
     LOKI_URL = f"http://{GRAFANA_HOST}:3100/loki/api/v1/push"
 
     # Static labels
-    static_labels = {"application": "pipecat", "environment": ENVIRONMENT}
+    static_labels = {"application": LOGGER_NAME, "environment": ENVIRONMENT}
 
     class CustomLoguruFormatter(LoguruFormatter):
         def format(self, record):
