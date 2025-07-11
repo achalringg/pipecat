@@ -13,6 +13,7 @@ import redis.asyncio as redis  # Added for Redis client type hinting
 from fastapi import HTTPException
 from loguru import logger
 from num_to_words import num_to_word as num2words
+from num_to_words.utils.constants import SUPPORTED_LANGUAGES as NUM2WORDS_SUPPORTED_LANGUAGES
 from pydub import AudioSegment
 
 from pipecat.audio.resamplers.soxr_resampler import SOXRAudioResampler
@@ -261,6 +262,8 @@ def my_num2words(n, lang):
 def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
     # Extract base language code (first 2 letters)
     lang = lang_code[0:2]
+    if lang not in NUM2WORDS_SUPPORTED_LANGUAGES:
+        return text
     # Only override with Hindi detection if explicitly using Hindi/English locale
     if lang in ["hi", "en"]:
         lang = "hi" if is_hindi(text) else "en"
@@ -580,3 +583,11 @@ async def get_tts_file_from_redis(redis_client: redis.Redis, text: str, output_d
     else:
         print(f"No data found in Redis for key: {key}")
         return None
+
+
+# print(format_tts_text("Hello, how are you?"))
+# print(format_tts_text("Hello, how are you? 2026"))
+# print(format_tts_text("Hello, how are you? 2026", "hi"))
+# print(format_tts_text("Hello, how are you? 2026", "en"))
+# print(format_tts_text("Hello, how are you? 2026", "te-IN"))
+# print(format_tts_text('إذا في أي أسئلة أو مواضيع حابب تعرف عنها بخصوص "ConVox CCS 4.0."', "ar-AE"))
