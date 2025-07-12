@@ -8,6 +8,7 @@
 import asyncio
 import io
 import time
+import traceback
 import typing
 import wave
 from typing import Awaitable, Callable, Optional
@@ -57,15 +58,23 @@ class FastAPIWebsocketCallbacks(BaseModel):
 
 
 class FastAPIWebsocketClient:
-    def __init__(self, websocket: WebSocket, is_binary: bool, callbacks: FastAPIWebsocketCallbacks):
+    def __init__(
+        self,
+        websocket: WebSocket,
+        is_binary: bool,
+        callbacks: FastAPIWebsocketCallbacks,
+    ):
         self._websocket = websocket
         self._closing = False
         self._is_binary = is_binary
         self._callbacks = callbacks
         self._leave_counter = 0
+        self._conversation_id = None
 
     async def setup(self, _: StartFrame):
         self._leave_counter += 1
+        if _.metadata and "call_id" in _.metadata:
+            self._conversation_id = _.metadata["call_id"]
 
     def receive(self) -> typing.AsyncIterator[bytes | str]:
         return self._websocket.iter_bytes() if self._is_binary else self._websocket.iter_text()
@@ -79,12 +88,18 @@ class FastAPIWebsocketClient:
                     await self._websocket.send_text(data)
         except Exception as e:
             logger.error(
-                f"{self} exception sending data: {e.__class__.__name__} ({e}), application_state: {self._websocket.application_state}"
+                f"{self} exception sending data: {e.__class__.__name__} ({e}), application_state: {self._websocket.application_state}",
+                call_id=self._conversation_id,
             )
+            # TODO: Remove print statement
+            print("Exception sending data")
+            traceback.print_exc()
             # For some reason the websocket is disconnected, and we are not able to send data
             # So let's properly handle it and disconnect the transport
             if self._websocket.application_state == WebSocketState.DISCONNECTED:
-                logger.warning("Closing already disconnected websocket!")
+                logger.warning(
+                    "Closing already disconnected websocket!", call_id=self._conversation_id
+                )
                 self._closing = True
                 await self.trigger_client_disconnected()
 
