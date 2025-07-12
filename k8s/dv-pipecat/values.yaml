@@ -38,6 +38,7 @@ securityContext: {}
   # runAsUser: 1000
 
 service:
+  create: true #Set false for canary
   type: ClusterIP
   port: 80
   targetPort: 8765 # Default port the application listens on

@@ -4,3 +4,6 @@ replicaCount: 2
 env:
   - name: LOGGER_NAME
     value: "pipecat-canary"
+
+service:
+  create: false # So that canary will not create new service

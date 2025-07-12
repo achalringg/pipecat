@@ -44,7 +44,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
 {{/*
-Selector labels
+Selector labels. .Release.Name uses the helm deployment name like dv-pipecat-canary
 */}}
 {{- define "dv-pipecat.selectorLabels" -}}
 app.kubernetes.io/name: {{ include "dv-pipecat.name" . }}
