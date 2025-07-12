@@ -63,17 +63,18 @@ class FastAPIWebsocketClient:
         websocket: WebSocket,
         is_binary: bool,
         callbacks: FastAPIWebsocketCallbacks,
-        conversation_id: Optional[str] = None,
     ):
         self._websocket = websocket
         self._closing = False
         self._is_binary = is_binary
         self._callbacks = callbacks
         self._leave_counter = 0
-        self._conversation_id = conversation_id
+        self._conversation_id = None
 
     async def setup(self, _: StartFrame):
         self._leave_counter += 1
+        if _.metadata and "call_id" in _.metadata:
+            self._conversation_id = _.metadata["call_id"]
 
     def receive(self) -> typing.AsyncIterator[bytes | str]:
         return self._websocket.iter_bytes() if self._is_binary else self._websocket.iter_text()
@@ -359,9 +360,7 @@ class FastAPIWebsocketTransport(BaseTransport):
         is_binary = False
         if self._params.serializer:
             is_binary = self._params.serializer.type == FrameSerializerType.BINARY
-        self._client = FastAPIWebsocketClient(
-            websocket, is_binary, self._callbacks, conversation_id=self.name
-        )
+        self._client = FastAPIWebsocketClient(websocket, is_binary, self._callbacks)
 
         self._input = FastAPIWebsocketInputTransport(
             self, self._client, self._params, name=self._input_name
