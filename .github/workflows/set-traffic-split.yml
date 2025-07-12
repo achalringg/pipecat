@@ -17,6 +17,9 @@ env:
 jobs:
   patch-split:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Required for Workload Identity Federation
     steps:
     - uses: google-github-actions/auth@v2
       with:
