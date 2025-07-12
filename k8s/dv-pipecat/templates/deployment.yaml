@@ -56,7 +56,7 @@ spec:
           # Load environment variables from the secret defined in values.yaml
           envFrom:
           - secretRef:
-              name: {{ include "dv-pipecat.fullname" . }}-app-secrets # Define envFrom directly
+              name: dv-pipecat-app-secrets # Same secrets for canary too
           # Define any additional non-secret env vars if needed
           env:
             {{- toYaml .Values.env | nindent 12 }} # Keep using toYaml for the simpler env list
@@ -96,7 +96,7 @@ spec:
         # Volume definition for GCP credentials secret
         - name: secret-volume-gcp-creds
           secret:
-            secretName: {{ include "dv-pipecat.fullname" . }}-gcp-creds # This will now render correctly
+            secretName: dv-pipecat-gcp-creds # Same secrets for canary too
             optional: false # Ensure the secret must exist
         # Add any other volumes defined in values.yaml if needed, e.g.:
         # {{- with .Values.volumes }}

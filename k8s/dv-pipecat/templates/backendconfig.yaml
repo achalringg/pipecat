@@ -1,3 +1,4 @@
+{{- if .Values.service.create -}}
 apiVersion: cloud.google.com/v1
 kind: BackendConfig
 metadata:
@@ -20,3 +21,4 @@ spec:
     type: HTTP          # Type of health check
     requestPath: /pc/v1/healthcheck # The correct health check path
     port: {{ .Values.service.targetPort | default 80 }} # Port defined in your service/deployment (using targetPort)
+{{- end }}
