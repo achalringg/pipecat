@@ -238,6 +238,7 @@ async def run_bot(
     cleanup_lock = asyncio.Lock()
 
     transport = FastAPIWebsocketTransport(
+        name=str(callback_call_id or call_id),
         websocket=websocket_client,
         params=FastAPIWebsocketParams(
             audio_out_enabled=True,

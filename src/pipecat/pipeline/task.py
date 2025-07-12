@@ -271,7 +271,7 @@ class PipelineTask(BasePipelineTask):
 
         # This task maneger will handle all the asyncio tasks created by this
         # PipelineTask and its frame processors.
-        self._task_manager = task_manager or TaskManager()
+        self._task_manager = task_manager or TaskManager(conversation_id)
 
         # This queue receives frames coming from the pipeline upstream.
         self._up_queue = WatchdogQueue(self._task_manager)
