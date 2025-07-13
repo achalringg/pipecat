@@ -51,6 +51,10 @@ app.kubernetes.io/name: {{ include "dv-pipecat.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
+{{- define "dv-pipecat.selectorLabelsWithoutInstance" -}}
+app.kubernetes.io/name: {{ include "dv-pipecat.name" . }}
+{{- end }}
+
 {{/*
 Create the name of the service account to use
 */}}
