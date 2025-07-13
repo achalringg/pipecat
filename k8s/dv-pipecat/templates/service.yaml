@@ -15,5 +15,5 @@ spec:
       protocol: TCP
       name: http
   selector:
-    {{- include "dv-pipecat.selectorLabels" . | nindent 4 }}
+    {{- include "dv-pipecat.selectorLabelsWithoutInstance" . | nindent 4 }}
 {{- end }}
