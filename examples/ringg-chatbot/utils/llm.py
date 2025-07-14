@@ -14,6 +14,10 @@ def initialize_llm_service(llm_provider, llm_model, **kwargs):
         llm = GroqLLMService(
             api_key=api_config.GROQ_API_KEY,
             model=llm_model,
+            params=OpenAILLMService.InputParams(
+                extra={"reasoning_effort": "none"},
+                temperature=0.2,
+            ),
             # metrics=SentryMetrics(),
         )
     elif llm_provider == "google_vertexai":
