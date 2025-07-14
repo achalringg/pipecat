@@ -1012,24 +1012,14 @@ async def exotel_inbound_call(request: Request):
         call_sid = request_query.get("CallSid")
         call_from = request_query.get("CallFrom")
         call_to = request_query.get("CallTo")
-
-        if request_query.get("client"):
-            client = request_query.get("client")
-            if client == "exotel_practo":
-                digits = request_query.get("digits")
-                if digits is None:
-                    digits = ""
-                else:
-                    digits = digits.replace('"', "").strip()
-                call_from = call_from + digits
-                language = request_query.get("language")
+        client = request_query.get("client")
+        language = request_query.get("language")
+        digits = request_query.get("digits")
+        if digits is not None:
+            digits = digits.replace('"', "").strip()
 
         url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound"
-        url = (
-            url + f"?client={client}&language={language}"
-            if client and client == "exotel_practo"
-            else url
-        )
+        url = url + f"?client={client}&language={language}&digits={digits}"
 
         async with aiohttp.ClientSession() as session:
             async with session.post(
@@ -1106,6 +1096,7 @@ async def exotel_hangup_callback(
             url = update_call_status_url.format(callback_call_id)
             call_status = request_form.get("Status")
             call_sid = request_form.get("CallSid")
+
             # Delete call config using helper function
             await delete_call_config(callback_call_id)
             transcript = get_transcript_url(callback_call_id)
@@ -1140,9 +1131,12 @@ async def exotel_hangup_callback(
 
         elif request.query_params.get("Direction") == "incoming":
             url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound/status"
-
+            logger.info(f"Request query for exotel inbound: {dict(request_query)}")
             call_status = request_query.get("Stream[Status]")
+            recording_url = request_query.get("Stream[RecordingUrl]")
+            duration = request_query.get("Stream[Duration]")
             call_sid = request_query.get("CallSid")
+
             async with aiohttp.ClientSession() as session:
                 async with session.patch(
                     url,
@@ -1150,6 +1144,8 @@ async def exotel_hangup_callback(
                         "call_sid": call_sid,
                         "status": call_status,
                         "call_provider": "exotel",
+                        "recording_url": recording_url,
+                        "duration": duration,
                     },
                 ) as response:
                     logger.info(
