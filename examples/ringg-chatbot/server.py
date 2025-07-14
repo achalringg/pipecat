@@ -1012,24 +1012,14 @@ async def exotel_inbound_call(request: Request):
         call_sid = request_query.get("CallSid")
         call_from = request_query.get("CallFrom")
         call_to = request_query.get("CallTo")
-
-        if request_query.get("client"):
-            client = request_query.get("client")
-            if client == "exotel_practo":
-                digits = request_query.get("digits")
-                if digits is None:
-                    digits = ""
-                else:
-                    digits = digits.replace('"', "").strip()
-                call_from = call_from + digits
-                language = request_query.get("language")
+        client = request_query.get("client")
+        language = request_query.get("language")
+        digits = request_query.get("digits")
+        if digits is not None:
+            digits = digits.replace('"', "").strip()
 
         url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound"
-        url = (
-            url + f"?client={client}&language={language}"
-            if client and client == "exotel_practo"
-            else url
-        )
+        url = url + f"?client={client}&language={language}&digits={digits}"
 
         async with aiohttp.ClientSession() as session:
             async with session.post(
