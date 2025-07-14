@@ -1096,6 +1096,8 @@ async def exotel_hangup_callback(
             url = update_call_status_url.format(callback_call_id)
             call_status = request_form.get("Status")
             call_sid = request_form.get("CallSid")
+            recording_url = request_form.get("RecordingUrl")
+            
             # Delete call config using helper function
             await delete_call_config(callback_call_id)
             transcript = get_transcript_url(callback_call_id)
@@ -1111,6 +1113,7 @@ async def exotel_hangup_callback(
                         "call_provider": "exotel",
                         "call_provider_call_id": call_sid,
                         "transcript": transcript,
+                        "recording_url": recording_url,
                     },
                 ) as response:
                     logger.info(
