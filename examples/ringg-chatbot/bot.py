@@ -35,6 +35,7 @@ from utils.llm_functions.dtmf_output import dtmf_output_handler, dtmf_output_too
 from utils.llm_functions.end_call_handler import end_call_function
 from utils.llm_functions.generic_function import generic_function_handler
 from utils.llm_functions.query_kb import query_knowledge_base
+from utils.llm_functions.stay_on_line import stay_on_line_handler, stay_on_line_tool
 from utils.llm_functions.switch_language import switch_language_handler, switch_language_tool
 from utils.llm_functions.wait_for_dtmf import wait_for_dtmf_handler, wait_for_dtmf_tool
 from utils.pipeline import (
@@ -45,6 +46,7 @@ from utils.pipeline import (
     initialize_user_idle,
     initialize_voicemail_detector,
 )
+from utils.stay_on_line_processor import StayOnLineProcessor
 from utils.stt import initialize_stt_service
 from utils.tools import base_tools, rag_tool
 from utils.transcript import TranscriptHandler, save_audio_to_file
@@ -158,6 +160,7 @@ async def run_bot(
     record_locally = False
     use_tts_cache = False  # Default for TTS caching
     # Override defaults with call_config if provided
+    llm_temperature = 0.3
 
     function_call_monitor = list()
 
@@ -169,6 +172,7 @@ async def run_bot(
         llm_provider = call_config.get(
             "llm_provider", llm_provider
         )  # Getting llm_provider from config
+        llm_temperature = call_config.get("llm_temperature", llm_temperature)
         tts_provider = call_config.get("tts_provider", tts_provider)
         tts_voice = call_config.get("voice", tts_voice)
         intro_message = call_config.get("intro_message") or intro_message
@@ -255,8 +259,11 @@ async def run_bot(
     llm = initialize_llm_service(
         llm_provider=llm_provider,
         llm_model=llm_model,
+        temperature=llm_temperature,
         azure_deployment=call_config.get("azure_deployment") if call_config else None,
     )
+
+    stay_on_line_processor = None
 
     # In the run_bot function, before defining end_call_function
     task_references = []
@@ -294,6 +301,12 @@ async def run_bot(
     if "wait_for_dtmf" in prompt:
         tool_candidates.append((wait_for_dtmf_tool, wait_for_dtmf_tool["name"], "wait_for_dtmf"))
         dedup_names.add(wait_for_dtmf_tool["name"])
+
+    # Stay on line tool
+    if "stay_on_line" in prompt:
+        tool_candidates.append((stay_on_line_tool, stay_on_line_tool["name"], "stay_on_line"))
+        dedup_names.add(stay_on_line_tool["name"])
+        stay_on_line_processor = StayOnLineProcessor()
 
     # Custom tools from call_config
     if call_config and call_config.get("tools"):
@@ -426,6 +439,21 @@ async def run_bot(
             call_config.get("dtmf_input", {}).get("timeout", 5.0),
             bot_logger,
         ),
+        "stay_on_line": lambda fn,
+        tool_call_id,
+        args,
+        llm,
+        context,
+        result_callback: stay_on_line_handler(
+            fn,
+            tool_call_id,
+            args,
+            context,
+            result_callback,
+            function_call_monitor,
+            stay_on_line_processor,
+            bot_logger,
+        ),
     }
 
     # Final tool list and registration
@@ -542,6 +570,8 @@ async def run_bot(
         pipeline_steps,
     )
     initialize_filler_config(call_config, transport, tts_voice, language, pipeline_steps)
+    if stay_on_line_processor:
+        pipeline_steps.append(stay_on_line_processor)
     initialise_dtmf_input(call_config, pipeline_steps)
     user_idle = initialize_user_idle(
         idle_timeout_warning,

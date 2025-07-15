@@ -101,7 +101,11 @@ def initialize_tts_service(
                 )
 
         input_params = ElevenLabsTTSService.InputParams(
-            language=Language(language), speed=elevenlabs_speed
+            language=Language(language),
+            speed=elevenlabs_speed,
+            stability=kwargs.get("voice_config", {}).get("stability", None),
+            similarity_boost=kwargs.get("voice_config", {}).get("similarity_boost", None),
+            style=kwargs.get("voice_config", {}).get("style", None),
         )
         tts = ElevenLabsTTSService(
             api_key=kwargs.get("elevenlabs_api_key"),
@@ -119,7 +123,7 @@ def initialize_tts_service(
         if is_chirp_or_journey:
             voice = f"{str(language_to_google_tts_language(Language(language))).lower()}-{str(voice).lower()}"
             input_params = GoogleTTSService.InputParams(
-                language=Language(language), rate=google_speed
+                language=Language(language), rate=float(google_speed)
             )
             tts = GoogleTTSService(
                 credentials_path=kwargs.get("google_credentials_path"),
