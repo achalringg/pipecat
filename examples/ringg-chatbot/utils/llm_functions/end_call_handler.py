@@ -8,9 +8,11 @@ from fastapi import HTTPException
 from starlette.websockets import WebSocket, WebSocketState
 
 from pipecat.frames.frames import (
+    CancelFrame,
     TTSSpeakFrame,
 )
 from pipecat.pipeline.task import PipelineTask
+from pipecat.transports.network.fastapi_websocket import FastAPIWebsocketTransport
 
 from ..api_calls import update_webcall_status
 from ..generic_functions.cleanup import cleanup_connection
@@ -29,7 +31,7 @@ async def end_call(
     task_references,
     function_call_monitor,
     logger,
-    transport: Optional[Any] = None,
+    transport: Optional[FastAPIWebsocketTransport] = None,
     record_locally=False,
 ):
     try:
@@ -68,7 +70,10 @@ async def end_call(
                         return False
         elif provider == "exotel":
             if websocket.client_state != WebSocketState.DISCONNECTED:
-                await websocket.close()
+                # await task.cancel()
+                await transport.input().cancel(CancelFrame())
+                await transport.output().cancel(CancelFrame())
+                # await websocket.close()
                 # await cleanup_connection(
                 #     callback_call_id,
                 #     context_aggregator,
@@ -82,7 +87,9 @@ async def end_call(
             return True
         elif provider == "custom":
             if websocket.client_state != WebSocketState.DISCONNECTED:
-                await websocket.close()
+                # await task.cancel()
+                await transport.input().cancel(CancelFrame())
+                await transport.output().cancel(CancelFrame())
                 # await cleanup_connection(
                 #     callback_call_id,
                 #     context_aggregator,
@@ -140,7 +147,7 @@ async def end_call_function(
     final_message_done_event,
     function_call_monitor,
     logger,
-    transport: Optional[Any] = None,
+    transport: Optional[FastAPIWebsocketTransport] = None,
 ):
     logger.debug("End call function called")
     function_call_monitor.append("end_call_called")
@@ -160,7 +167,7 @@ async def end_call_function(
                 elapsed = (
                     asyncio.get_event_loop().time() - bot_speaking_frame_monitor.last_frame_time
                 )
-                if elapsed >= 1.5:
+                if elapsed >= 0.5:
                     break
             final_message_done_event.set()
         except asyncio.CancelledError:

@@ -335,7 +335,7 @@ async def run_bot(
             final_message_done_event,
             function_call_monitor,
             bot_logger,
-            None,
+            transport,
         ),
         "query_knowledge_base": lambda fn,
         tool_call_id,

@@ -23,7 +23,7 @@ from loguru import logger
 from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.status import HTTP_503_SERVICE_UNAVAILABLE  # Import status code
-from starlette.websockets import WebSocketDisconnect
+from starlette.websockets import WebSocketDisconnect, WebSocketState
 from twilio.rest import Client
 from utils.generic_functions.common import call_config_validator
 from utils.transcript import get_transcript_text, get_transcript_url
@@ -546,13 +546,13 @@ async def twilio_call_statu(request: Request):
             try:
                 if callback_call_id:
                     websocket = websocket_connections.get(callback_call_id)
-                    if websocket:
+                    if websocket and websocket.application_state != WebSocketState.DISCONNECTED:
                         await websocket.close()
                         logger.info(
                             f"WebSocket connection closed for callback_call_id: {callback_call_id}",
                             call_id=callback_call_id,
                         )
-                        del websocket_connections[callback_call_id]
+                        # del websocket_connections[callback_call_id]
             except Exception as e:
                 logger.warning("Websocket might be already closed", call_id=callback_call_id)
 
@@ -770,13 +770,13 @@ async def plivo_hangup_callback(
     try:
         if callback_call_id:
             websocket = websocket_connections.get(callback_call_id)
-            if websocket:
+            if websocket and websocket.application_state != WebSocketState.DISCONNECTED:
                 await websocket.close()
                 logger.info(
                     f"WebSocket connection closed for callback_call_id: {callback_call_id}",
                     call_id=callback_call_id,
                 )
-                del websocket_connections[callback_call_id]
+                # del websocket_connections[callback_call_id]
     except Exception as e:
         logger.warning("Websocket might be already closed", call_id=callback_call_id)
 
@@ -1168,7 +1168,7 @@ async def exotel_hangup_callback(
     try:
         if callback_call_id:
             websocket = websocket_connections.get(callback_call_id)
-            if websocket:
+            if websocket and websocket.application_state != WebSocketState.DISCONNECTED:
                 await websocket.close()
                 logger.info(f"WebSocket connection closed for callback_call_id: {callback_call_id}")
                 del websocket_connections[callback_call_id]
