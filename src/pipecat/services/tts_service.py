@@ -832,7 +832,7 @@ class AudioContextWordTTSService(WebsocketWordTTSService):
                 del self._contexts[context_id]
 
                 # Append some silence between sentences.
-                silence = b"\x00" * self.sample_rate
+                silence = b"\x00" * (self.sample_rate // 2)
                 frame = TTSAudioRawFrame(
                     audio=silence, sample_rate=self.sample_rate, num_channels=1
                 )

@@ -42,7 +42,8 @@ from pipecat.transports.base_transport import TransportParams
 from pipecat.utils.asyncio.watchdog_priority_queue import WatchdogPriorityQueue
 from pipecat.utils.time import nanoseconds_to_seconds
 
-BOT_VAD_STOP_SECS = 0.35
+# TODO: When we use GeminiMultimodalLiveLLMService, we need to change this to 0.35 but that creates issue for faster TTS.
+BOT_VAD_STOP_SECS = 0.30
 
 
 class BaseOutputTransport(FrameProcessor):
