@@ -417,6 +417,7 @@ async def make_call_via_twilio(request: Request):
                 "no-answer",
             ],
             status_callback_method="POST",
+            time_limit=max_call_length,
         )
 
         logger.info(
@@ -643,16 +644,16 @@ async def plivo_transfer_xml(target: str = Query(...)):
 async def websocket_endpoint(
     websocket: WebSocket,
     callback_call_id: str = Query(None),
-    telephony_source: str = Query(None),
 ):
     await websocket.accept()
     try:
         msg = await websocket.receive_json()
         stream_id = None
         call_id = None
-        print("here is the", callback_call_id, telephony_source)
+        telephony_provider = None
+        print("here is the", callback_call_id)
         if msg.get("event") == "connected":
-            print("i am here")
+            print("i am here in Twilio")
             # Twilio: consume the next 'start' event
             msg = await websocket.receive_json()
             if msg.get("event") != "start":
@@ -664,6 +665,7 @@ async def websocket_endpoint(
             custom = start.get("customParameters", {})
             print("here is the custom parameters", custom)
             callback_call_id = custom.get("callback_call_id")
+            telephony_provider = "twilio"
 
         elif msg.get("event") == "start":
             print("i am here in plivo")
@@ -671,6 +673,7 @@ async def websocket_endpoint(
             start = msg["start"]
             stream_id = start["streamId"]
             call_id = start["callId"]
+            telephony_provider = "plivo"
 
         websocket_connections[callback_call_id] = websocket
 
@@ -686,6 +689,7 @@ async def websocket_endpoint(
             raise ValueError("Call ID not found in connection data")
 
         call_config = await get_call_config(callback_call_id)
+        call_config["telephony_provider"] = telephony_provider
 
         # Run the bot with the established WebSocket connection and stream ID
         await run_bot(

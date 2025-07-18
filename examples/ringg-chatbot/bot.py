@@ -109,14 +109,18 @@ class TTSCompletionListener(FrameProcessor):
             self.waiting_for_final_tts = False  # Reset the flag
 
 
-def get_telephony_serialiser(provider, stream_id):
+def get_telephony_serialiser(provider, stream_id, call_id):
     if provider == "plivo":
         return PlivoFrameSerializer(
             stream_id=stream_id, params=PlivoFrameSerializer.InputParams(auto_hang_up=False)
         )
     elif provider == "twilio":
         return TwilioFrameSerializer(
-            stream_sid=stream_id, params=TwilioFrameSerializer.InputParams(auto_hang_up=False)
+            stream_sid=stream_id,
+            call_sid=call_id,
+            account_sid=api_config.TWILIO_ACCOUNT_SID,
+            auth_token=api_config.TWILIO_AUTH_TOKEN,
+            params=TwilioFrameSerializer.InputParams(auto_hang_up=True),
         )
     elif provider == "exotel":
         return ExotelFrameSerializer(stream_sid=stream_id)
@@ -249,7 +253,7 @@ async def run_bot(
             vad_enabled=True,
             vad_analyzer=SileroVADAnalyzer(),
             audio_in_passthrough=True,
-            serializer=get_telephony_serialiser(telephony_provider, stream_id),
+            serializer=get_telephony_serialiser(telephony_provider, stream_id, call_id),
             # audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
             # audio_in_filter=NoisereduceFilter(),
         ),
