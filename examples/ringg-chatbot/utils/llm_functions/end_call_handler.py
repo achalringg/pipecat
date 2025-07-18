@@ -12,6 +12,7 @@ from pipecat.frames.frames import (
     TTSSpeakFrame,
 )
 from pipecat.pipeline.task import PipelineTask
+from pipecat.processors.frame_processor import FrameDirection
 from pipecat.transports.network.fastapi_websocket import FastAPIWebsocketTransport
 
 from ..api_calls import update_webcall_status
@@ -84,6 +85,11 @@ async def end_call(
                 #     logger,
                 #     record_locally,
                 # )
+            return True
+        elif provider == "twilio":
+            if websocket.client_state != WebSocketState.DISCONNECTED:
+                await transport.input().cancel(CancelFrame())
+                await transport.output().process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
             return True
         elif provider == "custom":
             if websocket.client_state != WebSocketState.DISCONNECTED:
