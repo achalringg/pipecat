@@ -417,6 +417,7 @@ async def make_call_via_twilio(request: Request):
                 "no-answer",
             ],
             status_callback_method="POST",
+            time_limit=max_call_length,
         )
 
         logger.info(
