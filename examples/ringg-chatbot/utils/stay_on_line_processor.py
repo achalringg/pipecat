@@ -7,11 +7,13 @@ from pipecat.frames.frames import (
     CancelFrame,
     EndFrame,
     Frame,
+    LLMMessagesFrame,
     StartUserIdleProcessorFrame,
     StopUserIdleProcessorFrame,
     TranscriptionFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.services.openai.llm import OpenAILLMContext
 
 
 class StayOnLineProcessor(FrameProcessor):
@@ -20,12 +22,14 @@ class StayOnLineProcessor(FrameProcessor):
     The hold is released either after a timeout or when the user speaks again i.e, we get the TranscriptFrame.
     """
 
-    def __init__(self, **kwargs):
+    def __init__(self, llm_provider: str, **kwargs):
         super().__init__(**kwargs)
         self._on_hold = False
+        self._llm_provider = llm_provider
+        self._context = None
         self._hold_task: Optional[asyncio.Task] = None
 
-    async def start_hold(self, timeout: int = 60):
+    async def start_hold(self, timeout: int = 60, context: OpenAILLMContext = None):
         """Initiates the hold state, pausing the idle processor."""
         if self._on_hold and self._hold_task:
             await self.cancel_task(self._hold_task)
@@ -34,6 +38,7 @@ class StayOnLineProcessor(FrameProcessor):
         await self.push_frame(StopUserIdleProcessorFrame())
         self.logger.info(f"Hold state initiated for {timeout} seconds. UserIdleProcessor paused.")
         self._hold_task = self.create_task(self._timeout_handler(timeout))
+        self._context = context
 
     async def _end_hold(self):
         """Ends the hold state, resuming the idle processor."""
@@ -50,6 +55,15 @@ class StayOnLineProcessor(FrameProcessor):
         try:
             await asyncio.sleep(timeout)
             self.logger.info(f"Hold timeout of {timeout} seconds reached.")
+            if self._context:
+                role = "user" if self._llm_provider.startswith("google") else "system"
+                self._context.add_message(
+                    {
+                        "role": role,
+                        "content": f"The {timeout}s wait period just ended. ",
+                    }
+                )
+                await self.push_frame(LLMMessagesFrame(self._context.messages))
             await self._end_hold()
         except asyncio.CancelledError:
             self.logger.debug("Hold timeout task cancelled.")

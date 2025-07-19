@@ -12,21 +12,27 @@ from pipecat.processors.two_stage_user_idle_processor import (
 
 
 async def warning_callback(
-    idle_processor: TwoStageUserIdleProcessor, user_idle, context, function_call_monitor, logger
+    idle_processor: TwoStageUserIdleProcessor,
+    user_idle,
+    context,
+    function_call_monitor,
+    llm_provider: str,
+    logger,
 ):
     function_call_monitor.append("warning_callback_called")
     logger.debug("Idle warning: asking the user if they are present.")
     # await tts.say("I couldn't catch that. Are you still there?")
+    role = "user" if llm_provider.startswith("google") else "system"
     if idle_processor.last_speaker == "user":
         message = {
-            "role": "user",
-            "content": "Politely and briefly ask them to repeat as you couldn't hear. Eg: English: Sorry can you please reapeat?; Hindi: माफ़ कीजिए, क्या आप कृपया दुबारा बोल सकते हैं?",
+            "role": role,
+            "content": "Politely and briefly ask them to repeat as you couldn't hear based on the language of the conversation. Eg: English: Sorry can you please reapeat?",
         }
 
     else:
         message = {
-            "role": "user",
-            "content": "The user has been quiet. Politely and briefly ask if they're still there.",
+            "role": role,
+            "content": "The user has been quiet. Politely and briefly ask if they're still there based on the language of the conversation.",
         }
 
     # if llm_provider == "google":

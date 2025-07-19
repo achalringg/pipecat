@@ -310,7 +310,7 @@ async def run_bot(
     if "stay_on_line" in prompt:
         tool_candidates.append((stay_on_line_tool, stay_on_line_tool["name"], "stay_on_line"))
         dedup_names.add(stay_on_line_tool["name"])
-        stay_on_line_processor = StayOnLineProcessor()
+        stay_on_line_processor = StayOnLineProcessor(llm_provider=llm_provider)
 
     # Custom tools from call_config
     if call_config and call_config.get("tools"):
@@ -452,6 +452,7 @@ async def run_bot(
             fn,
             tool_call_id,
             args,
+            llm,
             context,
             result_callback,
             function_call_monitor,
@@ -597,7 +598,7 @@ async def run_bot(
             record_locally,
         ),
         lambda idle_proc: warning_callback(
-            idle_proc, user_idle, context, function_call_monitor, bot_logger
+            idle_proc, user_idle, context, function_call_monitor, llm_provider, bot_logger
         ),
     )
     pipeline_steps.extend(
