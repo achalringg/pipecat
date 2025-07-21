@@ -50,11 +50,11 @@ class DTMFAggregator(FrameProcessor):
         self._stopped_idle_processor = False
 
     async def _start_idle_processor(self):
-        await self.push_frame(StartUserIdleProcessorFrame())
+        await self.push_frame(StartUserIdleProcessorFrame(), FrameDirection.UPSTREAM)
         self._stopped_idle_processor = False
 
     async def _stop_idle_processor(self):
-        await self.push_frame(StopUserIdleProcessorFrame())
+        await self.push_frame(StopUserIdleProcessorFrame(), FrameDirection.UPSTREAM)
         self._stopped_idle_processor = True
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:

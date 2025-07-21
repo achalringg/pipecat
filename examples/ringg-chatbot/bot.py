@@ -195,8 +195,6 @@ async def run_bot(
         # Create audio processor if we're recording locally
         if record_locally:
             audio_buffer = AudioBufferProcessor(
-                sample_rate=8000,
-                num_channels=1,  # Mono
                 buffer_size=0,  # Only trigger at end of recording
             )
 
@@ -520,8 +518,33 @@ async def run_bot(
     context.stream_id = stream_id
     context_aggregator = llm.create_context_aggregator(context)
 
+    user_idle = initialize_user_idle(
+        idle_timeout_warning,
+        idle_timeout_end,
+        lambda idle_proc: end_callback(
+            idle_proc,
+            telephony_provider,
+            call_id,
+            stream_id,
+            websocket_client,
+            callback_call_id,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+            function_call_monitor,
+            bot_logger,
+            transport,
+            record_locally,
+        ),
+        lambda idle_proc: warning_callback(
+            idle_proc, user_idle, context, function_call_monitor, llm_provider, bot_logger
+        ),
+    )
+
     pipeline_steps = [
         transport.input(),  # Websocket input from client
+        user_idle,
     ]
 
     initialize_stt_mute_strategy(mute_during_intro, mute_while_bot_speaking, pipeline_steps)
@@ -578,33 +601,10 @@ async def run_bot(
     if stay_on_line_processor:
         pipeline_steps.append(stay_on_line_processor)
     initialise_dtmf_input(call_config, pipeline_steps)
-    user_idle = initialize_user_idle(
-        idle_timeout_warning,
-        idle_timeout_end,
-        lambda idle_proc: end_callback(
-            idle_proc,
-            telephony_provider,
-            call_id,
-            stream_id,
-            websocket_client,
-            callback_call_id,
-            context_aggregator,
-            transcript_handler,
-            task,
-            task_references,
-            function_call_monitor,
-            bot_logger,
-            transport,
-            record_locally,
-        ),
-        lambda idle_proc: warning_callback(
-            idle_proc, user_idle, context, function_call_monitor, llm_provider, bot_logger
-        ),
-    )
+
     pipeline_steps.extend(
         [
             transcript.user(),
-            user_idle,
             context_aggregator.user(),
             llm,  # LLM
             tts,  # Text-To-Speech

@@ -1,15 +1,14 @@
 from loguru import logger
 
 from pipecat.frames.frames import (
+    BotInterruptionFrame,
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
-    EmulateUserStartedSpeakingFrame,
-    EmulateUserStoppedSpeakingFrame,
     Frame,
     LLMMessagesAppendFrame,
+    StartInterruptionFrame,
     STTMuteFrame,
     TranscriptionFrame,
-    TTSSpeakFrame,
     VADParamsUpdateFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
@@ -29,6 +28,9 @@ class VoicemailDetector(FrameProcessor):
         # self.delivering_final_message = False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
+        if isinstance(frame, StartInterruptionFrame):
+            await self.push_frame(frame, direction)
+            return
         await super().process_frame(frame, direction)
         # Update mute status
         if isinstance(frame, STTMuteFrame):
@@ -60,18 +62,21 @@ class VoicemailDetector(FrameProcessor):
                         VADParamsUpdateFrame(self.vad_params_bot_silent), FrameDirection.UPSTREAM
                     )
                     await self.push_frame(STTMuteFrame(mute=False), FrameDirection.UPSTREAM)
+
                     self.voicemail_detected = True
                     await self.push_frame(
                         LLMMessagesAppendFrame(
                             messages=[
                                 {
                                     "role": "system",
-                                    "content": "The user could not hear any of the previous messages. So, first give a summary as to who are you and why did you call and then, call the end_call tool with a final message: 'thank you'.",
+                                    "content": "The user could not hear any of the previous messages. So, first give a summary of the message you wanted to say to user, then call the end_call tool with a final message: 'thank you'.",
                                 }
                             ]
                         ),
                         FrameDirection.DOWNSTREAM,
                     )
+                    # Interrupt the bot here as whatever it is saying wont be heard by user yet
+                    await self.push_frame(BotInterruptionFrame(), FrameDirection.UPSTREAM)
             else:
                 await self.push_frame(frame, direction)
 
