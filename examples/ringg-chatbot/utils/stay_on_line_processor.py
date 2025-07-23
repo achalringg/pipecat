@@ -35,7 +35,7 @@ class StayOnLineProcessor(FrameProcessor):
             await self.cancel_task(self._hold_task)
 
         self._on_hold = True
-        await self.push_frame(StopUserIdleProcessorFrame())
+        await self.push_frame(StopUserIdleProcessorFrame(), FrameDirection.UPSTREAM)
         self.logger.info(f"Hold state initiated for {timeout} seconds. UserIdleProcessor paused.")
         self._hold_task = self.create_task(self._timeout_handler(timeout))
         self._context = context
@@ -47,7 +47,7 @@ class StayOnLineProcessor(FrameProcessor):
 
         self.logger.info("Hold state ended. Resuming UserIdleProcessor.")
         self._on_hold = False
-        await self.push_frame(StartUserIdleProcessorFrame())
+        await self.push_frame(StartUserIdleProcessorFrame(), FrameDirection.UPSTREAM)
         await self._cleanup()
 
     async def _timeout_handler(self, timeout: int):
