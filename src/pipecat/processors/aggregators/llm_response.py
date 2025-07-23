@@ -290,6 +290,9 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         self._context.add_message({"role": self.role, "content": aggregation})
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
+        if isinstance(frame, StartInterruptionFrame):
+            self.logger.debug("Received StartInterruptionFrame")
+
         await super().process_frame(frame, direction)
 
         if isinstance(frame, StartFrame):
@@ -343,7 +346,9 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         await self.reset()
         await self.handle_aggregation(aggregation)
         frame = OpenAILLMContextFrame(self._context)
+        self.logger.debug("Pushing aggregation frame:")
         await self.push_frame(frame)
+        self.logger.debug("Pushed aggregation frame:")
         self._last_aggregation_push_time = time.time()
 
     async def push_aggregation(self, trigger_interruption: bool = False):
@@ -368,6 +373,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
                         "Triggering interruption - pushing BotInterruptionFrame and aggregation"
                     )
                     await self.push_frame(BotInterruptionFrame(), FrameDirection.UPSTREAM)
+                    self.logger.debug("Pushed BotInterruptionFrame")
                 # No interruption config - normal behavior (always push aggregation)
                 await self._process_aggregation()
         # Handles the case where both the user and the bot are not speaking,
