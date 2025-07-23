@@ -1,3 +1,4 @@
+# IMPORTANT: Import patch_imports first to handle missing dependencies
 import asyncio
 import json
 import os
@@ -1180,6 +1181,331 @@ async def exotel_hangup_callback(
         logger.warning("Websocket might be already closed", call_id=callback_call_id)
 
     return PlainTextResponse("", status_code=200)
+
+
+@router.post("/convox/call", dependencies=[Depends(verify_x_api_key_header)])
+async def make_convox_call(request: Request):
+    """Initiate a ConVox call."""
+    try:
+        call_details = await request.json()
+        print(f"ConVox make_call request body: {call_details}")
+        callback_call_id = call_details.get("call_id")
+
+        # Validate call configuration
+        call_config_validator(call_details.get("call_config"))
+
+        # ConVox API configuration
+        convox_api_url = api_config.CONVOX_API_URL
+        convox_api_key = api_config.CONVOX_API_KEY
+
+        # Prepare ConVox call request
+        max_call_length = call_details.get("call_config").get("max_call_length", 240)
+        encoded_call_id = urllib.parse.quote(callback_call_id)
+
+        update_call_status_url = call_details.get("update_call_status_url")
+
+        # Set call config in Redis
+        await set_call_config(callback_call_id, call_details.get("call_config"))
+
+        # Prepare ConVox WebSocket URL
+        wss_ngrok_url = ngrok_url.replace("https:", "wss:") + "/pc/v1/convox/ws"
+        wss_ngrok_url += f"?callback_call_id={encoded_call_id}"
+
+        # ConVox API call payload
+        convox_payload = {
+            "from": call_details.get("from"),
+            "to": call_details.get("recipient_phone_number"),
+            "webhook_url": wss_ngrok_url,
+            "max_duration": max_call_length,
+            "callback_url": f"{ngrok_url}/pc/v1/convox/callback?callback_call_id={encoded_call_id}",
+        }
+
+        # Add status callback URL if provided
+        if update_call_status_url:
+            encoded_update_call_status_url = urllib.parse.quote(update_call_status_url)
+            convox_payload["status_callback"] = (
+                f"{ngrok_url}/pc/v1/convox/status?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
+            )
+
+        # Make ConVox API call
+        headers = {"Authorization": f"Bearer {convox_api_key}", "Content-Type": "application/json"}
+
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                convox_api_url, json=convox_payload, headers=headers
+            ) as response:
+                if response.status == 200:
+                    response_data = await response.json()
+                    call_sid = response_data.get("call_id")
+                    logger.info(
+                        f"ConVox call initiated successfully. Call ID: {call_sid}",
+                        call_id=callback_call_id,
+                    )
+                    return {"status": "success", "call_id": call_sid}
+                else:
+                    error_message = await response.text()
+                    logger.error(
+                        f"Error initiating ConVox call: {error_message}", call_id=callback_call_id
+                    )
+                    raise HTTPException(status_code=response.status, detail=error_message)
+
+    except HTTPException as e:
+        logger.error(f"HTTPException in make_convox_call: {e}", call_id=callback_call_id)
+        raise e
+    except Exception as e:
+        logger.error(f"Exception in make_convox_call: {e}", call_id=callback_call_id)
+        raise HTTPException(status_code=500, detail="Internal Server Error")
+
+
+@router.websocket("/convox/ws")
+async def convox_websocket_endpoint(
+    websocket: WebSocket,
+    callback_call_id: str = Query(None),
+    caller: str = Query(None),
+):
+    """ConVox WebSocket endpoint for real-time audio streaming."""
+    await websocket.accept()
+    logger.info(f"ConVox WebSocket connection accepted for {callback_call_id}, {caller}")
+
+    try:
+        call_id = callback_call_id
+        caller = "unknown"
+
+        # Keep receiving events until we get Connection Established
+        while True:
+            connection_event = await websocket.receive_json()
+            print(f"ConVox connection event received: {connection_event}")
+
+            event_type = connection_event.get("event") or connection_event.get("event_type")
+
+            if event_type == "Connection Established":
+                call_id = connection_event.get("callid", callback_call_id)
+                caller = connection_event.get("caller", "unknown")
+                break
+            elif event_type == "bridge_connected":
+                # Skip bridge_connected events
+                logger.info("Skipping bridge_connected event")
+                continue
+            else:
+                logger.warning(f"Unexpected event type: {event_type}, continuing...")
+                continue
+
+        # Wait for the start event
+        start_event = await websocket.receive_json()
+        logger.info(f"ConVox start event received: {start_event}")
+
+        if start_event.get("event") != "start":
+            raise ValueError(f"Expected 'start' event, got '{start_event.get('event')}'")
+
+        # Extract details from start event
+        start_details = start_event.get("start", {})
+        stream_id = start_details.get(
+            "streamId", start_details.get("stream_id", f"convox_{call_id}")
+        )
+        actual_call_id = start_details.get("callId", start_details.get("call_id", call_id))
+
+        # Use actual_call_id from start event if available, fallback to connection event call_id
+        final_call_id = actual_call_id or call_id
+        final_callback_id = callback_call_id or final_call_id
+
+        if not final_call_id:
+            raise ValueError("Call ID not found in ConVox events")
+
+        # Store WebSocket connection
+        websocket_connections[final_callback_id] = websocket
+
+        # FOR INBOUND CONVOX: Call backend API to get call configuration
+        # Extract caller and called number from start event
+        from_number = caller  # from Connection Established event
+        to_number = start_details.get(
+            "caller", "unknown"
+        )  # This might need adjustment based on ConVox format
+
+        # Call your backend API to get call configuration (similar to other providers)
+        logger.info(
+            f"ConVox calling backend API with from_number={from_number}, to_number={to_number}, call_sid={final_call_id}"
+        )
+
+        try:
+            backend_url = f"{api_config.CALLING_BACKEND_URL}/api/v0/calling/inbound?client=convox"
+            payload = {
+                "from_number": from_number,
+                "to_number": to_number,
+                "call_sid": final_call_id,
+            }
+
+            logger.info(f"ConVox backend request: POST {backend_url} with payload: {payload}")
+
+            async with aiohttp.ClientSession() as session:
+                async with session.post(backend_url, json=payload) as response:
+                    response_text = await response.text()
+                    logger.info(
+                        f"ConVox backend response: status={response.status}, body={response_text}"
+                    )
+
+                    if response.status == 200:
+                        call_details = await response.json()
+                        logger.info(f"ConVox backend call_details: {call_details}")
+
+                        # Store call_config in Redis for this call
+                        call_config = call_details.get("call_config", {})
+                        await set_call_config(final_callback_id, call_config)
+                        logger.info(f"ConVox stored call_config in Redis: {call_config}")
+                    else:
+                        logger.warning(
+                            f"ConVox backend API returned {response.status}: {response_text}, using default config"
+                        )
+                        call_config = {}
+        except Exception as e:
+            logger.error(f"ConVox failed to get call config from backend: {e}")
+            # Use default config for ConVox (flat structure, not nested)
+            call_config = {
+                "stt_provider": "deepgram",
+                "stt_model": "nova-2-phonecall",
+                "intro_message": "Hello! This is your ringg assistant. How can I help you today?",
+                "llm_model": "gpt-4o-mini",
+                "llm_provider": "openai",
+                "tts_provider": "elevenlabs",
+                "tts_model": "eleven_turbo_v2_5",
+                "use_tts_cache": True,
+                "voice": "1qEiC6qsybMkmnNdVMbK",
+                "prompt": "You are a helpful AI assistant. Your role is to assist customers with their inquiries in a professional and friendly manner. Always be polite and provide accurate information.",
+                "language": "en-IN",
+                "mute_during_intro": False,
+                "max_call_length": 1800,
+                "idle_timeout_warning": 30,
+                "idle_timeout_end": 60,
+                "voicemail_detect": False,
+                "advanced_vad": True,
+                "use_rag": False,
+                "mute_while_bot_speaking": False,
+                "telephony_provider": "convox",
+            }
+            logger.info(f"ConVox using default call_config: {call_config}")
+
+        # Ensure telephony provider is set for all configs
+        if call_config and "telephony_provider" not in call_config:
+            call_config["telephony_provider"] = "convox"
+
+        logger.info(
+            f"ConVox Stream ID: {stream_id}, Call ID: {final_call_id}", call_id=final_callback_id
+        )
+
+        # Send success response to ConVox for start event
+        await websocket.send_json(
+            {
+                "status": "success",
+                "message": "call_start event has been received and call session initiated",
+            }
+        )
+
+        # Extract the actual call_config if it's nested
+        if isinstance(call_config, dict) and "call_config" in call_config:
+            actual_call_config = call_config["call_config"]
+            if "telephony_provider" not in actual_call_config:
+                actual_call_config["telephony_provider"] = "convox"
+        else:
+            actual_call_config = call_config
+
+        # Run the bot with ConVox WebSocket connection
+        await run_bot(
+            websocket, final_call_id, stream_id, final_callback_id, actual_call_config, redis_client
+        )
+
+    except WebSocketDisconnect as e:
+        if e.code == 1000:
+            logger.info("ConVox WebSocket closed normally", call_id=callback_call_id)
+        else:
+            logger.warning(f"ConVox WebSocket closed abnormally: {e}", call_id=callback_call_id)
+    except Exception as e:
+        logger.exception(f"Error in ConVox WebSocket endpoint: {e}", call_id=callback_call_id)
+    finally:
+        websocket_connections.pop(callback_call_id, None)
+
+
+@router.post("/convox/callback")
+async def convox_callback(
+    request: Request,
+    callback_call_id: str = Query(None),
+):
+    """Handle ConVox call status callbacks."""
+    try:
+        logger.info(f"ConVox callback for call_id: {callback_call_id}")
+        request_body = await request.json()
+        logger.info(f"ConVox callback for call_id: {callback_call_id}, body: {request_body}")
+
+        call_status = request_body.get("status")
+        call_id = request_body.get("call_id", callback_call_id)
+
+        # Handle different call statuses
+        if call_status in ["completed", "failed", "no-answer", "busy"]:
+            # Call has ended, clean up
+            await delete_call_config(callback_call_id)
+
+            # Close WebSocket connection if still active
+            if callback_call_id in websocket_connections:
+                websocket = websocket_connections[callback_call_id]
+                await websocket.close()
+                del websocket_connections[callback_call_id]
+                logger.info(f"ConVox WebSocket connection closed for {callback_call_id}")
+
+        return {"status": "success"}
+
+    except Exception as e:
+        logger.error(f"Error in ConVox callback: {e}", call_id=callback_call_id)
+        return {"status": "error", "message": str(e)}
+
+
+@router.post("/convox/status")
+async def convox_status_callback(
+    request: Request,
+    update_call_status_url: str = Query(None),
+    callback_call_id: str = Query(None),
+):
+    """Handle ConVox call status updates."""
+    try:
+        request_body = await request.json()
+        logger.info(f"ConVox status callback for call_id: {callback_call_id}, body: {request_body}")
+
+        call_status = request_body.get("status")
+        call_id = request_body.get("call_id", callback_call_id)
+
+        # Forward status update to backend if URL provided
+        if update_call_status_url:
+            url = update_call_status_url.format(callback_call_id)
+
+            status_payload = {
+                "call_id": callback_call_id,
+                "status": call_status,
+                "call_provider": "convox",
+                "call_provider_call_id": call_id,
+            }
+
+            # Add transcript if call has ended
+            if call_status in ["completed", "failed", "no-answer", "busy"]:
+                transcript = get_transcript_url(callback_call_id)
+                status_payload["transcript"] = transcript
+
+            async with aiohttp.ClientSession() as session:
+                async with session.patch(url, json=status_payload) as response:
+                    if response.status == 200:
+                        response_json = await response.json()
+                        logger.info(
+                            f"ConVox status update successful: {response_json}",
+                            call_id=callback_call_id,
+                        )
+                    else:
+                        response_text = await response.text()
+                        logger.error(
+                            f"ConVox status update failed: {response_text}",
+                            call_id=callback_call_id,
+                        )
+
+        return {"status": "success"}
+
+    except Exception as e:
+        logger.error(f"Error in ConVox status callback: {e}", call_id=callback_call_id)
+        return {"status": "error", "message": str(e)}
 
 
 @router.post("/cache_test_mp3")

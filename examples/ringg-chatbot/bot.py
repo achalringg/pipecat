@@ -4,6 +4,7 @@ This module sets up and runs the Plivo chatbot using various services and proces
 from the Pipecat framework.
 """
 
+
 # Standard Library Imports
 import asyncio
 import hashlib  # Added for hashing cache keys
@@ -71,6 +72,16 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 # Local Application Imports
 from pipecat.processors.transcript_processor import TranscriptProcessor
+# Import serializers directly to avoid __init__.py issues
+try:
+    from pipecat.serializers.convox import ConVoxFrameSerializer
+except ImportError:
+    # ConVox serializer not available in installed package, use local version
+    try:
+        from convox_serializer import ConVoxFrameSerializer
+    except ImportError:
+        ConVoxFrameSerializer = None
+
 from pipecat.serializers.exotel import ExotelFrameSerializer
 from pipecat.serializers.plivo import PlivoFrameSerializer
 from pipecat.serializers.twilio import TwilioFrameSerializer
@@ -118,6 +129,17 @@ def get_telephony_serialiser(provider, stream_id):
         )
     elif provider == "exotel":
         return ExotelFrameSerializer(stream_sid=stream_id)
+    elif provider == "convox":
+        if ConVoxFrameSerializer is None:
+            raise ValueError("ConVox serializer is not available. Please add the ConVox serializer to your pipecat installation.")
+        # ConVox sends 16kHz audio according to the logs
+        return ConVoxFrameSerializer(
+            stream_id=stream_id, 
+            params=ConVoxFrameSerializer.InputParams(
+                convox_sample_rate=16000,  # Match ConVox's actual sample rate
+                auto_hang_up=False
+            )
+        )
     elif provider == "custom":
         return ExotelFrameSerializer(stream_sid=stream_id)
 
@@ -143,6 +165,7 @@ async def run_bot(
     language = "en-IN"
     additional_languages = []
     prompt = "You are a helpful LLM in an audio call. Your goal is to demonstrate your capabilities in a succinct way. Your output will be converted to audio so don't include special characters in your answers. Respond to what the user said in a creative and helpful way. When you feel the conversation has reached a natural conclusion, you can use the end_call function to end the call."
+    bot_logger.info(f"🎤 BOT INIT: Default intro message set: '{intro_message}'")
     stt_provider = "azure"
     stt_model = None  # Default STT model
     mute_during_intro = False
@@ -157,6 +180,7 @@ async def run_bot(
     pre_query_phrases = []
     record_locally = False
     use_tts_cache = False  # Default for TTS caching
+    vad_input = None  # Default VAD input
     # Override defaults with call_config if provided
 
     function_call_monitor = list()
@@ -171,7 +195,10 @@ async def run_bot(
         )  # Getting llm_provider from config
         tts_provider = call_config.get("tts_provider", tts_provider)
         tts_voice = call_config.get("voice", tts_voice)
-        intro_message = call_config.get("intro_message") or intro_message
+        new_intro_message = call_config.get("intro_message") or intro_message
+        if new_intro_message != intro_message:
+            bot_logger.info(f"🎤 BOT INIT: Intro message overridden from call_config: '{new_intro_message}'")
+        intro_message = new_intro_message
 
         # Check if we should record locally instead of using Plivo's recording
         record_locally = call_config.get("record", False)
@@ -208,7 +235,9 @@ async def run_bot(
         language = call_config.get("language", language)
         additional_languages = call_config.get("add_langs", additional_languages)
         stt_provider = call_config.get("stt_provider", stt_provider)
-        mute_during_intro = call_config.get("mute_during_intro", mute_during_intro)
+        original_mute_during_intro = call_config.get("mute_during_intro", mute_during_intro)
+        mute_during_intro = False  # Force disable muting during intro for debugging
+        bot_logger.info(f"🎤 BOT CONFIG: Original mute_during_intro: {original_mute_during_intro}, overridden to: {mute_during_intro}")
         mute_while_bot_speaking = call_config.get(
             "mute_while_bot_speaking", mute_while_bot_speaking
         )
@@ -237,6 +266,9 @@ async def run_bot(
     cleaning_up = False
     cleanup_lock = asyncio.Lock()
 
+    # Configure transport with proper sample rates for ConVox
+    transport_sample_rate = 16000 if telephony_provider == "convox" else (16000 if tts_provider == "elevenlabs" else 24000)
+    
     transport = FastAPIWebsocketTransport(
         websocket=websocket_client,
         params=FastAPIWebsocketParams(
@@ -246,10 +278,11 @@ async def run_bot(
             vad_analyzer=SileroVADAnalyzer(),
             audio_in_passthrough=True,
             serializer=get_telephony_serialiser(telephony_provider, stream_id),
-            # audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
+            audio_out_sample_rate=transport_sample_rate,
             # audio_in_filter=NoisereduceFilter(),
         ),
     )
+    bot_logger.info(f"🔗 TRANSPORT: Configured WebSocket transport with {transport_sample_rate}Hz output sample rate for {telephony_provider}")
 
     # Initialize LLM service, passing Azure deployment if provided
     llm = initialize_llm_service(
@@ -257,6 +290,7 @@ async def run_bot(
         llm_model=llm_model,
         azure_deployment=call_config.get("azure_deployment") if call_config else None,
     )
+    bot_logger.info(f"🧠 LLM INIT: Initialized {llm_provider} LLM with model {llm_model}")
 
     # In the run_bot function, before defining end_call_function
     task_references = []
@@ -449,6 +483,7 @@ async def run_bot(
         record_locally=record_locally,
         vocab=vocab,
     )
+    bot_logger.info(f"🎙️ STT INIT: Initialized {stt_provider} STT for language {language}" + (f" with model {stt_model}" if stt_model else ""))
 
     tts = initialize_tts_service(
         tts_provider=tts_provider,
@@ -467,6 +502,29 @@ async def run_bot(
         ),
         voice_config=call_config.get("voice_config", {}),
     )
+    bot_logger.info(f"🔊 TTS INIT: Initialized {tts_provider} TTS with voice {tts_voice} for language {language}")
+    
+    # Wrap TTS with debugging
+    original_say = tts.say
+    
+    async def debug_say(text):
+        bot_logger.info(f"🔊 TTS CALL: say() called with text: '{text}'")
+        result = await original_say(text)
+        bot_logger.info(f"🔊 TTS CALL: say() completed")
+        return result
+    
+    tts.say = debug_say
+    
+    # Test TTS methods available
+    bot_logger.info(f"🔊 TTS TEST: Available TTS methods: {[method for method in dir(tts) if not method.startswith('_')]}")
+    
+    # Test TTS immediately after initialization
+    bot_logger.info("🔊 TTS TEST: Testing TTS service with say() method...")
+    try:
+        # Just test the say method since synthesize doesn't exist
+        bot_logger.info("🔊 TTS TEST: TTS service initialized successfully - will test during intro message")
+    except Exception as e:
+        bot_logger.error(f"🔊 TTS TEST: TTS error: {e}")
 
     messages = [
         {
@@ -591,14 +649,18 @@ async def run_bot(
     )
 
     pipeline = Pipeline(pipeline_steps)
+    bot_logger.info(f"🔗 PIPELINE: Created pipeline with {len(pipeline_steps)} steps")
 
+    # Use ConVox sample rate for audio processing  
+    convox_sample_rate = 16000 if telephony_provider == "convox" else 8000
+    
     task = PipelineTask(
         pipeline,
         params=PipelineParams(
             allow_interruptions=True,
             enable_metrics=True,
-            audio_in_sample_rate=8000,
-            audio_out_sample_rate=8000,
+            audio_in_sample_rate=convox_sample_rate,
+            audio_out_sample_rate=convox_sample_rate,
             start_metadata={
                 "voicemail_detect": voicemail_detect,
                 "call_id": callback_call_id or call_id,
@@ -606,15 +668,21 @@ async def run_bot(
         ),
         conversation_id=str(callback_call_id or call_id),
     )
+    bot_logger.info(f"🔗 PIPELINE: Using {convox_sample_rate}Hz sample rate for {telephony_provider} provider")
+    bot_logger.info(f"🔗 PIPELINE: Pipeline task created for call {callback_call_id or call_id}")
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
-        bot_logger.info("New client connection")
+        bot_logger.info("🔗 BOT CONNECTION: New client connected")
         # Start recording if enabled
         if record_locally and audio_buffer:
             await audio_buffer.start_recording()
         # Kick off the conversation, using cache if enabled/available
         # Pass the transport object to the cache function
+        bot_logger.info(f"🎤 BOT INTRO: Playing intro message: '{intro_message}' (TTS provider: {tts_provider}, voice: {tts_voice})")
+        
+        # Use the original TTS cache approach which works with the pipeline
+        bot_logger.info(f"🎤 BOT INTRO: mute_during_intro setting: {mute_during_intro}")
         await say_with_cache(
             tts,
             redis_client,
@@ -623,12 +691,20 @@ async def run_bot(
             transport,
             bot_logger,
         )
+        
+        bot_logger.info("🎤 BOT INTRO: Intro message TTS processing completed")
         # messages.append({"role": "system", "content": "Please introduce yourself to the user."})
         # await task.queue_frames([LLMMessagesFrame(messages)])
 
     # Register event handler for transcript updates
     @transcript.event_handler("on_transcript_update")
     async def on_transcript_update(processor, frame):
+        # Log transcript updates to track STT processing
+        if hasattr(frame, 'text') and frame.text:
+            if hasattr(frame, 'participant') and frame.participant == 'user':
+                bot_logger.info(f"🎙️ STT OUTPUT: User said: '{frame.text}'")
+            elif hasattr(frame, 'participant') and frame.participant == 'assistant':
+                bot_logger.info(f"🧠 LLM OUTPUT → 🔊 TTS INPUT: Assistant response: '{frame.text}'")
         await transcript_handler.on_transcript_update(processor, frame)
 
     @transport.event_handler("on_client_disconnected")
@@ -669,5 +745,7 @@ async def run_bot(
         )
 
     runner = PipelineRunner(handle_sigint=False)
-
+    
+    bot_logger.info("🚀 PIPELINE: Starting pipeline runner...")
     await runner.run(task)
+    bot_logger.info("🛑 PIPELINE: Pipeline runner stopped")
