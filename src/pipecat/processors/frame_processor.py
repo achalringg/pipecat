@@ -434,15 +434,17 @@ class FrameProcessor(BaseObject):
             self.__input_frame_task = None
 
     async def __input_frame_task_handler(self):
+        """Handle frames from the input queue."""
+        my_queue = self.__input_queue
         while True:
             if self.__should_block_frames and self.__input_event:
-                self.logger.trace(f"{self}: frame processing paused")
+                logger.trace(f"{self}: frame processing paused")
                 await self.__input_event.wait()
                 self.__input_event.clear()
                 self.__should_block_frames = False
-                self.logger.trace(f"{self}: frame processing resumed")
+                logger.trace(f"{self}: frame processing resumed")
 
-            (frame, direction, callback) = await self.__input_queue.get()
+            (frame, direction, callback) = await my_queue.get()
             try:
                 # Process the frame.
                 await self.process_frame(frame, direction)
@@ -450,10 +452,10 @@ class FrameProcessor(BaseObject):
                 if callback:
                     await callback(self, frame, direction)
             except Exception as e:
-                logger.exception(f"{self}: error processing frame: {e}")
+                self.logger.exception(f"{self}: error processing frame: {e}")
                 await self.push_error(ErrorFrame(str(e)))
             finally:
-                self.__input_queue.task_done()
+                my_queue.task_done()
 
     def __create_push_task(self):
         if not self.__push_frame_task:
