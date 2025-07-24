@@ -435,30 +435,25 @@ class FrameProcessor(BaseObject):
 
     async def __input_frame_task_handler(self):
         while True:
-            frame_tuple = None  # Initialize to None
+            if self.__should_block_frames and self.__input_event:
+                self.logger.trace(f"{self}: frame processing paused")
+                await self.__input_event.wait()
+                self.__input_event.clear()
+                self.__should_block_frames = False
+                self.logger.trace(f"{self}: frame processing resumed")
+
+            (frame, direction, callback) = await self.__input_queue.get()
             try:
-                if self.__should_block_frames and self.__input_event:
-                    self.logger.trace(f"{self}: frame processing paused")
-                    await self.__input_event.wait()
-                    self.__input_event.clear()
-                    self.__should_block_frames = False
-                    self.logger.trace(f"{self}: frame processing resumed")
-
-                frame_tuple = await self.__input_queue.get()
-                (frame, direction, callback) = frame_tuple
-
+                # Process the frame.
                 await self.process_frame(frame, direction)
+                # If this frame has an associated callback, call it now.
                 if callback:
                     await callback(self, frame, direction)
-            except asyncio.CancelledError:
-                raise
             except Exception as e:
-                self.logger.exception(f"{self}: error processing frame: {e}")
+                logger.exception(f"{self}: error processing frame: {e}")
                 await self.push_error(ErrorFrame(str(e)))
             finally:
-                # Only call task_done() if an item was successfully dequeued.
-                if frame_tuple is not None:
-                    self.__input_queue.task_done()
+                self.__input_queue.task_done()
 
     def __create_push_task(self):
         if not self.__push_frame_task:
