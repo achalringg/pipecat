@@ -433,8 +433,6 @@ async def say_with_cache(
     transport: FastAPIWebsocketTransport,
     logger,
 ):
-    logger.info(f"🔊 TTS PROCESSING: Starting TTS for text: '{text}' (cache={use_cache})")
-    
     key = f"intro_tts_{hashlib.sha256(text.encode()).hexdigest()}"
     if use_cache and redis_client:
         try:

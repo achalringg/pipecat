@@ -1,58 +1,13 @@
 version: "3.9"
 
 services:
-  ringg-chatbot:
+  app:
     build:
       context: .
       dockerfile: examples/ringg-chatbot/Dockerfile
-    container_name: ringg-chatbot-dev
-    restart: unless-stopped
+    restart: always
     ports:
       - "8765:8765"
     volumes:
-      # Mount the entire ringg-chatbot directory for hot reloading
-      - ./examples/ringg-chatbot:/app:cached
-      # Mount the pipecat source code for development of the core library
-      - ./src/pipecat:/usr/local/lib/python3.12/site-packages/pipecat:cached
-      # Mount requirements for quick dependency changes
-      - ./examples/ringg-chatbot/requirements.txt:/app/requirements.txt:cached
-    environment:
-      - ENVIRONMENT=development
-      - PYTHONPATH=/app
-      - PYTHONUNBUFFERED=1
-      # Add any other environment variables you might need
-      # - REDIS_URL=redis://localhost:6379
-      # - NGROK_URL=https://your-ngrok-url.ngrok.io
-    env_file:
-      - ./examples/ringg-chatbot/.env  # Create this file from env.example
-    depends_on:
-      - redis
-    networks:
-      - ringg-network
-    # Override the default command to ensure hot reloading is enabled
-    command: >
-      sh -c "
-        pip install -r /app/requirements.txt &&
-        python /app/server.py
-      "
-
-
-  redis:
-    image: redis:7-alpine
-    container_name: ringg-redis-dev
-    restart: unless-stopped
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    networks:
-      - ringg-network
-    command: redis-server --appendonly yes
-
-
-volumes:
-  redis_data:
-
-networks:
-  ringg-network:
-    driver: bridge
+      - ./examples/ringg-chatbot:/app
+    command: python server.py
