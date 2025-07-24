@@ -72,15 +72,8 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 # Local Application Imports
 from pipecat.processors.transcript_processor import TranscriptProcessor
 
-# Import serializers directly to avoid __init__.py issues
-try:
-    from pipecat.serializers.convox import ConVoxFrameSerializer
-except ImportError:
-    # ConVox serializer not available in installed package, use local version
-    try:
-        from convox_serializer import ConVoxFrameSerializer
-    except ImportError:
-        ConVoxFrameSerializer = None
+from pipecat.serializers.convox import ConVoxFrameSerializer
+
 
 from pipecat.serializers.exotel import ExotelFrameSerializer
 from pipecat.serializers.plivo import PlivoFrameSerializer
@@ -130,15 +123,11 @@ def get_telephony_serialiser(provider, stream_id):
     elif provider == "exotel":
         return ExotelFrameSerializer(stream_sid=stream_id)
     elif provider == "convox":
-        if ConVoxFrameSerializer is None:
-            raise ValueError(
-                "ConVox serializer is not available. Please add the ConVox serializer to your pipecat installation."
-            )
         # ConVox sends 16kHz audio
         return ConVoxFrameSerializer(
             stream_id=stream_id, 
             params=ConVoxFrameSerializer.InputParams(
-                convox_sample_rate=16000,  # Match ConVox's actual sample rate
+                convox_sample_rate=16000,
                 auto_hang_up=False
             )
         )
@@ -167,7 +156,6 @@ async def run_bot(
     language = "en-IN"
     additional_languages = []
     prompt = "You are a helpful LLM in an audio call. Your goal is to demonstrate your capabilities in a succinct way. Your output will be converted to audio so don't include special characters in your answers. Respond to what the user said in a creative and helpful way. When you feel the conversation has reached a natural conclusion, you can use the end_call function to end the call."
-    bot_logger.info(f"🎤 BOT INIT: Default intro message set: '{intro_message}'")
     stt_provider = "azure"
     stt_model = None  # Default STT model
     mute_during_intro = False
@@ -197,12 +185,7 @@ async def run_bot(
         )  # Getting llm_provider from config
         tts_provider = call_config.get("tts_provider", tts_provider)
         tts_voice = call_config.get("voice", tts_voice)
-        new_intro_message = call_config.get("intro_message") or intro_message
-        if new_intro_message != intro_message:
-            bot_logger.info(
-                f"🎤 BOT INIT: Intro message overridden from call_config: '{new_intro_message}'"
-            )
-        intro_message = new_intro_message
+        intro_message = call_config.get("intro_message") or intro_message
 
         # Check if we should record locally instead of using Plivo's recording
         record_locally = call_config.get("record", False)
@@ -646,6 +629,7 @@ async def run_bot(
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
+        bot_logger.info("New client connection")
         # Start recording if enabled
         if record_locally and audio_buffer:
             await audio_buffer.start_recording()
@@ -653,7 +637,6 @@ async def run_bot(
         # Pass the transport object to the cache function
 
 
-        # Use the original TTS cache approach which works with the pipeline
         await say_with_cache(
             tts,
             redis_client,
