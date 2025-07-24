@@ -48,7 +48,7 @@ class ConVoxFrameSerializer(FrameSerializer):
             auto_hang_up: Whether to automatically terminate call on EndFrame.
         """
 
-        convox_sample_rate: int = 16000
+        convox_sample_rate: int = 8000
         sample_rate: Optional[int] = None
         auto_hang_up: bool = False
 
@@ -114,17 +114,17 @@ class ConVoxFrameSerializer(FrameSerializer):
         elif isinstance(frame, AudioRawFrame):
             # Convert PCM audio to ConVox format
             data = frame.audio
-            logger.info(
-                f"🎵 CONVOX SERIALIZE: Processing AudioRawFrame - Original: {len(data)} bytes at {frame.sample_rate}Hz"
-            )
+            # logger.info(
+            #     f"🎵 CONVOX SERIALIZE: Processing AudioRawFrame - Original: {len(data)} bytes at {frame.sample_rate}Hz"
+            # )
 
             # Resample to ConVox sample rate
             serialized_data = await self._resampler.resample(
                 data, frame.sample_rate, self._convox_sample_rate
             )
-            logger.info(
-                f"🎵 CONVOX SERIALIZE: Resampled to {self._convox_sample_rate}Hz - {len(serialized_data)} bytes"
-            )
+            # logger.info(
+            #     f"🎵 CONVOX SERIALIZE: Resampled to {self._convox_sample_rate}Hz - {len(serialized_data)} bytes"
+            # )
 
             # Encode as base64 for transmission
             payload = base64.b64encode(serialized_data).decode("ascii")
@@ -137,25 +137,17 @@ class ConVoxFrameSerializer(FrameSerializer):
 
             message = {
                 "event": "play_audio",
-                "stream_id": self._stream_id,
-                "call_id": self._call_id,
                 "details": {
                     "timestamp": timestamp,
                     "direction": "WSS",
-                    "message": "Audio sent to ConVox",
-                },
-                "data": {
-                    "audioContentType": "audio/pcm",  # Changed from "wav" to "audio/pcm"
-                    "audioContent": payload,  # Base64 encoded raw PCM audio
-                    "sample_rate": self._convox_sample_rate,
-                    "channels": 1,
-                },
+                    "message": payload,
+                }
             }
 
-            logger.info(
-                f"🎵 CONVOX SERIALIZE: Sending play_audio event to ConVox - stream_id: {self._stream_id}, call_id: {self._call_id}"
-            )
-            logger.debug(f"🎵 CONVOX SERIALIZE: Complete message: {json.dumps(message, indent=2)}")
+            # logger.info(
+            #     f"🎵 CONVOX SERIALIZE: Sending play_audio event to ConVox - stream_id: {self._stream_id}, call_id: {self._call_id}"
+            # )
+            # logger.debug(f"🎵 CONVOX SERIALIZE: Complete message: {json.dumps(message, indent=2)}")
 
             return json.dumps(message)
 
@@ -195,9 +187,9 @@ class ConVoxFrameSerializer(FrameSerializer):
 
             try:
                 payload = base64.b64decode(payload_base64)
-                logger.info(
-                    f"🎵 CONVOX DESERIALIZE: Received audio from ConVox - {len(payload)} bytes at {self._convox_sample_rate}Hz"
-                )
+                # logger.info(
+                #     f"🎵 CONVOX DESERIALIZE: Received audio from ConVox - {len(payload)} bytes at {self._convox_sample_rate}Hz"
+                # )
             except Exception as e:
                 logger.error(f"🎵 CONVOX DESERIALIZE: Error decoding ConVox audio payload: {e}")
                 return None
@@ -208,18 +200,18 @@ class ConVoxFrameSerializer(FrameSerializer):
                 self._convox_sample_rate,
                 self._sample_rate,
             )
-            logger.info(
-                f"🎵 CONVOX DESERIALIZE: Resampled to pipeline rate {self._sample_rate}Hz - {len(deserialized_data)} bytes"
-            )
+            # logger.info(
+            #     f"🎵 CONVOX DESERIALIZE: Resampled to pipeline rate {self._sample_rate}Hz - {len(deserialized_data)} bytes"
+            # )
 
             audio_frame = InputAudioRawFrame(
                 audio=deserialized_data,
                 num_channels=1,  # ConVox typically uses mono audio
                 sample_rate=self._sample_rate,
             )
-            logger.info(
-                f"🎵 CONVOX DESERIALIZE: Created InputAudioRawFrame for pipeline processing"
-            )
+            # logger.info(
+            #     f"🎵 CONVOX DESERIALIZE: Created InputAudioRawFrame for pipeline processing"
+            # )
             return audio_frame
 
         elif event == "dtmf":
@@ -248,6 +240,10 @@ class ConVoxFrameSerializer(FrameSerializer):
             # Handle error events
             error_msg = message.get("error", "Unknown error")
             logger.error(f"ConVox error: {error_msg}")
+            return None
+
+        elif event == "end_call" or event == "call_end":
+            logger.info(f"ConVox call end event received: {message}")
             return None
 
         else:

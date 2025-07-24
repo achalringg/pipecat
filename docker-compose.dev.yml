@@ -17,7 +17,7 @@ services:
       # Mount requirements for quick dependency changes
       - ./examples/ringg-chatbot/requirements.txt:/app/requirements.txt:cached
     environment:
-      - ENVIRONMENT=local
+      - ENVIRONMENT=development
       - PYTHONPATH=/app
       - PYTHONUNBUFFERED=1
       # Add any other environment variables you might need
