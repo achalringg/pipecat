@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from pipecat.audio.utils import create_default_resampler
 from pipecat.frames.frames import (
     AudioRawFrame,
+    EndFrame,
     Frame,
     InputAudioRawFrame,
     InputDTMFFrame,
@@ -48,7 +49,7 @@ class ConVoxFrameSerializer(FrameSerializer):
             auto_hang_up: Whether to automatically terminate call on EndFrame.
         """
 
-        convox_sample_rate: int = 8000
+        convox_sample_rate: int = 16000
         sample_rate: Optional[int] = None
         auto_hang_up: bool = False
 
@@ -71,6 +72,7 @@ class ConVoxFrameSerializer(FrameSerializer):
 
         self._convox_sample_rate = self._params.convox_sample_rate
         self._sample_rate = 0  # Pipeline input rate
+        self._call_ended = False
 
         self._resampler = create_default_resampler()
 
@@ -112,6 +114,10 @@ class ConVoxFrameSerializer(FrameSerializer):
             return json.dumps(message)
 
         elif isinstance(frame, AudioRawFrame):
+            if self._call_ended:
+                logger.debug("🎵 CONVOX SERIALIZE: Skipping audio - call has ended")
+                return None
+                
             # Convert PCM audio to ConVox format
             data = frame.audio
             # logger.info(
@@ -137,11 +143,13 @@ class ConVoxFrameSerializer(FrameSerializer):
 
             message = {
                 "event": "play_audio",
+                "stream_id": self._stream_id,
+                "call_id": self._call_id,
                 "details": {
                     "timestamp": timestamp,
                     "direction": "WSS",
                     "message": payload,
-                }
+                },
             }
 
             # logger.info(
@@ -243,8 +251,14 @@ class ConVoxFrameSerializer(FrameSerializer):
             return None
 
         elif event == "end_call" or event == "call_end":
-            logger.info(f"ConVox call end event received: {message}")
-            return None
+            logger.info("ConVox call end event received")
+            self._call_ended = True
+            return EndFrame()
+
+        elif event == "failed":
+            logger.info(f"ConVox failed event received: {message}")
+            self._call_ended = True
+            return EndFrame()
 
         else:
             logger.debug(f"Unhandled ConVox event: {event}")

@@ -251,9 +251,6 @@ async def run_bot(
     cleaning_up = False
     cleanup_lock = asyncio.Lock()
 
-    # Configure transport with proper sample rates for ConVox
-    transport_sample_rate = 16000 if telephony_provider == "convox" else (16000 if tts_provider == "elevenlabs" else 24000)
-    
     transport = FastAPIWebsocketTransport(
         websocket=websocket_client,
         params=FastAPIWebsocketParams(
@@ -263,7 +260,6 @@ async def run_bot(
             vad_analyzer=SileroVADAnalyzer(),
             audio_in_passthrough=True,
             serializer=get_telephony_serialiser(telephony_provider, stream_id),
-            audio_out_sample_rate=transport_sample_rate,
             # audio_in_filter=NoisereduceFilter(),
         ),
     )
@@ -609,16 +605,17 @@ async def run_bot(
 
     pipeline = Pipeline(pipeline_steps)
 
-    # Use ConVox sample rate for audio processing  
-    convox_sample_rate = 16000 if telephony_provider == "convox" else 8000
+    audio_in_sample_rate = 16000 if telephony_provider == "convox" else 8000
+    audio_out_sample_rate = 16000 if telephony_provider == "convox" else 8000
+    
     
     task = PipelineTask(
         pipeline,
         params=PipelineParams(
             allow_interruptions=True,
             enable_metrics=True,
-            audio_in_sample_rate=convox_sample_rate,
-            audio_out_sample_rate=convox_sample_rate,
+            audio_in_sample_rate=audio_in_sample_rate,
+            audio_out_sample_rate=audio_out_sample_rate,
             start_metadata={
                 "voicemail_detect": voicemail_detect,
                 "call_id": callback_call_id or call_id,
@@ -652,12 +649,6 @@ async def run_bot(
     # Register event handler for transcript updates
     @transcript.event_handler("on_transcript_update")
     async def on_transcript_update(processor, frame):
-        # Log transcript updates to track STT processing
-        if hasattr(frame, "text") and frame.text:
-            if hasattr(frame, "participant") and frame.participant == "user":
-                bot_logger.info(f"🎙️ STT OUTPUT: User said: '{frame.text}'")
-            elif hasattr(frame, "participant") and frame.participant == "assistant":
-                bot_logger.info(f"🧠 LLM OUTPUT → 🔊 TTS INPUT: Assistant response: '{frame.text}'")
         await transcript_handler.on_transcript_update(processor, frame)
 
     @transport.event_handler("on_client_disconnected")
