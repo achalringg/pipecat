@@ -75,9 +75,6 @@ def formatter(record: Dict[str, Any]) -> str:
         record["extra"] = {}
 
     call_id = record["extra"].get("call_id", "unknown")
-    if call_id is None:
-        call_id = "unknown"
-    
     record["extra"]["tags"] = {
         "application": LOGGER_NAME,
         "call_id": call_id,

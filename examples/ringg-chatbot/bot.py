@@ -73,10 +73,6 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 # Local Application Imports
 from pipecat.processors.transcript_processor import TranscriptProcessor
-
-from pipecat.serializers.convox import ConVoxFrameSerializer
-
-
 from pipecat.serializers.exotel import ExotelFrameSerializer
 from pipecat.serializers.plivo import PlivoFrameSerializer
 from pipecat.serializers.twilio import TwilioFrameSerializer
@@ -128,15 +124,6 @@ def get_telephony_serialiser(provider, stream_id, call_id):
         )
     elif provider == "exotel":
         return ExotelFrameSerializer(stream_sid=stream_id)
-    elif provider == "convox":
-        # ConVox sends 16kHz audio
-        return ConVoxFrameSerializer(
-            stream_id=stream_id, 
-            params=ConVoxFrameSerializer.InputParams(
-                convox_sample_rate=16000,
-                auto_hang_up=False
-            )
-        )
     elif provider == "custom":
         return ExotelFrameSerializer(stream_sid=stream_id)
 
@@ -176,7 +163,6 @@ async def run_bot(
     pre_query_phrases = []
     record_locally = False
     use_tts_cache = False  # Default for TTS caching
-    vad_input = None  # Default VAD input
     # Override defaults with call_config if provided
     llm_temperature = 0.3
 
@@ -641,17 +627,13 @@ async def run_bot(
 
     pipeline = Pipeline(pipeline_steps)
 
-    audio_in_sample_rate = 16000 if telephony_provider == "convox" else 8000
-    audio_out_sample_rate = 16000 if telephony_provider == "convox" else 8000
-    
-    
     task = PipelineTask(
         pipeline,
         params=PipelineParams(
             allow_interruptions=True,
             enable_metrics=True,
-            audio_in_sample_rate=audio_in_sample_rate,
-            audio_out_sample_rate=audio_out_sample_rate,
+            audio_in_sample_rate=8000,
+            audio_out_sample_rate=8000,
             start_metadata={
                 "voicemail_detect": voicemail_detect,
                 "call_id": callback_call_id or call_id,
@@ -668,8 +650,6 @@ async def run_bot(
             await audio_buffer.start_recording()
         # Kick off the conversation, using cache if enabled/available
         # Pass the transport object to the cache function
-
-
         await say_with_cache(
             tts,
             redis_client,
@@ -678,7 +658,6 @@ async def run_bot(
             transport,
             bot_logger,
         )
-
         # messages.append({"role": "system", "content": "Please introduce yourself to the user."})
         # await task.queue_frames([LLMMessagesFrame(messages)])
 
