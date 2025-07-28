@@ -231,6 +231,47 @@ call_config = {
 websocket → bot pipeline → STT → LLM → TTS → websocket → provider
 ```
 
+#### WebSocket Protocol Details
+
+**Twilio WebSocket Message Formats:**
+
+*Incoming Messages (from Twilio):*
+```json
+// Connection Event
+{"event": "connected", "protocol": "Call", "version": "1.0.0"}
+
+// Start Event  
+{"event": "start", "start": {"streamSid": "MZ...", "callSid": "CA...", "customParameters": {"callback_call_id": "user_id"}}}
+
+// Media Event (Audio Data)
+{"event": "media", "streamSid": "MZ...", "media": {"payload": "base64_ulaw_audio"}}
+
+// DTMF Event
+{"event": "dtmf", "streamSid": "MZ...", "dtmf": {"digit": "1"}}
+```
+
+*Outgoing Messages (to Twilio):*
+```json
+// Clear Event (Interruption)
+{"event": "clear", "streamSid": "MZ..."}
+
+// Media Event (Audio Response)  
+{"event": "media", "streamSid": "MZ...", "media": {"payload": "base64_ulaw_audio"}}
+```
+
+**Why Different Services Use Different Protocols:**
+
+| Service Type | WebSocket Services | HTTP Services | Reason |
+|-------------|-------------------|---------------|---------|
+| **Telephony** | Plivo, Twilio, Exotel | None | Continuous bidirectional audio streaming |
+| **STT** | Deepgram, AssemblyAI, Gladia | Google, Azure | Real-time vs batch transcription |
+| **TTS** | ElevenLabs, Cartesia | Azure, OpenAI | Streaming vs request-response synthesis |
+| **LLM** | OpenAI Realtime | Most providers | Direct audio vs text-based processing |
+
+**WebSocket**: Used when continuous bidirectional streaming, ultra-low latency (<100ms), and interruption capabilities are essential.
+
+**HTTP with Server-Sent Events**: Used for request-response patterns with token-by-token streaming, providing sufficient real-time performance (50-200ms) while maintaining stateless scalability.
+
 ### Multi-Provider Support
 The system supports:
 - **Plivo**: Primary provider with XML call control
@@ -241,14 +282,30 @@ The system supports:
 
 ### Redis Integration
 ```python
-# TTS audio caching
-key = f"tts_{hashlib.sha256(text.encode()).hexdigest()}"
+# TTS audio caching with specific format
+key = f"intro_tts_{hashlib.sha256(text.encode()).hexdigest()}"
 cached_audio = await redis_client.get(key)
 
-# API response caching
-@cache_with_ttl(ttl=3600)
-async def expensive_api_call():
-    # Implementation
+# Multi-level caching strategy:
+# Level 1: TTS Audio (24h TTL, 8kHz MP3 format)
+await redis_client.setex(key, 86_400, mp3_8k_bytes)
+
+# Level 2: Call Configuration (1h TTL)  
+redis_key = f"pc_{call_id}"
+await redis_client.setex(redis_key, 3600, json.dumps(call_config))
+
+# Level 3: Function Response Caching (configurable TTL)
+await cache.set(cache_key, response_json, ttl=cache_ttl)
+```
+
+**Redis Connection Configuration:**
+```python
+# Production setup with SSL and binary data support
+redis_pool = redis.ConnectionPool.from_url(
+    REDIS_URL, 
+    decode_responses=False,  # Critical for binary audio data
+    max_connections=20
+)
 ```
 
 ### Performance Optimizations
