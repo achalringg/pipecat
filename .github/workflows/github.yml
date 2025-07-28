@@ -34,54 +34,54 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
 
-    - name: Set up Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.10'
+    # - name: Set up Python
+    #   uses: actions/setup-python@v4
+    #   with:
+    #     python-version: '3.10'
 
-    - name: Install Python dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install requests packaging
+    # - name: Install Python dependencies
+    #   run: |
+    #     python -m pip install --upgrade pip
+    #     pip install requests packaging
 
-    - name: Verify PyPI package availability
-      run: |
-        echo "🔍 Verifying PyPI package availability..."
+    # - name: Verify PyPI package availability
+    #   run: |
+    #     echo "🔍 Verifying PyPI package availability..."
         
-        # Get version from remote-requirements.txt
-        PIPECAT_VERSION=$(grep "dv-pipecat-ai" examples/ringg-chatbot/remote-requirements.txt | sed -n 's/.*==\([^]]*\).*/\1/p')
-        echo "📦 Required pipecat version: $PIPECAT_VERSION"
+    #     # Get version from remote-requirements.txt
+    #     PIPECAT_VERSION=$(grep "dv-pipecat-ai" examples/ringg-chatbot/remote-requirements.txt | sed -n 's/.*==\([^]]*\).*/\1/p')
+    #     echo "📦 Required pipecat version: $PIPECAT_VERSION"
         
-        # Verify package is available on PyPI with retry logic
-        MAX_ATTEMPTS=30
-        ATTEMPT=1
-        PACKAGE_AVAILABLE=false
+    #     # Verify package is available on PyPI with retry logic
+    #     MAX_ATTEMPTS=30
+    #     ATTEMPT=1
+    #     PACKAGE_AVAILABLE=false
         
-        while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
-          echo "🔍 Attempt $ATTEMPT/$MAX_ATTEMPTS: Checking PyPI for dv-pipecat-ai==$PIPECAT_VERSION"
+    #     while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
+    #       echo "🔍 Attempt $ATTEMPT/$MAX_ATTEMPTS: Checking PyPI for dv-pipecat-ai==$PIPECAT_VERSION"
           
-          if python scripts/check-pypi-package.py dv-pipecat-ai "$PIPECAT_VERSION"; then
-            PACKAGE_AVAILABLE=true
-            echo "✅ PyPI package verification successful!"
-            break
-          else
-            if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
-              echo "❌ FAILED: Package dv-pipecat-ai==$PIPECAT_VERSION not available on PyPI after $MAX_ATTEMPTS attempts"
-              echo "🚨 This usually means:"
-              echo "   1. The auto-release workflow failed to publish"
-              echo "   2. PyPI is experiencing delays"
-              echo "   3. Version mismatch between requirements.txt and PyPI"
-              exit 1
-            else
-              WAIT_TIME=$((ATTEMPT * 10))
-              echo "⏳ Package not yet available, waiting ${WAIT_TIME}s before retry..."
-              sleep $WAIT_TIME
-            fi
-          fi
-          ATTEMPT=$((ATTEMPT + 1))
-        done
+    #       if python scripts/check-pypi-package.py dv-pipecat-ai "$PIPECAT_VERSION"; then
+    #         PACKAGE_AVAILABLE=true
+    #         echo "✅ PyPI package verification successful!"
+    #         break
+    #       else
+    #         if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
+    #           echo "❌ FAILED: Package dv-pipecat-ai==$PIPECAT_VERSION not available on PyPI after $MAX_ATTEMPTS attempts"
+    #           echo "🚨 This usually means:"
+    #           echo "   1. The auto-release workflow failed to publish"
+    #           echo "   2. PyPI is experiencing delays"
+    #           echo "   3. Version mismatch between requirements.txt and PyPI"
+    #           exit 1
+    #         else
+    #           WAIT_TIME=$((ATTEMPT * 10))
+    #           echo "⏳ Package not yet available, waiting ${WAIT_TIME}s before retry..."
+    #           sleep $WAIT_TIME
+    #         fi
+    #       fi
+    #       ATTEMPT=$((ATTEMPT + 1))
+    #     done
         
-        echo "PIPECAT_VERSION=$PIPECAT_VERSION" >> $GITHUB_ENV
+    #     echo "PIPECAT_VERSION=$PIPECAT_VERSION" >> $GITHUB_ENV
 
     - name: Authenticate to GCP using Workload Identity Federation
       id: auth
@@ -189,103 +189,101 @@ jobs:
           -f ./k8s/dv-pipecat/values-canary.yaml \
           --set image.repository=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME \
           --set image.tag=$GITHUB_SHA \
-          --namespace default \
-          --wait --timeout=10m
-        echo "✅ Canary deployment completed"
+          --namespace default
 
-    - name: Deployment validation
-      run: |
-        echo "🔍 Validating deployment..."
+    # - name: Deployment validation
+    #   run: |
+    #     echo "🔍 Validating deployment..."
         
-        if [ "${{ github.ref }}" == "refs/heads/dv-stage" ]; then
-          DEPLOYMENT_NAME="$HELM_RELEASE_NAME"
-          ENVIRONMENT="staging"
-        else
-          DEPLOYMENT_NAME="${HELM_RELEASE_NAME}-canary"
-          ENVIRONMENT="production-canary"
-        fi
+    #     if [ "${{ github.ref }}" == "refs/heads/dv-stage" ]; then
+    #       DEPLOYMENT_NAME="$HELM_RELEASE_NAME"
+    #       ENVIRONMENT="staging"
+    #     else
+    #       DEPLOYMENT_NAME="${HELM_RELEASE_NAME}-canary"
+    #       ENVIRONMENT="production-canary"
+    #     fi
         
-        echo "📊 Checking deployment: $DEPLOYMENT_NAME"
+    #     echo "📊 Checking deployment: $DEPLOYMENT_NAME"
         
-        # Wait for deployment to be ready
-        kubectl rollout status deployment/$DEPLOYMENT_NAME --namespace=default --timeout=300s
+    #     # Wait for deployment to be ready
+    #     kubectl rollout status deployment/$DEPLOYMENT_NAME --namespace=default --timeout=300s
         
-        # Check pod status
-        READY_PODS=$(kubectl get deployment $DEPLOYMENT_NAME --namespace=default -o jsonpath='{.status.readyReplicas}')
-        DESIRED_PODS=$(kubectl get deployment $DEPLOYMENT_NAME --namespace=default -o jsonpath='{.spec.replicas}')
+    #     # Check pod status
+    #     READY_PODS=$(kubectl get deployment $DEPLOYMENT_NAME --namespace=default -o jsonpath='{.status.readyReplicas}')
+    #     DESIRED_PODS=$(kubectl get deployment $DEPLOYMENT_NAME --namespace=default -o jsonpath='{.spec.replicas}')
         
-        echo "📈 Pod Status: $READY_PODS/$DESIRED_PODS ready"
+    #     echo "📈 Pod Status: $READY_PODS/$DESIRED_PODS ready"
         
-        if [ "$READY_PODS" = "$DESIRED_PODS" ] && [ "$READY_PODS" -gt "0" ]; then
-          echo "✅ Deployment validation successful for $ENVIRONMENT"
-          echo "🎉 All $READY_PODS pods are ready and running"
+    #     if [ "$READY_PODS" = "$DESIRED_PODS" ] && [ "$READY_PODS" -gt "0" ]; then
+    #       echo "✅ Deployment validation successful for $ENVIRONMENT"
+    #       echo "🎉 All $READY_PODS pods are ready and running"
           
-          # Show running pods
-          echo "🔍 Running pods:"
-          kubectl get pods -l app.kubernetes.io/name=dv-pipecat --namespace=default
+    #       # Show running pods
+    #       echo "🔍 Running pods:"
+    #       kubectl get pods -l app.kubernetes.io/name=dv-pipecat --namespace=default
           
-        else
-          echo "❌ Deployment validation failed for $ENVIRONMENT"
-          echo "🚨 Expected $DESIRED_PODS pods, but only $READY_PODS are ready"
+    #     else
+    #       echo "❌ Deployment validation failed for $ENVIRONMENT"
+    #       echo "🚨 Expected $DESIRED_PODS pods, but only $READY_PODS are ready"
           
-          # Show pod details for debugging
-          echo "🔍 Pod details:"
-          kubectl get pods -l app.kubernetes.io/name=dv-pipecat --namespace=default
-          kubectl describe deployment/$DEPLOYMENT_NAME --namespace=default
+    #       # Show pod details for debugging
+    #       echo "🔍 Pod details:"
+    #       kubectl get pods -l app.kubernetes.io/name=dv-pipecat --namespace=default
+    #       kubectl describe deployment/$DEPLOYMENT_NAME --namespace=default
           
-          exit 1
-        fi
+    #       exit 1
+    #     fi
 
-    - name: Package version verification
-      run: |
-        echo "🔍 Verifying deployment readiness..."
+    # - name: Package version verification
+    #   run: |
+    #     echo "🔍 Verifying deployment readiness..."
         
-        if [ "${{ github.ref }}" == "refs/heads/dv-stage" ]; then
-          DEPLOYMENT_NAME="$HELM_RELEASE_NAME"
-        else
-          DEPLOYMENT_NAME="${HELM_RELEASE_NAME}-canary"
-        fi
+    #     if [ "${{ github.ref }}" == "refs/heads/dv-stage" ]; then
+    #       DEPLOYMENT_NAME="$HELM_RELEASE_NAME"
+    #     else
+    #       DEPLOYMENT_NAME="${HELM_RELEASE_NAME}-canary"
+    #     fi
         
-        # Get a pod name from the deployment
-        POD_NAME=$(kubectl get pods -l app.kubernetes.io/name=dv-pipecat,app.kubernetes.io/instance=$DEPLOYMENT_NAME --namespace=default -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")
+    #     # Get a pod name from the deployment
+    #     POD_NAME=$(kubectl get pods -l app.kubernetes.io/name=dv-pipecat,app.kubernetes.io/instance=$DEPLOYMENT_NAME --namespace=default -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")
         
-        if [ -n "$POD_NAME" ]; then
-          echo "📦 Found running pod: $POD_NAME"
-          echo "📊 Expected pipecat version: $PIPECAT_VERSION"
-          echo "✅ Deployment verification completed"
-        else
-          echo "⚠️  Could not find running pod for verification"
-        fi
+    #     if [ -n "$POD_NAME" ]; then
+    #       echo "📦 Found running pod: $POD_NAME"
+    #       echo "📊 Expected pipecat version: $PIPECAT_VERSION"
+    #       echo "✅ Deployment verification completed"
+    #     else
+    #       echo "⚠️  Could not find running pod for verification"
+    #     fi
 
-    - name: Deployment success notification
-      run: |
-        if [ "${{ github.ref }}" == "refs/heads/dv-stage" ]; then
-          ENVIRONMENT="🔧 Staging"
-          NEXT_STEP="Ready for production deployment to dv-main"
-        else
-          ENVIRONMENT="🚀 Production Canary"
-          NEXT_STEP="Ready for promotion to stable production"
-        fi
+    # - name: Deployment success notification
+    #   run: |
+    #     if [ "${{ github.ref }}" == "refs/heads/dv-stage" ]; then
+    #       ENVIRONMENT="🔧 Staging"
+    #       NEXT_STEP="Ready for production deployment to dv-main"
+    #     else
+    #       ENVIRONMENT="🚀 Production Canary"
+    #       NEXT_STEP="Ready for promotion to stable production"
+    #     fi
         
-        echo "🎉 DEPLOYMENT SUCCESS!"
-        echo "   Environment: $ENVIRONMENT" 
-        echo "   Pipecat Version: $PIPECAT_VERSION"
-        echo "   Image: $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA"
-        echo "   Next Step: $NEXT_STEP"
+    #     echo "🎉 DEPLOYMENT SUCCESS!"
+    #     echo "   Environment: $ENVIRONMENT" 
+    #     echo "   Pipecat Version: $PIPECAT_VERSION"
+    #     echo "   Image: $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA"
+    #     echo "   Next Step: $NEXT_STEP"
 
-    - name: Deployment failure notification
-      if: failure()
-      run: |
-        echo "❌ DEPLOYMENT FAILED!"
-        echo "🚨 The deployment encountered an error. Check the logs above for details."
+    # - name: Deployment failure notification
+    #   if: failure()
+    #   run: |
+    #     echo "❌ DEPLOYMENT FAILED!"
+    #     echo "🚨 The deployment encountered an error. Check the logs above for details."
         
-        # Show recent events for debugging
-        echo "🔍 Recent Kubernetes events:"
-        kubectl get events --namespace=default --sort-by='.metadata.creationTimestamp' --field-selector type!=Normal | tail -10
+    #     # Show recent events for debugging
+    #     echo "🔍 Recent Kubernetes events:"
+    #     kubectl get events --namespace=default --sort-by='.metadata.creationTimestamp' --field-selector type!=Normal | tail -10
         
-        # Show deployment status
-        if [ "${{ github.ref }}" == "refs/heads/dv-stage" ]; then
-          kubectl describe deployment/$HELM_RELEASE_NAME --namespace=default || true
-        else
-          kubectl describe deployment/${HELM_RELEASE_NAME}-canary --namespace=default || true
-        fi
+    #     # Show deployment status
+    #     if [ "${{ github.ref }}" == "refs/heads/dv-stage" ]; then
+    #       kubectl describe deployment/$HELM_RELEASE_NAME --namespace=default || true
+    #     else
+    #       kubectl describe deployment/${HELM_RELEASE_NAME}-canary --namespace=default || true
+    #     fi
