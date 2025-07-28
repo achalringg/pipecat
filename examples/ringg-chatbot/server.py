@@ -24,7 +24,7 @@ from loguru import logger
 from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.status import HTTP_503_SERVICE_UNAVAILABLE  # Import status code
-from starlette.websockets import WebSocketDisconnect
+from starlette.websockets import WebSocketDisconnect, WebSocketState
 from twilio.rest import Client
 from utils.generic_functions.common import call_config_validator
 from utils.transcript import get_transcript_text, get_transcript_url
@@ -418,6 +418,7 @@ async def make_call_via_twilio(request: Request):
                 "no-answer",
             ],
             status_callback_method="POST",
+            time_limit=max_call_length,
         )
 
         logger.info(
@@ -547,13 +548,13 @@ async def twilio_call_statu(request: Request):
             try:
                 if callback_call_id:
                     websocket = websocket_connections.get(callback_call_id)
-                    if websocket:
+                    if websocket and websocket.application_state != WebSocketState.DISCONNECTED:
                         await websocket.close()
                         logger.info(
                             f"WebSocket connection closed for callback_call_id: {callback_call_id}",
                             call_id=callback_call_id,
                         )
-                        del websocket_connections[callback_call_id]
+                        # del websocket_connections[callback_call_id]
             except Exception as e:
                 logger.warning("Websocket might be already closed", call_id=callback_call_id)
 
@@ -644,16 +645,16 @@ async def plivo_transfer_xml(target: str = Query(...)):
 async def websocket_endpoint(
     websocket: WebSocket,
     callback_call_id: str = Query(None),
-    telephony_source: str = Query(None),
 ):
     await websocket.accept()
     try:
         msg = await websocket.receive_json()
         stream_id = None
         call_id = None
-        print("here is the", callback_call_id, telephony_source)
+        telephony_provider = None
+        print("here is the", callback_call_id)
         if msg.get("event") == "connected":
-            print("i am here")
+            print("i am here in Twilio")
             # Twilio: consume the next 'start' event
             msg = await websocket.receive_json()
             if msg.get("event") != "start":
@@ -665,6 +666,7 @@ async def websocket_endpoint(
             custom = start.get("customParameters", {})
             print("here is the custom parameters", custom)
             callback_call_id = custom.get("callback_call_id")
+            telephony_provider = "twilio"
 
         elif msg.get("event") == "start":
             print("i am here in plivo")
@@ -672,6 +674,7 @@ async def websocket_endpoint(
             start = msg["start"]
             stream_id = start["streamId"]
             call_id = start["callId"]
+            telephony_provider = "plivo"
 
         websocket_connections[callback_call_id] = websocket
 
@@ -687,6 +690,7 @@ async def websocket_endpoint(
             raise ValueError("Call ID not found in connection data")
 
         call_config = await get_call_config(callback_call_id)
+        call_config["telephony_provider"] = telephony_provider
 
         # Run the bot with the established WebSocket connection and stream ID
         await run_bot(
@@ -771,13 +775,13 @@ async def plivo_hangup_callback(
     try:
         if callback_call_id:
             websocket = websocket_connections.get(callback_call_id)
-            if websocket:
+            if websocket and websocket.application_state != WebSocketState.DISCONNECTED:
                 await websocket.close()
                 logger.info(
                     f"WebSocket connection closed for callback_call_id: {callback_call_id}",
                     call_id=callback_call_id,
                 )
-                del websocket_connections[callback_call_id]
+                # del websocket_connections[callback_call_id]
     except Exception as e:
         logger.warning("Websocket might be already closed", call_id=callback_call_id)
 
@@ -1013,24 +1017,14 @@ async def exotel_inbound_call(request: Request):
         call_sid = request_query.get("CallSid")
         call_from = request_query.get("CallFrom")
         call_to = request_query.get("CallTo")
-
-        if request_query.get("client"):
-            client = request_query.get("client")
-            if client == "exotel_practo":
-                digits = request_query.get("digits")
-                if digits is None:
-                    digits = ""
-                else:
-                    digits = digits.replace('"', "").strip()
-                call_from = call_from + digits
-                language = request_query.get("language")
+        client = request_query.get("client")
+        language = request_query.get("language")
+        digits = request_query.get("digits")
+        if digits is not None:
+            digits = digits.replace('"', "").strip()
 
         url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound"
-        url = (
-            url + f"?client={client}&language={language}"
-            if client and client == "exotel_practo"
-            else url
-        )
+        url = url + f"?client={client}&language={language}&digits={digits}"
 
         async with aiohttp.ClientSession() as session:
             async with session.post(
@@ -1107,6 +1101,7 @@ async def exotel_hangup_callback(
             url = update_call_status_url.format(callback_call_id)
             call_status = request_form.get("Status")
             call_sid = request_form.get("CallSid")
+
             # Delete call config using helper function
             await delete_call_config(callback_call_id)
             transcript = get_transcript_url(callback_call_id)
@@ -1141,9 +1136,12 @@ async def exotel_hangup_callback(
 
         elif request.query_params.get("Direction") == "incoming":
             url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound/status"
-
+            logger.info(f"Request query for exotel inbound: {dict(request_query)}")
             call_status = request_query.get("Stream[Status]")
+            recording_url = request_query.get("Stream[RecordingUrl]")
+            duration = request_query.get("Stream[Duration]")
             call_sid = request_query.get("CallSid")
+
             async with aiohttp.ClientSession() as session:
                 async with session.patch(
                     url,
@@ -1151,6 +1149,8 @@ async def exotel_hangup_callback(
                         "call_sid": call_sid,
                         "status": call_status,
                         "call_provider": "exotel",
+                        "recording_url": recording_url,
+                        "duration": duration,
                     },
                 ) as response:
                     logger.info(
@@ -1173,7 +1173,7 @@ async def exotel_hangup_callback(
     try:
         if callback_call_id:
             websocket = websocket_connections.get(callback_call_id)
-            if websocket:
+            if websocket and websocket.application_state != WebSocketState.DISCONNECTED:
                 await websocket.close()
                 logger.info(f"WebSocket connection closed for callback_call_id: {callback_call_id}")
                 del websocket_connections[callback_call_id]

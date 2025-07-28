@@ -1,6 +1,7 @@
 import asyncio  # noqa: D100
 import io
 import json
+import os
 import wave
 from pathlib import Path
 from typing import List
@@ -112,6 +113,42 @@ async def save_to_s3(
         return None
 
 
+def _process_and_convert_audio(raw_path: Path, metadata_path: Path, call_id: str) -> bytes | None:
+    try:
+        # Read metadata (synchronously, as we are in a thread)
+        with open(metadata_path, "r") as f:
+            metadata = json.load(f)
+        sample_rate = metadata["sample_rate"]
+        num_channels = metadata["num_channels"]
+        # Read raw audio data
+        with open(raw_path, "rb") as f:
+            audio_data = f.read()
+
+        if not audio_data:
+            logger.error(f"No audio data found for call {call_id}")
+            return None
+        # Convert raw PCM to MP3
+        with io.BytesIO() as wav_buffer:
+            with wave.open(wav_buffer, "wb") as wf:
+                wf.setsampwidth(2)  # 16-bit
+                wf.setnchannels(num_channels)
+                wf.setframerate(sample_rate)
+                wf.writeframes(audio_data)
+            wav_buffer.seek(0)
+            audio = AudioSegment.from_wav(wav_buffer)
+            mp3_buffer = io.BytesIO()
+            audio.export(mp3_buffer, format="mp3", bitrate="64k")
+            return mp3_buffer.getvalue()
+    finally:
+        # Clean up local files safely
+        try:
+            # os.unlink(raw_path)
+            # os.unlink(metadata_path)
+            logger.debug(f"Cleaned up local files for call {call_id}")
+        except Exception as e:
+            logger.warning(f"Failed to clean up local files for call {call_id}: {str(e)}")
+
+
 async def upload_recording_to_s3(call_id: str) -> str | None:
     """Convert raw audio file to MP3 and upload to S3."""
     try:
@@ -132,57 +169,19 @@ async def upload_recording_to_s3(call_id: str) -> str | None:
             logger.error(f"Audio files for call {call_id} not found after waiting")
             return None
 
-        # Read metadata
-        async with aiofiles.open(metadata_path, "r") as f:
-            metadata = json.loads(await f.read())
+        # Offload blocking operations to a thread
+        mp3_data = await asyncio.to_thread(
+            _process_and_convert_audio, raw_path, metadata_path, call_id
+        )
 
-        sample_rate = metadata["sample_rate"]
-        num_channels = metadata["num_channels"]
+        # Upload to S3
+        recording_url = await save_to_s3(mp3_data, "audio/mpeg", "mp3", RECORDING_FOLDER, call_id)
 
-        # Read raw audio data
-        async with aiofiles.open(raw_path, "rb") as f:
-            audio_data = await f.read()
-
-        if not audio_data:
-            logger.error(f"No audio data found for call {call_id}")
-            return None
-
-        logger.info(f"Converting and uploading {len(audio_data)} bytes of audio for call {call_id}")
-
-        # Convert raw PCM to MP3
-        with io.BytesIO() as wav_buffer:
-            with wave.open(wav_buffer, "wb") as wf:
-                wf.setsampwidth(2)  # 16-bit
-                wf.setnchannels(num_channels)
-                wf.setframerate(sample_rate)
-                wf.writeframes(audio_data)
-
-            wav_buffer.seek(0)
-            audio = AudioSegment.from_wav(wav_buffer)
-
-            # Export as MP3
-            mp3_buffer = io.BytesIO()
-            audio.export(mp3_buffer, format="mp3", bitrate="64k")
-            mp3_buffer.seek(0)
-
-            # Upload to S3
-            recording_url = await save_to_s3(
-                mp3_buffer.getvalue(), "audio/mpeg", "mp3", RECORDING_FOLDER, call_id
-            )
-
-            if recording_url:
-                logger.info(f"Successfully uploaded recording for call {call_id}")
-                # Clean up local files
-                try:
-                    raw_path.unlink()
-                    metadata_path.unlink()
-                    logger.debug(f"Cleaned up local files for call {call_id}")
-                except Exception as e:
-                    logger.warning(f"Failed to clean up local files for call {call_id}: {str(e)}")
-                return recording_url
-            else:
-                logger.error(f"Failed to upload recording for call {call_id}")
-                return None
+        if recording_url:
+            logger.info(f"Successfully uploaded recording for call {call_id}")
+        else:
+            logger.error(f"Failed to upload recording for call {call_id}")
+        return recording_url
 
     except Exception as e:
         logger.error(f"Error uploading audio recording: {str(e)}", exc_info=True)
@@ -273,3 +272,23 @@ def get_recording_url(call_id: str) -> str:
     """Returns the S3 URL for the recording."""
     region = api_config.AWS_REGION
     return f"https://{BUCKET_NAME}.s3.{region}.amazonaws.com/{RECORDING_FOLDER}/{call_id}.mp3"
+
+
+async def save_audio(server_name: str, audio: bytes, sample_rate: int, num_channels: int):
+    import datetime
+
+    if len(audio) > 0:
+        filename = (
+            f"{server_name}_recording_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.wav"
+        )
+        with io.BytesIO() as buffer:
+            with wave.open(buffer, "wb") as wf:
+                wf.setsampwidth(2)
+                wf.setnchannels(num_channels)
+                wf.setframerate(sample_rate)
+                wf.writeframes(audio)
+            async with aiofiles.open(filename, "wb") as file:
+                await file.write(buffer.getvalue())
+        logger.info(f"Merged audio saved to {filename}")
+    else:
+        logger.info("No audio data to save")

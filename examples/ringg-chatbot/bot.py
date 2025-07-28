@@ -35,6 +35,7 @@ from utils.llm_functions.dtmf_output import dtmf_output_handler, dtmf_output_too
 from utils.llm_functions.end_call_handler import end_call_function
 from utils.llm_functions.generic_function import generic_function_handler
 from utils.llm_functions.query_kb import query_knowledge_base
+from utils.llm_functions.stay_on_line import stay_on_line_handler, stay_on_line_tool
 from utils.llm_functions.switch_language import switch_language_handler, switch_language_tool
 from utils.llm_functions.wait_for_dtmf import wait_for_dtmf_handler, wait_for_dtmf_tool
 from utils.pipeline import (
@@ -45,6 +46,7 @@ from utils.pipeline import (
     initialize_user_idle,
     initialize_voicemail_detector,
 )
+from utils.stay_on_line_processor import StayOnLineProcessor
 from utils.stt import initialize_stt_service
 from utils.tools import base_tools, rag_tool
 from utils.transcript import TranscriptHandler, save_audio_to_file
@@ -111,14 +113,18 @@ class TTSCompletionListener(FrameProcessor):
             self.waiting_for_final_tts = False  # Reset the flag
 
 
-def get_telephony_serialiser(provider, stream_id):
+def get_telephony_serialiser(provider, stream_id, call_id):
     if provider == "plivo":
         return PlivoFrameSerializer(
             stream_id=stream_id, params=PlivoFrameSerializer.InputParams(auto_hang_up=False)
         )
     elif provider == "twilio":
         return TwilioFrameSerializer(
-            stream_sid=stream_id, params=TwilioFrameSerializer.InputParams(auto_hang_up=False)
+            stream_sid=stream_id,
+            call_sid=call_id,
+            account_sid=api_config.TWILIO_ACCOUNT_SID,
+            auth_token=api_config.TWILIO_AUTH_TOKEN,
+            params=TwilioFrameSerializer.InputParams(auto_hang_up=True),
         )
     elif provider == "exotel":
         return ExotelFrameSerializer(stream_sid=stream_id)
@@ -172,6 +178,7 @@ async def run_bot(
     use_tts_cache = False  # Default for TTS caching
     vad_input = None  # Default VAD input
     # Override defaults with call_config if provided
+    llm_temperature = 0.3
 
     function_call_monitor = list()
 
@@ -183,6 +190,7 @@ async def run_bot(
         llm_provider = call_config.get(
             "llm_provider", llm_provider
         )  # Getting llm_provider from config
+        llm_temperature = call_config.get("llm_temperature", llm_temperature)
         tts_provider = call_config.get("tts_provider", tts_provider)
         tts_voice = call_config.get("voice", tts_voice)
         intro_message = call_config.get("intro_message") or intro_message
@@ -201,8 +209,6 @@ async def run_bot(
         # Create audio processor if we're recording locally
         if record_locally:
             audio_buffer = AudioBufferProcessor(
-                sample_rate=8000,
-                num_channels=1,  # Mono
                 buffer_size=0,  # Only trigger at end of recording
             )
 
@@ -259,7 +265,8 @@ async def run_bot(
             vad_enabled=True,
             vad_analyzer=SileroVADAnalyzer(),
             audio_in_passthrough=True,
-            serializer=get_telephony_serialiser(telephony_provider, stream_id),
+            serializer=get_telephony_serialiser(telephony_provider, stream_id, call_id),
+            # audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
             # audio_in_filter=NoisereduceFilter(),
         ),
     )
@@ -268,8 +275,11 @@ async def run_bot(
     llm = initialize_llm_service(
         llm_provider=llm_provider,
         llm_model=llm_model,
+        temperature=llm_temperature,
         azure_deployment=call_config.get("azure_deployment") if call_config else None,
     )
+
+    stay_on_line_processor = None
 
     # In the run_bot function, before defining end_call_function
     task_references = []
@@ -308,6 +318,12 @@ async def run_bot(
         tool_candidates.append((wait_for_dtmf_tool, wait_for_dtmf_tool["name"], "wait_for_dtmf"))
         dedup_names.add(wait_for_dtmf_tool["name"])
 
+    # Stay on line tool
+    if "stay_on_line" in prompt:
+        tool_candidates.append((stay_on_line_tool, stay_on_line_tool["name"], "stay_on_line"))
+        dedup_names.add(stay_on_line_tool["name"])
+        stay_on_line_processor = StayOnLineProcessor(llm_provider=llm_provider)
+
     # Custom tools from call_config
     if call_config and call_config.get("tools"):
         for tool in call_config["tools"]:
@@ -335,7 +351,7 @@ async def run_bot(
             final_message_done_event,
             function_call_monitor,
             bot_logger,
-            None,
+            transport,
         ),
         "query_knowledge_base": lambda fn,
         tool_call_id,
@@ -439,6 +455,22 @@ async def run_bot(
             call_config.get("dtmf_input", {}).get("timeout", 5.0),
             bot_logger,
         ),
+        "stay_on_line": lambda fn,
+        tool_call_id,
+        args,
+        llm,
+        context,
+        result_callback: stay_on_line_handler(
+            fn,
+            tool_call_id,
+            args,
+            llm,
+            context,
+            result_callback,
+            function_call_monitor,
+            stay_on_line_processor,
+            bot_logger,
+        ),
     }
 
     # Final tool list and registration
@@ -500,8 +532,33 @@ async def run_bot(
     context.stream_id = stream_id
     context_aggregator = llm.create_context_aggregator(context)
 
+    user_idle = initialize_user_idle(
+        idle_timeout_warning,
+        idle_timeout_end,
+        lambda idle_proc: end_callback(
+            idle_proc,
+            telephony_provider,
+            call_id,
+            stream_id,
+            websocket_client,
+            callback_call_id,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+            function_call_monitor,
+            bot_logger,
+            transport,
+            record_locally,
+        ),
+        lambda idle_proc: warning_callback(
+            idle_proc, user_idle, context, function_call_monitor, llm_provider, bot_logger
+        ),
+    )
+
     pipeline_steps = [
         transport.input(),  # Websocket input from client
+        user_idle,
     ]
 
     initialize_stt_mute_strategy(mute_during_intro, mute_while_bot_speaking, pipeline_steps)
@@ -529,7 +586,7 @@ async def run_bot(
             task_references,
             function_call_monitor,
             bot_logger,
-            None,
+            transport,
             record_locally,
         ),
         function_call_monitor,
@@ -549,40 +606,19 @@ async def run_bot(
             task_references,
             function_call_monitor,
             bot_logger,
-            None,
+            transport,
             record_locally,
         ),
         pipeline_steps,
     )
     initialize_filler_config(call_config, transport, tts_voice, language, pipeline_steps)
+    if stay_on_line_processor:
+        pipeline_steps.append(stay_on_line_processor)
     initialise_dtmf_input(call_config, pipeline_steps)
-    user_idle = initialize_user_idle(
-        idle_timeout_warning,
-        idle_timeout_end,
-        lambda idle_proc: end_callback(
-            idle_proc,
-            telephony_provider,
-            call_id,
-            stream_id,
-            websocket_client,
-            callback_call_id,
-            context_aggregator,
-            transcript_handler,
-            task,
-            task_references,
-            function_call_monitor,
-            bot_logger,
-            None,
-            record_locally,
-        ),
-        lambda idle_proc: warning_callback(
-            idle_proc, user_idle, context, function_call_monitor, bot_logger
-        ),
-    )
+
     pipeline_steps.extend(
         [
             transcript.user(),
-            user_idle,
             context_aggregator.user(),
             llm,  # LLM
             tts,  # Text-To-Speech

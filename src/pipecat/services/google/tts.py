@@ -412,6 +412,7 @@ class GoogleTTSService(TTSService):
 
     class InputParams(BaseModel):
         language: Optional[Language] = Language.EN
+        rate: Optional[float] = 1.0
 
     def __init__(
         self,
@@ -431,6 +432,7 @@ class GoogleTTSService(TTSService):
             "language": self.language_to_service_language(params.language)
             if params.language
             else "en-US",
+            "rate": params.rate,
         }
         self.set_voice(voice_id)
         self._client: texttospeech_v1.TextToSpeechAsyncClient = self._create_client(
@@ -487,6 +489,7 @@ class GoogleTTSService(TTSService):
                 streaming_audio_config=texttospeech_v1.StreamingAudioConfig(
                     audio_encoding=texttospeech_v1.AudioEncoding.PCM,
                     sample_rate_hertz=self.sample_rate,
+                    speaking_rate=self._settings["rate"],
                 ),
             )
             config_request = texttospeech_v1.StreamingSynthesizeRequest(

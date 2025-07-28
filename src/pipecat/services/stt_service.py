@@ -147,8 +147,6 @@ class STTService(AIService):
         if self._muted and ((not self._voicemail_detect) or self._first_speech_handled):
             return
         await self.process_generator(self.run_stt(frame.audio))
-        if hasattr(self, "_audio_passthrough") and self._audio_passthrough:
-            await self.push_frame(frame, direction)
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         """Process frames, handling VAD events and audio segmentation.

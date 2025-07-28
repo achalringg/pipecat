@@ -107,7 +107,6 @@ class FastAPIWebsocketClient:
         self._leave_counter -= 1
         if self._leave_counter > 0:
             return
-
         if self.is_connected and not self.is_closing:
             self._closing = True
             await self._websocket.close()
