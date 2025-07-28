@@ -109,7 +109,8 @@ async def end_call(
             return True
         elif provider == "convox":
             if websocket.client_state != WebSocketState.DISCONNECTED:
-                await websocket.close()
+                await transport.input().cancel(CancelFrame())
+                await transport.output().process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
             return True
         elif provider == "livekit":
             # make a call to calling backend with status as completed
