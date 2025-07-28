@@ -1,0 +1,171 @@
+name: Smart Auto-Release on PR Merge
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [dv-stage]
+
+env:
+  PACKAGE_NAME: "dv-pipecat-ai"
+  REQUIREMENTS_FILE: "examples/ringg-chatbot/remote-requirements.txt"
+
+jobs:
+  smart-release:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      pull-requests: write
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        token: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.10'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install build twine requests packaging
+
+    - name: Check for src/pipecat changes
+      id: check-changes
+      run: |
+        echo "Checking for changes in src/pipecat..."
+        if git diff --name-only ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }} | grep -q "src/pipecat"; then
+          echo "HAS_PIPECAT_CHANGES=true" >> $GITHUB_OUTPUT
+          echo "✅ Found changes in src/pipecat"
+        else
+          echo "HAS_PIPECAT_CHANGES=false" >> $GITHUB_OUTPUT
+          echo "ℹ️  No changes in src/pipecat detected"
+        fi
+
+    - name: Get current versions
+      if: steps.check-changes.outputs.HAS_PIPECAT_CHANGES == 'true'
+      id: versions
+      run: |
+        echo "Getting current versions..."
+        
+        # Get latest PyPI version using helper script
+        PYPI_VERSION=$(python scripts/get-pypi-version.py ${{ env.PACKAGE_NAME }})
+        echo "PYPI_VERSION=$PYPI_VERSION" >> $GITHUB_OUTPUT
+        
+        # Get remote-requirements.txt version
+        if [ -f "${{ env.REQUIREMENTS_FILE }}" ]; then
+          REQUIREMENTS_VERSION=$(grep "${{ env.PACKAGE_NAME }}" ${{ env.REQUIREMENTS_FILE }} | sed -n 's/.*==\([^]]*\).*/\1/p')
+          echo "REQUIREMENTS_VERSION=$REQUIREMENTS_VERSION" >> $GITHUB_OUTPUT
+        else
+          echo "REQUIREMENTS_VERSION=0.0.0.dev0" >> $GITHUB_OUTPUT
+        fi
+        
+        echo "📊 Version Status:"
+        echo "   PyPI version: $PYPI_VERSION"
+        echo "   Requirements version: $REQUIREMENTS_VERSION"
+
+    - name: Decide release action
+      if: steps.check-changes.outputs.HAS_PIPECAT_CHANGES == 'true'
+      id: decision
+      run: |
+        PYPI_VERSION="${{ steps.versions.outputs.PYPI_VERSION }}"
+        REQUIREMENTS_VERSION="${{ steps.versions.outputs.REQUIREMENTS_VERSION }}"
+        
+        echo "🤔 Decision Logic:"
+        echo "   PyPI version: $PYPI_VERSION"
+        echo "   Requirements version: $REQUIREMENTS_VERSION"
+        
+        if [ "$PYPI_VERSION" = "$REQUIREMENTS_VERSION" ]; then
+          echo "SHOULD_RELEASE=true" >> $GITHUB_OUTPUT
+          echo "REASON=Versions match - auto-bumping needed" >> $GITHUB_OUTPUT
+          echo "✅ Decision: AUTO-RELEASE (versions match)"
+        else
+          echo "SHOULD_RELEASE=false" >> $GITHUB_OUTPUT
+          echo "REASON=Developer already updated version" >> $GITHUB_OUTPUT
+          echo "⏭️  Decision: SKIP (developer handled versioning)"
+        fi
+
+    - name: Skip release notification
+      if: steps.check-changes.outputs.HAS_PIPECAT_CHANGES == 'false' || steps.decision.outputs.SHOULD_RELEASE == 'false'
+      run: |
+        if [ "${{ steps.check-changes.outputs.HAS_PIPECAT_CHANGES }}" = "false" ]; then
+          echo "⏭️  SKIPPING: No src/pipecat changes detected"
+          SKIP_REASON="No src/pipecat changes in this PR"
+        else
+          echo "⏭️  SKIPPING: ${{ steps.decision.outputs.REASON }}"
+          SKIP_REASON="Developer already updated version"
+        fi
+        echo "Skip reason: $SKIP_REASON"
+
+    - name: Calculate new version
+      if: steps.decision.outputs.SHOULD_RELEASE == 'true'
+      id: new-version
+      run: |
+        CURRENT_VERSION="${{ steps.versions.outputs.PYPI_VERSION }}"
+        echo "📈 Calculating new version from: $CURRENT_VERSION"
+        
+        # Use helper script to increment version
+        NEW_VERSION=$(python scripts/increment-version.py "$CURRENT_VERSION")
+        
+        echo "NEW_VERSION=$NEW_VERSION" >> $GITHUB_OUTPUT
+        echo "🚀 New version will be: $NEW_VERSION"
+
+    - name: Build package
+      if: steps.decision.outputs.SHOULD_RELEASE == 'true'
+      run: |
+        echo "🔨 Building package..."
+        python -m build
+        echo "✅ Package built successfully"
+        ls -la dist/
+
+    - name: Publish to PyPI
+      if: steps.decision.outputs.SHOULD_RELEASE == 'true'
+      uses: pypa/gh-action-pypi-publish@release/v1
+      with:
+        print-hash: true
+        verbose: true
+
+    - name: Update remote-requirements.txt
+      if: steps.decision.outputs.SHOULD_RELEASE == 'true'
+      run: |
+        NEW_VERSION="${{ steps.new-version.outputs.NEW_VERSION }}"
+        echo "📝 Updating ${{ env.REQUIREMENTS_FILE }} with version $NEW_VERSION"
+        
+        # Update the version in remote-requirements.txt
+        sed -i.bak "s/${{ env.PACKAGE_NAME }}\[.*\]==.*/${{ env.PACKAGE_NAME }}[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,google,groq,sentry,soundfile]==$NEW_VERSION/" ${{ env.REQUIREMENTS_FILE }}
+        
+        # Show the change
+        echo "📋 Updated requirements file:"
+        grep "${{ env.PACKAGE_NAME }}" ${{ env.REQUIREMENTS_FILE }}
+        
+        # Configure git
+        git config --local user.email "action@github.com"
+        git config --local user.name "GitHub Action"
+        
+        # Commit the change
+        git add ${{ env.REQUIREMENTS_FILE }}
+        git commit -m "🤖 Auto-bump pipecat version to $NEW_VERSION"
+        
+        # Push to dv-stage
+        git push origin HEAD:dv-stage
+
+    - name: Success notification
+      if: steps.decision.outputs.SHOULD_RELEASE == 'true'
+      run: |
+        NEW_VERSION="${{ steps.new-version.outputs.NEW_VERSION }}"
+        echo "🎉 SUCCESS: Auto-release completed!"
+        echo "   📦 Published: ${{ env.PACKAGE_NAME }} v$NEW_VERSION"
+        echo "   🔗 PyPI: https://pypi.org/project/${{ env.PACKAGE_NAME }}/$NEW_VERSION/"
+        echo "   📝 Updated: ${{ env.REQUIREMENTS_FILE }}"
+        echo "   🚀 Deployment will proceed automatically"
+
+    - name: Error notification
+      if: failure() && steps.decision.outputs.SHOULD_RELEASE == 'true'
+      run: |
+        echo "❌ ERROR: Auto-release failed!"
+        echo "Check the workflow logs for details."

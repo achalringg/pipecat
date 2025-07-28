@@ -36,6 +36,30 @@ ruff check --select I
 ./scripts/pre-commit.sh
 ```
 
+### Release Management
+**🚀 Smart Auto-Release System** - Automated version management and deployment
+
+```bash
+# Developer workflow (unchanged):
+# 1. Make changes to src/pipecat
+# 2. Create PR to dv-stage → Merge
+# 3. Everything else is automatic!
+
+# Manual version utilities (if needed):
+python scripts/version-utils.py info      # Check version status
+python scripts/version-utils.py check     # Verify version consistency
+python scripts/version-utils.py update 0.0.75.dev123  # Manual version update
+```
+
+**How it works:**
+- ✅ **Auto-detects** when `src/pipecat` changes
+- ✅ **Smart versioning** - only releases when needed
+- ✅ **PyPI publishing** with error handling and retries
+- ✅ **Deployment coordination** with package verification
+- ✅ **Zero developer overhead** - respects manual versioning
+
+See **[docs/AUTO_RELEASE.md](docs/AUTO_RELEASE.md)** for complete documentation.
+
 ### Ringg Chatbot Development (Primary Codebase)
 The main development work happens in `examples/ringg-chatbot/`, which is a production telephony chatbot system.
 
