@@ -74,6 +74,9 @@ if os.path.isdir(SECRETS_DIR):
         "WEAVIATE_HOST",
         "TWILIO_ACCOUNT_SID",
         "TWILIO_AUTH_TOKEN",
+        "CONVOX_API_URL",
+        "CONVOX_API_KEY",
+        "CONVOX_API_SECRET",
     ]
     loaded_secrets_count = 0
     for secret_name in secrets_to_read:
@@ -132,6 +135,8 @@ class Config(BaseSettings):
     WEAVIATE_HOST: str = "weaviate_host"
     TWILIO_ACCOUNT_SID: str = "twilio_account_sid"
     TWILIO_AUTH_TOKEN: str = "twilio_auth_token"
+    CONVOX_API_URL: str = "convox_api_url"
+    CONVOX_API_KEY: str = "convox_api_key"
 
     class Config:
         # Keep env_file for local development fallback, although environment vars take precedence.

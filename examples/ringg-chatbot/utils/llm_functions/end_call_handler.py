@@ -107,6 +107,10 @@ async def end_call(
                 #     record_locally,
                 # )
             return True
+        elif provider == "convox":
+            if websocket.client_state != WebSocketState.DISCONNECTED:
+                await websocket.close()
+            return True
         elif provider == "livekit":
             # make a call to calling backend with status as completed
             await update_webcall_status(
