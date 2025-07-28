@@ -21,6 +21,9 @@ from env_config import api_config
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
+
+# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
+from pipecat.utils import logger_config
 from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.status import HTTP_503_SERVICE_UNAVAILABLE  # Import status code
@@ -32,9 +35,6 @@ from utils.tts import (
     get_tts_file_from_redis,  # Import the new function
     put_file_on_redis,
 )
-
-# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
-from pipecat.utils import logger_config
 
 # Add after the existing imports
 session = aioboto3.Session(
@@ -242,13 +242,13 @@ async def make_plivo_inbound_call(request: Request):
         call_sid = parsed_params.get("CallUUID", [None])[0]
         client = parsed_params.get("client", [None])[0]
 
-        if client == "practo":
-            url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound?client=practo"
+        if client is not None:
+            url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound?client={client}"
         else:
             url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound"
 
         logger.info(
-            f"Data received: from_number={from_number}, to_number={to_number}, call_sid={call_sid}",
+            f"Data received: from_number={from_number}, to_number={to_number}, call_sid={call_sid}, url= {url}",
             call_id=call_sid,
         )
 
