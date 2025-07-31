@@ -64,12 +64,39 @@ class BackgroundAudioManager:
             logger.error(f"Audio ID '{audio_config.get('audio_id')}' not found in mapping")
             return None
 
+        # Validate and sanitize volume parameter (float between 0 and 1)
+        client_volume = audio_config.get("volume")
+        if isinstance(client_volume, (int, float)) and 0 <= client_volume <= 1:
+            volume = float(client_volume)
+        else:
+            volume = original_audio["volume"]
+            if client_volume is not None:
+                logger.warning(f"Invalid volume value '{client_volume}', using default: {volume}")
+
+        # Validate and sanitize mixing parameter (boolean)
+        client_mixing = audio_config.get("mixing")
+        if isinstance(client_mixing, bool):
+            mixing = client_mixing
+        else:
+            mixing = original_audio["mixing"]
+            if client_mixing is not None:
+                logger.warning(f"Invalid mixing value '{client_mixing}', using default: {mixing}")
+
+        # Validate and sanitize loop parameter (boolean)
+        client_loop = audio_config.get("loop")
+        if isinstance(client_loop, bool):
+            loop = client_loop
+        else:
+            loop = original_audio["loop"]
+            if client_loop is not None:
+                logger.warning(f"Invalid loop value '{client_loop}', using default: {loop}")
+
         audio_config = {
             "audio_id": audio_config["audio_id"],
             "file_path": original_audio["file_path"],
-            "volume": audio_config.get("volume", original_audio["volume"]),
-            "mixing": audio_config.get("mixing", original_audio["mixing"]),
-            "loop": audio_config.get("loop", original_audio["loop"]),
+            "volume": volume,
+            "mixing": mixing,
+            "loop": loop,
         }
 
         # Create sound files mapping for the mixer
