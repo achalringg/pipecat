@@ -118,7 +118,7 @@ def initialize_tts_service(
     elif tts_provider == "google":
         voice_lower = voice.lower()
         is_chirp_or_journey = ("chirp" in voice_lower) or ("journey" in voice_lower)
-        google_speed = kwargs.get("voice_config", {}).get("speed", "1.0")
+        google_speed = str(kwargs.get("voice_config", {}).get("speed", "1.0"))
 
         if is_chirp_or_journey:
             voice = f"{str(language_to_google_tts_language(Language(language))).lower()}-{str(voice).lower()}"

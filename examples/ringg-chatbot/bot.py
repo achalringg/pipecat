@@ -20,6 +20,7 @@ from env_config import api_config
 from loguru import logger
 from rag.weaviate_script import get_weaviate_client
 from starlette.websockets import WebSocket
+from utils.background_audio import background_audio_manager
 from utils.callbacks import end_callback, warning_callback
 from utils.frames_monitor import BotSpeakingFrameMonitor
 from utils.generic_functions.cleanup import cleanup_connection
@@ -58,10 +59,7 @@ from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 
 # First-Party Imports
-from pipecat.frames.frames import (
-    BotStoppedSpeakingFrame,
-    Frame,
-)
+from pipecat.frames.frames import BotStoppedSpeakingFrame, Frame, MixerEnableFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
@@ -131,11 +129,8 @@ def get_telephony_serialiser(provider, stream_id, call_id):
     elif provider == "convox":
         # ConVox sends 16kHz audio
         return ConVoxFrameSerializer(
-            stream_id=stream_id, 
-            params=ConVoxFrameSerializer.InputParams(
-                convox_sample_rate=16000,
-                auto_hang_up=False
-            )
+            stream_id=stream_id,
+            params=ConVoxFrameSerializer.InputParams(convox_sample_rate=16000, auto_hang_up=False),
         )
     elif provider == "custom":
         return ExotelFrameSerializer(stream_sid=stream_id)
@@ -181,6 +176,9 @@ async def run_bot(
     llm_temperature = 0.3
 
     function_call_monitor = list()
+    # Configure background audio mixer if audio ID is provided
+    background_mixer = None
+    background_audio_config = None
 
     if call_config:
         bot_logger.debug("Overrriding values", call_config)
@@ -241,6 +239,21 @@ async def run_bot(
         vad_input = call_config.get("vad_input")
         vocab = call_config.get("vocab", [])  # Get vocab list, default to empty if not present
         use_tts_cache = call_config.get("use_tts_cache", use_tts_cache)  # Get TTS cache flag
+        if call_config.get("background_audio_config"):
+            background_audio_config = call_config.get("background_audio_config")
+            background_mixer = background_audio_manager.create_mixer_from_audio_config(
+                background_audio_config
+            )
+            if background_mixer:
+                bot_logger.info(
+                    f"Background audio enabled with audio ID: {background_audio_config['audio_id']}"
+                )
+            else:
+                bot_logger.warning(
+                    f"Failed to create background audio mixer for audio ID: {background_audio_config['audio_id']}"
+                )
+        else:
+            bot_logger.info("No background audio ID provided, skipping background audio")
 
     # Create the final_message_done_event for synchronization
     final_message_done_event = asyncio.Event()
@@ -266,6 +279,7 @@ async def run_bot(
             vad_analyzer=SileroVADAnalyzer(),
             audio_in_passthrough=True,
             serializer=get_telephony_serialiser(telephony_provider, stream_id, call_id),
+            audio_out_mixer=background_mixer,
             # audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
             # audio_in_filter=NoisereduceFilter(),
         ),
@@ -643,8 +657,7 @@ async def run_bot(
 
     audio_in_sample_rate = 16000 if telephony_provider == "convox" else 8000
     audio_out_sample_rate = 16000 if telephony_provider == "convox" else 8000
-    
-    
+
     task = PipelineTask(
         pipeline,
         params=PipelineParams(
@@ -666,9 +679,17 @@ async def run_bot(
         # Start recording if enabled
         if record_locally and audio_buffer:
             await audio_buffer.start_recording()
+
+        # Start background audio if audio ID is provided
+        if background_mixer and background_audio_config:
+            bot_logger.info(
+                f"Starting background audio with audio ID: {background_audio_config['audio_id']}"
+            )
+            # Enable the mixer
+            await task.queue_frame(MixerEnableFrame(True))
+
         # Kick off the conversation, using cache if enabled/available
         # Pass the transport object to the cache function
-
 
         await say_with_cache(
             tts,
