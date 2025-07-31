@@ -230,6 +230,34 @@ async def inbound_plivo_hangup_callback(request: Request):
         logger.error(f"Exception occurred in inbound_plivo_hangup_callback: {e}", call_id=call_sid)
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
+@router.get("/plivo/capture_extention")
+@router.post("/plivo/capture_extention")
+async def capture_extention(request: Request):
+    global ngrok_url
+    # request_body = await request.body()
+
+    query_params = dict(request.query_params)
+
+    logger.info(f"capture_extention query_params: {query_params}")
+    # Build URL with all query parameters
+    url_string = f"{ngrok_url}/pc/v1/inbound_call"
+
+    # Add all query parameters from the request
+    params = []
+    for key, value in query_params.items():
+        params.append(f"{key}={value}")
+
+    if params:
+        url_string += "?" + "&".join(params)
+
+    response_str = f"""
+    <Response>
+        <GetDigits action="{url_string}" method="POST" numDigits="4">
+        </GetDigits>
+    </Response>
+    """
+    return HTMLResponse(response_str, media_type="application/xml")
+
 
 @router.post("/inbound_call")
 async def make_plivo_inbound_call(request: Request):
@@ -237,18 +265,28 @@ async def make_plivo_inbound_call(request: Request):
         request_body = await request.body()
         body_str = request_body.decode("utf-8")
         parsed_params = parse_qs(body_str)
+
         from_number = parsed_params.get("From", [None])[0]
         to_number = parsed_params.get("To", [None])[0]
         call_sid = parsed_params.get("CallUUID", [None])[0]
         client = parsed_params.get("client", [None])[0]
+        digits = parsed_params.get("Digits", [None])[0]
+        # Build the URL with appropriate query parameters
+        url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound"
 
+        # Add query parameters as needed
+        params = []
+        if digits is not None:
+            params.append(f"digits={digits}")
         if client is not None:
-            url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound?client={client}"
-        else:
-            url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound"
+            params.append(f"client={client}")
+
+        # Append parameters to URL if any exist
+        if params:
+            url = f"{url}?{'&'.join(params)}"
 
         logger.info(
-            f"Data received: from_number={from_number}, to_number={to_number}, call_sid={call_sid}, url= {url}",
+            f"Data received: from_number={from_number}, to_number={to_number}, call_sid={call_sid}, url= {url}, digits= {digits}",
             call_id=call_sid,
         )
 
@@ -622,21 +660,19 @@ async def plivo_transfer_xml(target: str = Query(...)):
     # Basic check for SIP URI format (adjust regex as needed)
     if re.match(r"^sip:.*@.*", target):
         xml_content = f"""
-<Response>
-    <Dial>
-        <Sip>{target}</Sip>
-    </Dial>
-</Response>
-"""
+            <Response>
+                <Dial>
+                    <Sip>{target}</Sip>
+                </Dial>
+            </Response>"""
     else:
         # Assume it's a PSTN number
         xml_content = f"""
-<Response>
-    <Dial>
-        <Number>{target}</Number>
-    </Dial>
-</Response>
-"""
+            <Response>
+                <Dial>
+                    <Number>{target}</Number>
+                </Dial>
+            </Response>"""
     logger.debug(f"Generated XML: {xml_content}")
     return HTMLResponse(xml_content.strip(), media_type="application/xml")
 
@@ -1311,43 +1347,51 @@ async def convox_websocket_endpoint(
     try:
         connection_event = await websocket.receive_json()
         logger.info(f"ConVox first event received: {connection_event}")
-        
+
         event_type = connection_event.get("event") or connection_event.get("event_type")
-    
+
         if event_type == "Connection Established":
             call_id = connection_event.get("callid")
             caller = connection_event.get("caller")
             if caller and caller.startswith("+"):
                 caller = caller[1:]
-            
+
             start_event = await websocket.receive_json()
             logger.info(f"ConVox start event received: {start_event}")
-            
+
             if start_event.get("event") != "start":
-                raise ValueError(f"Expected 'start' event after connection, got '{start_event.get('event')}'")
-                
+                raise ValueError(
+                    f"Expected 'start' event after connection, got '{start_event.get('event')}'"
+                )
+
         elif event_type == "start":
             start_event = connection_event
             logger.info(f"ConVox start event received as first event: {start_event}")
-            
+
             start_details = start_event.get("start", {})
             call_id = start_details.get("callId") or start_details.get("call_id")
-            
+
         elif event_type == "connected":
             start_event = await websocket.receive_json()
             logger.info(f"ConVox start event received after connected: {start_event}")
-            
+
             if start_event.get("event") != "start":
-                raise ValueError(f"Expected 'start' event after connected, got '{start_event.get('event')}'")
-                
+                raise ValueError(
+                    f"Expected 'start' event after connected, got '{start_event.get('event')}'"
+                )
+
             start_details = start_event.get("start", {})
             call_id = start_details.get("callId") or start_details.get("call_id")
-            
+
         else:
             logger.warning(f"Unexpected first event type: {event_type}, treating as start event")
             start_event = connection_event
             start_details = start_event.get("start", {})
-            call_id = start_details.get("callId") or start_details.get("call_id") or connection_event.get("callid")
+            call_id = (
+                start_details.get("callId")
+                or start_details.get("call_id")
+                or connection_event.get("callid")
+            )
 
         # Extract details from start event
         start_details = start_event.get("start", {})
@@ -1439,17 +1483,33 @@ async def convox_websocket_endpoint(
 
     except WebSocketDisconnect as e:
         if e.code == 1000:
-            logger.info("ConVox WebSocket closed normally", call_id=final_callback_id or call_id or "unknown")
+            logger.info(
+                "ConVox WebSocket closed normally",
+                call_id=final_callback_id or call_id or "unknown",
+            )
             if final_callback_id or call_id:
                 await update_call_status(final_callback_id or call_id, "completed", "convox")
         else:
-            logger.warning(f"ConVox WebSocket closed abnormally: {e}", call_id=final_callback_id or call_id or "unknown")
+            logger.warning(
+                f"ConVox WebSocket closed abnormally: {e}",
+                call_id=final_callback_id or call_id or "unknown",
+            )
             if final_callback_id or call_id:
-                await update_call_status(final_callback_id or call_id, "failed", "convox", f"WebSocket closed abnormally: {e}")
+                await update_call_status(
+                    final_callback_id or call_id,
+                    "failed",
+                    "convox",
+                    f"WebSocket closed abnormally: {e}",
+                )
     except Exception as e:
-        logger.exception(f"Error in ConVox WebSocket endpoint: {e}", call_id=final_callback_id or call_id or "unknown")
+        logger.exception(
+            f"Error in ConVox WebSocket endpoint: {e}",
+            call_id=final_callback_id or call_id or "unknown",
+        )
         if final_callback_id or call_id:
-            await update_call_status(final_callback_id or call_id, "failed", "convox", f"Exception: {e}")
+            await update_call_status(
+                final_callback_id or call_id, "failed", "convox", f"Exception: {e}"
+            )
     finally:
         # Clean up using the most recent call_id or final_callback_id
         cleanup_id = final_callback_id or call_id

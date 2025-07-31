@@ -15,7 +15,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      id-token: write
       pull-requests: write
 
     steps:
@@ -127,6 +126,7 @@ jobs:
       if: steps.decision.outputs.SHOULD_RELEASE == 'true'
       uses: pypa/gh-action-pypi-publish@release/v1
       with:
+        password: ${{ secrets.PYPI_API_TOKEN }}
         print-hash: true
         verbose: true
 

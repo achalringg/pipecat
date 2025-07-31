@@ -276,6 +276,47 @@ For deep understanding of the Pipecat framework architecture:
   - AI services integration (LLMService, STTService, TTSService)
   - Complete code flow patterns and when to use different approaches
 
+## Performance & Async Requirements
+
+### Critical Performance Considerations
+
+**⚡ Async Processing - Never Block the Event Loop**
+- **MANDATORY**: All operations must be async and non-blocking
+- Use `await` for I/O operations (file reads, network calls, database queries)
+- Use `asyncio.create_task()` or `asyncio.gather()` for concurrent operations
+- Never use blocking calls like `time.sleep()` - use `asyncio.sleep()` instead
+- Avoid synchronous file I/O - use `aiofiles` or async equivalents
+- Database operations must use async drivers (asyncpg, aiomysql, etc.)
+
+**🎯 Ultra-Low Latency Voice AI**
+- **Target**: Minimize time from "user stops speaking" → "bot starts speaking"
+- **Critical Path**: STT processing → LLM response → TTS generation → audio output
+- Every millisecond matters for natural conversation flow
+- Optimize each pipeline stage for minimal latency:
+  - STT: Use streaming transcription services (Deepgram, AssemblyAI)
+  - LLM: Choose fast models, optimize prompts, use streaming responses
+  - TTS: Cache common responses, use low-latency providers (Cartesia, ElevenLabs)
+  - Audio: Minimize buffering, use real-time transport protocols
+
+### Async Best Practices
+```python
+# ✅ Good - Non-blocking async operations
+async def process_audio(audio_data):
+    tasks = [
+        asyncio.create_task(stt_service.transcribe(audio_data)),
+        asyncio.create_task(cache.get(cache_key))
+    ]
+    results = await asyncio.gather(*tasks)
+    return results
+
+# ❌ Bad - Blocking operations that freeze the event loop
+def process_audio_bad(audio_data):
+    time.sleep(0.1)  # Blocks entire event loop!
+    response = requests.get(url)  # Synchronous HTTP call
+    with open('file.txt', 'r') as f:  # Synchronous file I/O
+        data = f.read()
+```
+
 ## Common Gotchas
 
 - **For framework development**: Always activate virtual environment and use `pip install -e ".[provider,...]"`
@@ -284,3 +325,5 @@ For deep understanding of the Pipecat framework architecture:
 - Frame processors must handle both downstream and upstream flow
 - Pipeline lifecycle: StartFrame → processing → EndFrame/StopFrame
 - **Telephony**: WebSocket connections require proper call_id tracking and cleanup
+- **Async**: Never block the event loop - use async/await for all I/O operations
+- **Latency**: Voice AI requires sub-second response times - optimize every pipeline stage
