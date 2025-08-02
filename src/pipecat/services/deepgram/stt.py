@@ -6,6 +6,7 @@
 
 """Deepgram speech-to-text service implementation."""
 
+import logging
 from typing import AsyncGenerator, Dict, Optional
 
 from loguru import logger
@@ -116,7 +117,11 @@ class DeepgramSTTService(STTService):
             api_key,
             config=DeepgramClientOptions(
                 url=base_url,
-                options={"keepalive": "true"},  # verbose=logging.DEBUG
+                options={
+                    "keepalive": "true",
+                    # "termination_exception_connect": True,  # Enable exception propagation
+                },
+                verbose=logging.ERROR,  # Enable warning level and above logging
             ),
         )
 
