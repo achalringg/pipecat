@@ -12,7 +12,8 @@ import numpy as np
 import redis.asyncio as redis  # Added for Redis client type hinting
 from fastapi import HTTPException
 from loguru import logger
-from num_to_words import num_to_word as num2words
+from num2words import num2words as main_num2words
+from num_to_words import num_to_word as indic_num2words
 from num_to_words.utils.constants import SUPPORTED_LANGUAGES as NUM2WORDS_SUPPORTED_LANGUAGES
 from pydub import AudioSegment
 
@@ -179,8 +180,19 @@ def initialize_tts_service(
 def is_hindi(text):
     hindi_chars = re.findall(r"[\u0900-\u097F]+", text)
     hindi_chars_count = sum(len(word) for word in hindi_chars)
-    threshold = 0.5
+    threshold = 0.25
     return hindi_chars_count / len(text) > threshold if text else False
+
+
+def is_arabic(text):
+    # Arabic Unicode ranges: Arabic (0600-06FF), Arabic Supplement (0750-077F),
+    # Arabic Extended-A (08A0-08FF), Arabic Presentation Forms (FB50-FDFF, FE70-FEFF)
+    arabic_chars = re.findall(
+        r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+", text
+    )
+    arabic_chars_count = sum(len(word) for word in arabic_chars)
+    threshold = 0.25
+    return arabic_chars_count / len(text) > threshold if text else False
 
 
 # Language-specific mappings
@@ -190,8 +202,18 @@ CURRENCY_UNITS = {
         "$": ("dollars", "cents"),
         "€": ("euros", "cents"),
         "£": ("pounds", "pence"),
+        "د.إ": ("dirhams", "fils"),
+        "ر.س": ("riyals", "halalas"),
     },
     "hi": {"₹": ("रुपये", "पैसे"), "$": ("डॉलर", "सेंट"), "€": ("यूरो", "सेंट"), "£": ("पाउंड", "पेंस")},
+    "ar": {
+        "₹": ("روبية", "بيسة"),
+        "$": ("دولار", "سنت"),
+        "€": ("يورو", "سنت"),
+        "£": ("جنيه", "بنس"),
+        "د.إ": ("درهم", "فلس"),
+        "ر.س": ("ريال", "هللة"),
+    },
 }
 
 MONTH_NAMES = {
@@ -223,6 +245,20 @@ MONTH_NAMES = {
         "नवंबर",
         "दिसंबर",
     ],
+    "ar": [
+        "يناير",
+        "فبراير",
+        "مارس",
+        "أبريل",
+        "مايو",
+        "يونيو",
+        "يوليو",
+        "أغسطس",
+        "سبتمبر",
+        "أكتوبر",
+        "نوفمبر",
+        "ديسمبر",
+    ],
 }
 
 SYMBOL_TRANSLATIONS = {
@@ -244,10 +280,25 @@ SYMBOL_TRANSLATIONS = {
         "=": "बराबर",
         "_": "अंडरस्कोर",
     },
+    "ar": {
+        "@": "في",
+        "#": "رقم",
+        "%": "بالمائة",
+        "&": "و",
+        "+": "زائد",
+        "=": "يساوي",
+        "_": "شرطة سفلية",
+    },
 }
 
 
 def my_num2words(n, lang):
+    # Choose the right num2words library based on language
+    if lang == "ar":
+        num2words_func = main_num2words
+    else:
+        num2words_func = indic_num2words
+
     if isinstance(n, float):
         integer_part = int(n)
         frac_str = str(n).split(".")[1]
@@ -257,20 +308,33 @@ def my_num2words(n, lang):
             return int_words
         # Drop trailing zeros so 1.20 → '2' (not '2 0')
         frac_str = frac_str.rstrip("0")
-        frac_words = " ".join(num2words(int(d), lang=lang) for d in frac_str)
-        return f"{int_words} point {frac_words}"
+        frac_words = " ".join(my_num2words(int(d), lang) for d in frac_str)
+        point_word = "point" if lang == "en" else ("اعشاريه" if lang == "ar" else "पॉइंट")
+        return f"{int_words} {point_word} {frac_words}"
     else:
-        return num2words(n, lang=lang).replace(",", "")  # Remove commas for TTS
+        return num2words_func(n, lang=lang).replace(",", "")  # Remove commas for TTS
 
 
 def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
     # Extract base language code (first 2 letters)
     lang = lang_code[0:2]
-    if lang not in NUM2WORDS_SUPPORTED_LANGUAGES:
+
+    # Handle Arabic using num2words (which supports 'ar') even though it's not in NUM2WORDS_SUPPORTED_LANGUAGES
+    if lang == "ar":
+        # Arabic is supported by num2words but not indic-num2words
+        pass
+    elif lang not in NUM2WORDS_SUPPORTED_LANGUAGES:
         return text
-    # Only override with Hindi detection if explicitly using Hindi/English locale
+
+    # Language detection logic
     if lang in ["hi", "en"]:
         lang = "hi" if is_hindi(text) else "en"
+    elif lang == "ar":
+        # For Arabic regions (ar-AE, ar-SA etc), detect if text is actually Arabic
+        if not is_arabic(text):
+            # If Arabic locale but English text, use English processing
+            lang = "en"
+
     symbols = SYMBOL_TRANSLATIONS.get(lang, SYMBOL_TRANSLATIONS["en"])
     month_names = MONTH_NAMES.get(lang, MONTH_NAMES["en"])
 
@@ -337,7 +401,7 @@ def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
             if run_length > 1:
                 groups = partition_run(run_length)
                 for group in groups:
-                    digit_word = num2words(int(current), lang=lang)
+                    digit_word = my_num2words(int(current), lang)
                     if group == 2:
                         result.append(f"{repetition_terms[0]} {digit_word}")
                     elif group == 3:
@@ -345,7 +409,7 @@ def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
                     else:
                         result.append(digit_word)
             else:
-                result.append(num2words(int(current), lang=lang))
+                result.append(my_num2words(int(current), lang))
             i = j
         return " ".join(result)
 
@@ -360,6 +424,30 @@ def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
     # Date handling
     # current_year = datetime.now().year
     current_year = 2025
+
+    # Handle yyyy-mm-dd format first
+    def replace_date_yyyy_mm_dd(match):
+        year_part = match.group(1)
+        month_part = match.group(2)
+        day_part = match.group(3)
+
+        day_word = my_num2words(int(day_part), lang)
+        year_word = my_num2words(int(year_part), lang)
+
+        if month_part.isdigit():
+            month_index = int(month_part)
+            month_word = month_names[month_index - 1] if 1 <= month_index <= 12 else month_part
+        else:
+            month_word = month_part
+
+        # For current year, omit year; otherwise include it
+        if int(year_part) != current_year:
+            return f"{day_word} {month_word}, {year_word}"
+        else:
+            return f"{day_word} {month_word}"
+
+    # Process yyyy-mm-dd format first
+    text = re.sub(r"\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b", replace_date_yyyy_mm_dd, text)
 
     def replace_date_extended(match):
         day = match.group(1)
@@ -419,7 +507,9 @@ def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
     text = re.sub(r"\b(\d+\.\d+)\b", lambda m: my_num2words(float(m.group()), lang), text)
 
     text = re.sub(
-        r"\b\d{1,3}(,\d{2,3})+(?!\d)\b", lambda m: num2words(m.group().replace(",", ""), lang), text
+        r"\b\d{1,3}(,\d{2,3})+(?!\d)\b",
+        lambda m: my_num2words(int(m.group().replace(",", "")), lang),
+        text,
     )
     text = re.sub(r"\b(\d+)(st|nd|rd|th)\b", lambda m: my_num2words(int(m.group(1)), lang), text)
     text = re.sub(r"\b(\d{1,})\b", lambda m: my_num2words(int(m.group()), lang), text)
@@ -590,8 +680,10 @@ async def get_tts_file_from_redis(redis_client: redis.Redis, text: str, output_d
 
 
 # print(format_tts_text("Hello, how are you?"))
-# print(format_tts_text("Hello, how are you? 2026"))
-# print(format_tts_text("Hello, how are you? 2026", "hi"))
+# print(format_tts_text("Hello, how are you? 04/08/2026 04-08-2026 2026-08-04", "en"))
+# print(format_tts_text("आप कैसे है 2026 04/08/2026", "hi"))
 # print(format_tts_text("Hello, how are you? 2026", "en"))
 # print(format_tts_text("Hello, how are you? 2026", "te-IN"))
 # print(format_tts_text('إذا في أي أسئلة أو مواضيع حابب تعرف عنها بخصوص "ConVox CCS 4.0."', "ar-AE"))
+# print(format_tts_text("إذا في أي أسئلة أو مواضيع حابب تعرف عنها 2026-08-04 ", "ar-AE"))
+# print(format_tts_text("إذا في أي أسئلة أو مواضيع حابب تعرف عنها 2026-08-04 04-08-2026 ", "ar-AE"))
