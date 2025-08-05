@@ -67,21 +67,23 @@ async def cleanup_connection(
 ):
     logger.info(f"Performing connection cleanup for {callback_call_id}", call_id=callback_call_id)
     # await task.queue_frame(CancelFrame())
-    
+
     # Task cancellation with timeout to prevent hanging on ElevenLabs WebSocket close issues
     try:
-        await asyncio.wait_for(task.cancel(), timeout=10.0)
-        logger.debug(f"Task cancelled successfully for {callback_call_id}", call_id=callback_call_id)
+        await asyncio.wait_for(task.cancel(), timeout=60.0)
+        logger.debug(
+            f"Task cancelled successfully for {callback_call_id}", call_id=callback_call_id
+        )
     except asyncio.TimeoutError:
         logger.warning(
             f"Task cancellation timed out after 10s for {callback_call_id}. "
             "This may be due to WebSocket close frame issues (ElevenLabs TTS). Proceeding with cleanup.",
-            call_id=callback_call_id
+            call_id=callback_call_id,
         )
     except Exception as e:
         logger.error(
             f"Error during task cancellation for {callback_call_id}: {e}. Proceeding with cleanup.",
-            call_id=callback_call_id
+            call_id=callback_call_id,
         )
 
     # Prepare transcript history
