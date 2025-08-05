@@ -5,6 +5,7 @@
 #
 
 import base64
+import datetime
 import json
 from typing import Optional
 
@@ -14,6 +15,7 @@ from pydantic import BaseModel
 from pipecat.audio.utils import create_default_resampler
 from pipecat.frames.frames import (
     AudioRawFrame,
+    CancelFrame,
     EndFrame,
     Frame,
     InputAudioRawFrame,
@@ -117,7 +119,7 @@ class ConVoxFrameSerializer(FrameSerializer):
             if self._call_ended:
                 logger.debug("🎵 CONVOX SERIALIZE: Skipping audio - call has ended")
                 return None
-                
+
             # Convert PCM audio to ConVox format
             data = frame.audio
             # logger.info(
@@ -134,11 +136,8 @@ class ConVoxFrameSerializer(FrameSerializer):
 
             # Encode as base64 for transmission
             payload = base64.b64encode(serialized_data).decode("ascii")
-            logger.info(f"🎵 CONVOX SERIALIZE: Base64 encoded - {len(payload)} characters")
 
             # ConVox expects play_audio event format according to the documentation
-            import datetime
-
             timestamp = datetime.datetime.now().isoformat()
 
             message = {
@@ -253,15 +252,11 @@ class ConVoxFrameSerializer(FrameSerializer):
         elif event == "end_call" or event == "call_end":
             logger.info("ConVox call end event received")
             self._call_ended = True
-            return EndFrame()
+            return CancelFrame()
 
         elif event == "failed":
             logger.info(f"ConVox failed event received: {message}")
             self._call_ended = True
-            return EndFrame()
-
-        else:
-            logger.debug(f"Unhandled ConVox event: {event}")
-            return None
+            return CancelFrame()
 
         return None

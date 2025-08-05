@@ -1,3 +1,5 @@
+import asyncio
+
 import aiohttp
 from env_config import api_config
 
@@ -65,7 +67,24 @@ async def cleanup_connection(
 ):
     logger.info(f"Performing connection cleanup for {callback_call_id}", call_id=callback_call_id)
     # await task.queue_frame(CancelFrame())
-    await task.cancel()
+    
+    # Task cancellation with timeout to prevent hanging on ElevenLabs WebSocket close issues
+    try:
+        await asyncio.wait_for(task.cancel(), timeout=10.0)
+        logger.debug(f"Task cancelled successfully for {callback_call_id}", call_id=callback_call_id)
+    except asyncio.TimeoutError:
+        logger.warning(
+            f"Task cancellation timed out after 10s for {callback_call_id}. "
+            "This may be due to WebSocket close frame issues (ElevenLabs TTS). Proceeding with cleanup.",
+            call_id=callback_call_id
+        )
+    except Exception as e:
+        logger.error(
+            f"Error during task cancellation for {callback_call_id}: {e}. Proceeding with cleanup.",
+            call_id=callback_call_id
+        )
+
+    # Prepare transcript history
     if transcript_handler.messages:
         history = [
             {"role": msg.role, "content": msg.content} for msg in transcript_handler.messages
@@ -73,26 +92,49 @@ async def cleanup_connection(
     else:
         history = context_aggregator.assistant().context.get_messages_for_persistent_storage()
 
-    await store_transcript(callback_call_id, history, record_locally)
-    logger.debug(f"Stored transcript with length: {len(history)}", call_id=callback_call_id)
+    # Create tasks for parallel execution
+    tasks = []
+
+    # Task 1: Store transcript
+    tasks.append(store_transcript(callback_call_id, history, record_locally))
+
+    # Task 2: Database update if function calls were made
+    async def update_function_call_db():
+        if function_call_monitor:
+            function_call_monitor_dict = {i: True for i in list(set(function_call_monitor))}
+            logger.info("updating db for all function calls: {}", function_call_monitor_dict)
+            current_analysis_value = await fetch_column_value(
+                "calls", callback_call_id, ["analysis"], logger
+            )
+            if current_analysis_value.get("data"):
+                current_analysis_value = current_analysis_value["data"][0]["analysis"]
+                current_analysis_value.update(function_call_monitor_dict)
+                update_db_response = await update_db(
+                    "calls", callback_call_id, {"analysis": current_analysis_value}, logger
+                )
+                logger.info(
+                    "Update db response for id: {}", update_db_response, call_id=callback_call_id
+                )
+                return update_db_response
+            else:
+                logger.error(f"Failed to fetch column value for id {callback_call_id} ")
+                return False
+        return True
+
+    tasks.append(update_function_call_db())
+
+    # Execute tasks in parallel
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    # Log results
+    transcript_stored = results[0] if not isinstance(results[0], Exception) else False
+    logger.debug(
+        f"Stored transcript with length: {len(history)}, success: {transcript_stored}",
+        call_id=callback_call_id,
+    )
+
+    # Cancel remaining tasks (not parallelizable due to dependency on task_references list)
     for t in task_references:
         logger.debug("Cancelling new bot tasks", call_id=callback_call_id)
         t.cancel()
     task_references.clear()
-    if function_call_monitor:
-        function_call_monitor_dict = {i: True for i in list(set(function_call_monitor))}
-        logger.info("updating db for all function calls: {}", function_call_monitor_dict)
-        current_analysis_value = await fetch_column_value(
-            "calls", callback_call_id, ["analysis"], logger
-        )
-        if current_analysis_value.get("data"):
-            current_analysis_value = current_analysis_value["data"][0]["analysis"]
-            current_analysis_value.update(function_call_monitor_dict)
-            update_db_response = await update_db(
-                "calls", callback_call_id, {"analysis": current_analysis_value}, logger
-            )
-            logger.info(
-                "Update db response for id: {}", update_db_response, call_id=callback_call_id
-            )
-        else:
-            logger.error(f"Failed to fetch column value for id {callback_call_id} ")

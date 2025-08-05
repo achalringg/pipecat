@@ -198,41 +198,60 @@ async def store_transcript(call_id: str, transcript: list, should_upload_recordi
     try:
         # Convert transcript to JSON string
         transcript_json = json.dumps(filtered_transcript, ensure_ascii=False)
-        transcript_stored = False
-
-        # Upload transcript to S3
-        try:
-            async with session.client("s3") as s3:
-                await s3.put_object(
-                    Bucket=BUCKET_NAME,
-                    Key=f"{TRANSCRIPT_FOLDER}/{call_id}.json",
-                    Body=transcript_json,
-                    ContentType="application/json",
+        
+        # Create tasks for parallel execution
+        tasks = []
+        
+        # Task 1: Upload transcript to S3
+        async def upload_transcript():
+            try:
+                async with session.client("s3") as s3:
+                    await s3.put_object(
+                        Bucket=BUCKET_NAME,
+                        Key=f"{TRANSCRIPT_FOLDER}/{call_id}.json",
+                        Body=transcript_json,
+                        ContentType="application/json",
+                    )
+                logger.info(
+                    "Transcript successfully uploaded to S3 for call {}", str(call_id), call_id=call_id
                 )
-            transcript_stored = True
-            logger.info(
-                "Transcript successfully uploaded to S3 for call {}", str(call_id), call_id=call_id
-            )
-        except Exception as e:
-            logger.error(f"Error storing transcript in S3: {str(e)}")
-            # Fallback to local storage
-            try:
-                temp_file_path = Path(f"/tmp/{call_id}.json")
-                async with aiofiles.open(temp_file_path, mode="w", encoding="utf-8") as f:
-                    await f.write(transcript_json)
-                logger.info(f"Transcript stored locally at: {temp_file_path}")
-            except Exception as local_error:
-                logger.error(f"Failed to store transcript locally: {str(local_error)}")
-
-        # Upload the recording if requested
-        if should_upload_recording:
-            try:
-                recording_url = await upload_recording_to_s3(call_id)
-                if recording_url:
-                    logger.info(f"Recording URL: {recording_url}")
+                return True
             except Exception as e:
-                logger.error(f"Error uploading recording: {str(e)}")
-
+                logger.error(f"Error storing transcript in S3: {str(e)}")
+                # Fallback to local storage
+                try:
+                    temp_file_path = Path(f"/tmp/{call_id}.json")
+                    async with aiofiles.open(temp_file_path, mode="w", encoding="utf-8") as f:
+                        await f.write(transcript_json)
+                    logger.info(f"Transcript stored locally at: {temp_file_path}")
+                    return True
+                except Exception as local_error:
+                    logger.error(f"Failed to store transcript locally: {str(local_error)}")
+                    return False
+        
+        tasks.append(upload_transcript())
+        
+        # Task 2: Upload recording if requested
+        if should_upload_recording:
+            async def upload_recording():
+                try:
+                    recording_url = await upload_recording_to_s3(call_id)
+                    if recording_url:
+                        logger.info(f"Recording URL: {recording_url}")
+                        return recording_url
+                    return None
+                except Exception as e:
+                    logger.error(f"Error uploading recording: {str(e)}")
+                    return None
+            
+            tasks.append(upload_recording())
+        
+        # Execute tasks in parallel
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        
+        # Extract transcript upload result
+        transcript_stored = results[0] if not isinstance(results[0], Exception) else False
+        
         return transcript_stored
     except Exception as e:
         logger.error(f"Error in store_transcript: {str(e)}", exc_info=True)
