@@ -111,6 +111,21 @@ async def end_call(
             if websocket.client_state != WebSocketState.DISCONNECTED:
                 await transport.input().cancel(CancelFrame())
                 await transport.output().process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
+                # Close the WebSocket connection if still open
+                try:
+                    await websocket.close()
+                    logger.info(
+                        "WebSocket connection closed for convox provider", call_id=callback_call_id
+                    )
+                except Exception as close_error:
+                    logger.warning(
+                        f"WebSocket already closed or error closing: {close_error}",
+                        call_id=callback_call_id,
+                    )
+            else:
+                logger.info(
+                    "WebSocket already disconnected for convox provider", call_id=callback_call_id
+                )
             return True
         elif provider == "livekit":
             # make a call to calling backend with status as completed
