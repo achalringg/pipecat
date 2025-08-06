@@ -243,6 +243,10 @@ class ConVoxFrameSerializer(FrameSerializer):
             logger.info(f"ConVox stream started: {message}")
             return None
 
+        elif event == "bridge_connected":
+            logger.info(f"ConVox bridge connected: {message}")
+            return None
+
         elif event == "stop":
             # Handle stream stop event
             logger.info(f"ConVox stream stopped: {message}")

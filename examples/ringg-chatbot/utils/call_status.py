@@ -31,7 +31,7 @@ async def update_call_status(
         async with aiohttp.ClientSession() as session:
             async with session.patch(status_url, json=payload) as response:
                 logger.info(
-                    f"{call_provider} status update ({status}): {response.status} and response {response}",
+                    f"{call_provider} status update ({status}): {response.status}",
                     call_id=call_id,
                 )
                 if response.status == 200:
