@@ -1383,6 +1383,7 @@ async def convox_websocket_endpoint(
                 "from_number": from_number,
                 "to_number": to_number,
                 "call_sid": final_call_id,
+                "calling_source": "convox",
             }
 
             logger.info(f"Backend request: POST {backend_url} with payload: {payload}")
