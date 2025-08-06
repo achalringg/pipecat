@@ -100,7 +100,7 @@ To start a call, simply make a call to your Twilio phone number. The webhook URL
 2. Put the ngrok url in the .env file https://8bde-4-186-62-155.ngrok-free.app
 3. pip install -r dev-requirements.txt
 4. pip install -r examples/ringg-chatbot/requirements.txt
-5. To use local: pip install --editable ".[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,google]" -> This should be run in the root dir
+5. To use local: pip install --editable ".[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,google,soundfile]" -> This should be run in the root dir
 6. cd examples/ringg-chatbot
 7. python server.py
 

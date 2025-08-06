@@ -181,7 +181,12 @@ class ConVoxFrameSerializer(FrameSerializer):
             logger.error(f"Invalid JSON received from ConVox: {data}")
             return None
 
+        # Log all incoming events for debugging and monitoring
         event = message.get("event")
+        # logger.info(
+        #     f"📥 CONVOX INCOMING EVENT: {event} - stream_id: {self._stream_id}, call_id: {self._call_id}"
+        # )
+        # logger.info(f"📥 CONVOX FULL MESSAGE: {json.dumps(message, indent=2)}")
 
         if event == "media":
             # Handle incoming audio data
@@ -238,6 +243,10 @@ class ConVoxFrameSerializer(FrameSerializer):
             logger.info(f"ConVox stream started: {message}")
             return None
 
+        elif event == "bridge_connected":
+            logger.info(f"ConVox bridge connected: {message}")
+            return None
+
         elif event == "stop":
             # Handle stream stop event
             logger.info(f"ConVox stream stopped: {message}")
@@ -249,7 +258,7 @@ class ConVoxFrameSerializer(FrameSerializer):
             logger.error(f"ConVox error: {error_msg}")
             return None
 
-        elif event == "end_call" or event == "call_end":
+        elif event == "callEnd" or event == "call_end":
             logger.info("ConVox call end event received")
             self._call_ended = True
             return CancelFrame()
@@ -258,5 +267,9 @@ class ConVoxFrameSerializer(FrameSerializer):
             logger.info(f"ConVox failed event received: {message}")
             self._call_ended = True
             return CancelFrame()
+        # else:
+        #     logger.warning(
+        #         f"📥 CONVOX UNHANDLED EVENT: {event} - Full message: {json.dumps(message, indent=2)}"
+        #     )
 
         return None

@@ -71,10 +71,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 # Local Application Imports
 from pipecat.processors.transcript_processor import TranscriptProcessor
-
 from pipecat.serializers.convox import ConVoxFrameSerializer
-
-
 from pipecat.serializers.exotel import ExotelFrameSerializer
 from pipecat.serializers.plivo import PlivoFrameSerializer
 from pipecat.serializers.twilio import TwilioFrameSerializer
@@ -734,6 +731,8 @@ async def run_bot(
         except Exception as e:
             bot_logger.error(f"Error closing Weaviate connection: {e}")
 
+        telephony_provider = call_config.get("telephony_provider")
+
         await cleanup_connection(
             callback_call_id,
             context_aggregator,
@@ -743,6 +742,7 @@ async def run_bot(
             function_call_monitor,
             bot_logger,
             record_locally,
+            telephony_provider,
         )
 
     runner = PipelineRunner(handle_sigint=False)

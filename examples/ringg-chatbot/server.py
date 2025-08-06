@@ -21,20 +21,21 @@ from env_config import api_config
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
-
-# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
-from pipecat.utils import logger_config
 from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.status import HTTP_503_SERVICE_UNAVAILABLE  # Import status code
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 from twilio.rest import Client
+from utils.call_status import update_call_status
 from utils.generic_functions.common import call_config_validator
 from utils.transcript import get_transcript_text, get_transcript_url
 from utils.tts import (
     get_tts_file_from_redis,  # Import the new function
     put_file_on_redis,
 )
+
+# IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
+from pipecat.utils import logger_config
 
 # Add after the existing imports
 session = aioboto3.Session(
@@ -229,6 +230,7 @@ async def inbound_plivo_hangup_callback(request: Request):
     except Exception as e:
         logger.error(f"Exception occurred in inbound_plivo_hangup_callback: {e}", call_id=call_sid)
         raise HTTPException(status_code=500, detail="Internal Server Error")
+
 
 @router.get("/plivo/capture_extention")
 @router.post("/plivo/capture_extention")
@@ -1293,45 +1295,6 @@ async def make_convox_call(request: Request):
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
-async def update_call_status(
-    call_id: str, status: str, call_provider: str, error_message: str = None
-):
-    """Helper function to update call status in backend."""
-    if not call_id:
-        logger.warning("Cannot update call status: call_id is None")
-        return
-
-    try:
-        status_url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound/status"
-        payload = {
-            "call_sid": call_id,
-            "status": status,
-            "call_provider": call_provider,
-        }
-
-        # Add error message if provided
-        if error_message:
-            payload["error_message"] = error_message
-
-        async with aiohttp.ClientSession() as session:
-            async with session.patch(status_url, json=payload) as response:
-                logger.info(
-                    f"{call_provider} status update ({status}): {response.status}", call_id=call_id
-                )
-                if response.status == 200:
-                    response_json = await response.json()
-                    logger.info(
-                        f"{call_provider} status response: {response_json}", call_id=call_id
-                    )
-                else:
-                    response_text = await response.text()
-                    logger.warning(
-                        f"{call_provider} status update failed: {response_text}", call_id=call_id
-                    )
-    except Exception as e:
-        logger.error(f"Failed to update {call_provider} status: {e}", call_id=call_id)
-
-
 @router.websocket("/convox/ws")
 async def convox_websocket_endpoint(
     websocket: WebSocket,
@@ -1342,7 +1305,8 @@ async def convox_websocket_endpoint(
 
     # Initialize variables to avoid UnboundLocalError
     call_id = None
-    final_callback_id = None
+    final_call_id = None
+    start_event = None
 
     try:
         connection_event = await websocket.receive_json()
@@ -1350,7 +1314,7 @@ async def convox_websocket_endpoint(
 
         event_type = connection_event.get("event") or connection_event.get("event_type")
 
-        if event_type == "Connection Established":
+        if event_type == "connected":
             call_id = connection_event.get("callid")
             caller = connection_event.get("caller")
             if caller and caller.startswith("+"):
@@ -1369,7 +1333,7 @@ async def convox_websocket_endpoint(
             logger.info(f"ConVox start event received as first event: {start_event}")
 
             start_details = start_event.get("start", {})
-            call_id = start_details.get("callId") or start_details.get("call_id")
+            call_id = start_details.get("callId")
 
         elif event_type == "connected":
             start_event = await websocket.receive_json()
@@ -1387,22 +1351,15 @@ async def convox_websocket_endpoint(
             logger.warning(f"Unexpected first event type: {event_type}, treating as start event")
             start_event = connection_event
             start_details = start_event.get("start", {})
-            call_id = (
-                start_details.get("callId")
-                or start_details.get("call_id")
-                or connection_event.get("callid")
-            )
+            call_id = start_details.get("callId") or connection_event.get("callid")
 
         # Extract details from start event
         start_details = start_event.get("start", {})
-        stream_id = start_details.get(
-            "streamId", start_details.get("stream_id", f"convox_{call_id}")
-        )
-        actual_call_id = start_details.get("callId", start_details.get("call_id", call_id))
+        stream_id = start_details.get("streamId")
 
-        # Use actual_call_id from start event if available, fallback to connection event call_id
-        final_call_id = actual_call_id or call_id
-        final_callback_id = call_id or final_call_id
+        final_call_id = start_details.get("callId", start_details.get("call_id", call_id))
+
+        final_callback_id = final_call_id
 
         if not final_call_id:
             raise ValueError("Call ID not found in ConVox events")
@@ -1416,10 +1373,9 @@ async def convox_websocket_endpoint(
         if from_number and from_number.startswith("+"):
             from_number = from_number[1:]
 
-        # Call your backend API to get call configuration (similar to other providers)
-        logger.info(
-            f"calling backend API with from_number={from_number}, to_number={to_number}, call_sid={final_call_id}"
-        )
+            logger.info(
+                f"calling backend API with from_number={from_number}, to_number={to_number}, call_sid={final_call_id}"
+            )
 
         try:
             backend_url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound"
@@ -1427,6 +1383,7 @@ async def convox_websocket_endpoint(
                 "from_number": from_number,
                 "to_number": to_number,
                 "call_sid": final_call_id,
+                "calling_source": "convox",
             }
 
             logger.info(f"Backend request: POST {backend_url} with payload: {payload}")
@@ -1457,7 +1414,7 @@ async def convox_websocket_endpoint(
             call_config["telephony_provider"] = "convox"
 
         logger.info(
-            f"ConVox Stream ID: {stream_id}, Call ID: {final_call_id}", call_id=final_callback_id
+            f"ConVox Stream ID: {stream_id}, Call ID: {final_call_id}", call_id=final_call_id
         )
 
         # Send success response to ConVox for start event
@@ -1485,18 +1442,18 @@ async def convox_websocket_endpoint(
         if e.code == 1000:
             logger.info(
                 "ConVox WebSocket closed normally",
-                call_id=final_callback_id or call_id or "unknown",
+                call_id=final_call_id or "unknown",
             )
-            if final_callback_id or call_id:
-                await update_call_status(final_callback_id or call_id, "completed", "convox")
+            if final_call_id:
+                await update_call_status(final_call_id, "completed", "convox")
         else:
             logger.warning(
                 f"ConVox WebSocket closed abnormally: {e}",
-                call_id=final_callback_id or call_id or "unknown",
+                call_id=final_call_id or "unknown",
             )
-            if final_callback_id or call_id:
+            if final_call_id:
                 await update_call_status(
-                    final_callback_id or call_id,
+                    final_call_id,
                     "failed",
                     "convox",
                     f"WebSocket closed abnormally: {e}",
@@ -1504,19 +1461,17 @@ async def convox_websocket_endpoint(
     except Exception as e:
         logger.exception(
             f"Error in ConVox WebSocket endpoint: {e}",
-            call_id=final_callback_id or call_id or "unknown",
+            call_id=final_call_id or "unknown",
         )
-        if final_callback_id or call_id:
-            await update_call_status(
-                final_callback_id or call_id, "failed", "convox", f"Exception: {e}"
-            )
+        if final_call_id:
+            await update_call_status(final_call_id, "failed", "convox", f"Exception: {e}")
     finally:
-        # Clean up using the most recent call_id or final_callback_id
-        cleanup_id = final_callback_id or call_id
-        if cleanup_id:
-            await delete_call_config(cleanup_id)
-            websocket_connections.pop(cleanup_id, None)
-            logger.info(f"ConVox cleanup completed for call_id: {cleanup_id}", call_id=cleanup_id)
+        if final_call_id:
+            await delete_call_config(final_call_id)
+            websocket_connections.pop(final_call_id, None)
+            logger.info(
+                f"ConVox cleanup completed for call_id: {final_call_id}", call_id=final_call_id
+            )
 
 
 @router.post("/convox/callback")
