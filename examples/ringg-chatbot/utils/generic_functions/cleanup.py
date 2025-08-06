@@ -5,6 +5,7 @@ from env_config import api_config
 
 from pipecat.frames.frames import CancelFrame
 
+from ..call_status import update_call_status
 from ..transcript import TranscriptHandler, store_transcript  # noqa: D100
 
 
@@ -64,6 +65,7 @@ async def cleanup_connection(
     function_call_monitor,
     logger,
     record_locally=False,
+    telephony_provider=None,
 ):
     logger.info(f"Performing connection cleanup for {callback_call_id}", call_id=callback_call_id)
     # await task.queue_frame(CancelFrame())
@@ -140,3 +142,12 @@ async def cleanup_connection(
         logger.debug("Cancelling new bot tasks", call_id=callback_call_id)
         t.cancel()
     task_references.clear()
+
+    if telephony_provider == "convox":
+        try:
+            await update_call_status(callback_call_id, "completed", telephony_provider)
+        except Exception as e:
+            logger.error(
+                f"Failed to update call status for {callback_call_id}: {e}",
+                call_id=callback_call_id,
+            )
