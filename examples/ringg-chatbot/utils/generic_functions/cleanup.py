@@ -72,7 +72,7 @@ async def cleanup_connection(
 
     # Task cancellation with timeout to prevent hanging on ElevenLabs WebSocket close issues
     try:
-        await asyncio.wait_for(task.cancel(), timeout=10.0)
+        await asyncio.wait_for(task.cancel(), timeout=60.0)
         logger.debug(
             f"Task cancelled successfully for {callback_call_id}", call_id=callback_call_id
         )
