@@ -1,5 +1,7 @@
 import asyncio  # noqa: D100
 import base64
+import json
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 import aiohttp
@@ -109,19 +111,38 @@ async def end_call(
             return True
         elif provider == "convox":
             if websocket.client_state != WebSocketState.DISCONNECTED:
-                await transport.input().cancel(CancelFrame())
-                await transport.output().process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
-                # Close the WebSocket connection if still open
+                # Send callEnd event to ConVox before closing the connection
                 try:
-                    await websocket.close()
+                    call_end_event = {
+                        "event": "callEnd",
+                        "details": {
+                            "timestamp": datetime.now(timezone.utc)
+                            .isoformat()
+                            .replace("+00:00", "Z"),
+                            "direction": "WSS",
+                            "message": "Event trigger request",
+                        },
+                    }
+                    await websocket.send_json(call_end_event)
                     logger.info(
-                        "WebSocket connection closed for convox provider", call_id=callback_call_id
+                        "Sent callEnd event to ConVox",
+                        call_id=callback_call_id,
+                        extra={"event": call_end_event},
                     )
-                except Exception as close_error:
+                except Exception as send_error:
                     logger.warning(
-                        f"WebSocket already closed or error closing: {close_error}",
+                        f"Failed to send callEnd event to ConVox: {send_error}",
                         call_id=callback_call_id,
                     )
+
+                await transport.input().cancel(CancelFrame())
+                await transport.output().process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
+
+                logger.info(
+                    "callEnd event sent to ConVox, connection will be closed by ConVox",
+                    call_id=callback_call_id,
+                )
+
             else:
                 logger.info(
                     "WebSocket already disconnected for convox provider", call_id=callback_call_id

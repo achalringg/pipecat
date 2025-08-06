@@ -1314,7 +1314,7 @@ async def convox_websocket_endpoint(
 
         event_type = connection_event.get("event") or connection_event.get("event_type")
 
-        if event_type == "Connection Established":
+        if event_type == "connected":
             call_id = connection_event.get("callid")
             caller = connection_event.get("caller")
             if caller and caller.startswith("+"):
