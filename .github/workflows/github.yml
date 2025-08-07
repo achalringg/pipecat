@@ -31,57 +31,67 @@ jobs:
       id-token: write # Required for Workload Identity Federation
 
     steps:
+    - name: Wait for auto-release to complete
+      uses: lewagon/wait-on-check-action@v1.3.4
+      with:
+        ref: ${{ github.sha }}
+        check-name: 'smart-release'
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+        wait-interval: 30
+        allowed-conclusions: success,skipped
+      if: github.event_name == 'push'
+
     - name: Checkout code
       uses: actions/checkout@v4
 
-    # - name: Set up Python
-    #   uses: actions/setup-python@v4
-    #   with:
-    #     python-version: '3.10'
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.10'
 
-    # - name: Install Python dependencies
-    #   run: |
-    #     python -m pip install --upgrade pip
-    #     pip install requests packaging
+    - name: Install Python dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install requests packaging
 
-    # - name: Verify PyPI package availability
-    #   run: |
-    #     echo "🔍 Verifying PyPI package availability..."
+    - name: Verify PyPI package availability
+      run: |
+        echo "🔍 Verifying PyPI package availability..."
         
-    #     # Get version from remote-requirements.txt
-    #     PIPECAT_VERSION=$(grep "dv-pipecat-ai" examples/ringg-chatbot/remote-requirements.txt | sed -n 's/.*==\([^]]*\).*/\1/p')
-    #     echo "📦 Required pipecat version: $PIPECAT_VERSION"
+        # Get version from remote-requirements.txt
+        PIPECAT_VERSION=$(grep "dv-pipecat-ai" examples/ringg-chatbot/remote-requirements.txt | sed -n 's/.*==\([^]]*\).*/\1/p')
+        echo "📦 Required pipecat version: $PIPECAT_VERSION"
         
-    #     # Verify package is available on PyPI with retry logic
-    #     MAX_ATTEMPTS=30
-    #     ATTEMPT=1
-    #     PACKAGE_AVAILABLE=false
+        # Verify package is available on PyPI with retry logic
+        MAX_ATTEMPTS=30
+        ATTEMPT=1
+        PACKAGE_AVAILABLE=false
         
-    #     while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
-    #       echo "🔍 Attempt $ATTEMPT/$MAX_ATTEMPTS: Checking PyPI for dv-pipecat-ai==$PIPECAT_VERSION"
+        while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
+          echo "🔍 Attempt $ATTEMPT/$MAX_ATTEMPTS: Checking PyPI for dv-pipecat-ai==$PIPECAT_VERSION"
           
-    #       if python scripts/check-pypi-package.py dv-pipecat-ai "$PIPECAT_VERSION"; then
-    #         PACKAGE_AVAILABLE=true
-    #         echo "✅ PyPI package verification successful!"
-    #         break
-    #       else
-    #         if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
-    #           echo "❌ FAILED: Package dv-pipecat-ai==$PIPECAT_VERSION not available on PyPI after $MAX_ATTEMPTS attempts"
-    #           echo "🚨 This usually means:"
-    #           echo "   1. The auto-release workflow failed to publish"
-    #           echo "   2. PyPI is experiencing delays"
-    #           echo "   3. Version mismatch between requirements.txt and PyPI"
-    #           exit 1
-    #         else
-    #           WAIT_TIME=$((ATTEMPT * 10))
-    #           echo "⏳ Package not yet available, waiting ${WAIT_TIME}s before retry..."
-    #           sleep $WAIT_TIME
-    #         fi
-    #       fi
-    #       ATTEMPT=$((ATTEMPT + 1))
-    #     done
+          if python scripts/check-pypi-package.py dv-pipecat-ai "$PIPECAT_VERSION"; then
+            PACKAGE_AVAILABLE=true
+            echo "✅ PyPI package verification successful!"
+            break
+          else
+            if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
+              echo "❌ FAILED: Package dv-pipecat-ai==$PIPECAT_VERSION not available on PyPI after $MAX_ATTEMPTS attempts"
+              echo "🚨 This usually means:"
+              echo "   1. The auto-release workflow failed to publish"
+              echo "   2. PyPI is experiencing delays"
+              echo "   3. Version mismatch between requirements.txt and PyPI"
+              exit 1
+            else
+              WAIT_TIME=$((ATTEMPT * 10))
+              echo "⏳ Package not yet available, waiting ${WAIT_TIME}s before retry..."
+              sleep $WAIT_TIME
+            fi
+          fi
+          ATTEMPT=$((ATTEMPT + 1))
+        done
         
-    #     echo "PIPECAT_VERSION=$PIPECAT_VERSION" >> $GITHUB_ENV
+        echo "PIPECAT_VERSION=$PIPECAT_VERSION" >> $GITHUB_ENV
 
     - name: Authenticate to GCP using Workload Identity Federation
       id: auth

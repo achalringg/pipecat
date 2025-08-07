@@ -101,26 +101,37 @@ jobs:
         fi
         echo "Skip reason: $SKIP_REASON"
 
-    - name: Calculate new version
-      if: steps.decision.outputs.SHOULD_RELEASE == 'true'
-      id: new-version
-      run: |
-        CURRENT_VERSION="${{ steps.versions.outputs.PYPI_VERSION }}"
-        echo "📈 Calculating new version from: $CURRENT_VERSION"
-        
-        # Use helper script to increment version
-        NEW_VERSION=$(python scripts/increment-version.py "$CURRENT_VERSION")
-        
-        echo "NEW_VERSION=$NEW_VERSION" >> $GITHUB_OUTPUT
-        echo "🚀 New version will be: $NEW_VERSION"
-
-    - name: Build package
+    - name: Build package  
       if: steps.decision.outputs.SHOULD_RELEASE == 'true'
       run: |
-        echo "🔨 Building package..."
+        echo "🔨 Building package with setuptools_scm auto-versioning..."
         python -m build
         echo "✅ Package built successfully"
         ls -la dist/
+
+    - name: Extract actual built version
+      if: steps.decision.outputs.SHOULD_RELEASE == 'true'
+      id: extract-version
+      run: |
+        echo "📦 Extracting version from built package..."
+        
+        # Get the wheel filename and extract version
+        WHEEL_FILE=$(ls dist/*.whl | head -1)
+        BUILT_VERSION=$(echo "$WHEEL_FILE" | sed -E 's/.*-([0-9]+\.[0-9]+\.[0-9]+\.dev[0-9]+)-.*/\1/')
+        
+        echo "BUILT_VERSION=$BUILT_VERSION" >> $GITHUB_OUTPUT
+        echo "🔍 Actual built version: $BUILT_VERSION"
+        
+        # Verify this matches the tar.gz file too
+        TAR_FILE=$(ls dist/*.tar.gz | head -1)
+        TAR_VERSION=$(echo "$TAR_FILE" | sed -E 's/.*-([0-9]+\.[0-9]+\.[0-9]+\.dev[0-9]+)\.tar\.gz/\1/')
+        
+        if [ "$BUILT_VERSION" = "$TAR_VERSION" ]; then
+          echo "✅ Version consistency check passed: $BUILT_VERSION"
+        else
+          echo "❌ Version mismatch between wheel ($BUILT_VERSION) and tar ($TAR_VERSION)"
+          exit 1
+        fi
 
     - name: Publish to PyPI
       if: steps.decision.outputs.SHOULD_RELEASE == 'true'
@@ -133,11 +144,11 @@ jobs:
     - name: Update remote-requirements.txt
       if: steps.decision.outputs.SHOULD_RELEASE == 'true'
       run: |
-        NEW_VERSION="${{ steps.new-version.outputs.NEW_VERSION }}"
-        echo "📝 Updating ${{ env.REQUIREMENTS_FILE }} with version $NEW_VERSION"
+        BUILT_VERSION="${{ steps.extract-version.outputs.BUILT_VERSION }}"
+        echo "📝 Updating ${{ env.REQUIREMENTS_FILE }} with actual built version $BUILT_VERSION"
         
         # Update the version in remote-requirements.txt
-        sed -i.bak "s/${{ env.PACKAGE_NAME }}\[.*\]==.*/${{ env.PACKAGE_NAME }}[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,google,groq,sentry,soundfile]==$NEW_VERSION/" ${{ env.REQUIREMENTS_FILE }}
+        sed -i.bak "s/${{ env.PACKAGE_NAME }}\[.*\]==.*/${{ env.PACKAGE_NAME }}[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,google,groq,sentry,soundfile]==$BUILT_VERSION/" ${{ env.REQUIREMENTS_FILE }}
         
         # Show the change
         echo "📋 Updated requirements file:"
@@ -149,7 +160,7 @@ jobs:
         
         # Commit the change
         git add ${{ env.REQUIREMENTS_FILE }}
-        git commit -m "🤖 Auto-bump pipecat version to $NEW_VERSION"
+        git commit -m "🤖 Auto-bump pipecat version to $BUILT_VERSION"
         
         # Push to dv-stage
         git push origin HEAD:dv-stage
@@ -157,10 +168,10 @@ jobs:
     - name: Success notification
       if: steps.decision.outputs.SHOULD_RELEASE == 'true'
       run: |
-        NEW_VERSION="${{ steps.new-version.outputs.NEW_VERSION }}"
+        BUILT_VERSION="${{ steps.extract-version.outputs.BUILT_VERSION }}"
         echo "🎉 SUCCESS: Auto-release completed!"
-        echo "   📦 Published: ${{ env.PACKAGE_NAME }} v$NEW_VERSION"
-        echo "   🔗 PyPI: https://pypi.org/project/${{ env.PACKAGE_NAME }}/$NEW_VERSION/"
+        echo "   📦 Published: ${{ env.PACKAGE_NAME }} v$BUILT_VERSION"
+        echo "   🔗 PyPI: https://pypi.org/project/${{ env.PACKAGE_NAME }}/$BUILT_VERSION/"
         echo "   📝 Updated: ${{ env.REQUIREMENTS_FILE }}"
         echo "   🚀 Deployment will proceed automatically"
 
