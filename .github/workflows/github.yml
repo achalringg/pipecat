@@ -31,57 +31,88 @@ jobs:
       id-token: write # Required for Workload Identity Federation
 
     steps:
+    - name: Wait for auto-release to complete
+      if: github.event_name == 'push'
+      run: |
+        echo "⏳ Waiting for auto-release workflow to complete..."
+        
+        # Wait up to 10 minutes for the auto-release workflow
+        MAX_WAIT_TIME=600  # 10 minutes in seconds
+        WAIT_INTERVAL=30   # Check every 30 seconds
+        ELAPSED_TIME=0
+        
+        while [ $ELAPSED_TIME -lt $MAX_WAIT_TIME ]; do
+          # Check if any workflow runs are still in progress for this commit
+          RUNNING_WORKFLOWS=$(gh api /repos/${{ github.repository }}/actions/runs \
+            --jq '.workflow_runs[] | select(.head_sha == "${{ github.sha }}" and .name == "Smart Auto-Release on PR Merge" and .status == "in_progress") | .id' | wc -l)
+          
+          if [ "$RUNNING_WORKFLOWS" -eq 0 ]; then
+            echo "✅ Auto-release workflow completed for commit ${{ github.sha }}"
+            break
+          fi
+          
+          echo "🔄 Auto-release still running, waiting ${WAIT_INTERVAL}s... (${ELAPSED_TIME}s elapsed)"
+          sleep $WAIT_INTERVAL
+          ELAPSED_TIME=$((ELAPSED_TIME + WAIT_INTERVAL))
+        done
+        
+        if [ $ELAPSED_TIME -ge $MAX_WAIT_TIME ]; then
+          echo "⚠️  Timeout waiting for auto-release workflow, proceeding anyway..."
+        fi
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
     - name: Checkout code
       uses: actions/checkout@v4
 
-    # - name: Set up Python
-    #   uses: actions/setup-python@v4
-    #   with:
-    #     python-version: '3.10'
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.10'
 
-    # - name: Install Python dependencies
-    #   run: |
-    #     python -m pip install --upgrade pip
-    #     pip install requests packaging
+    - name: Install Python dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install requests packaging
 
-    # - name: Verify PyPI package availability
-    #   run: |
-    #     echo "🔍 Verifying PyPI package availability..."
+    - name: Verify PyPI package availability
+      run: |
+        echo "🔍 Verifying PyPI package availability..."
         
-    #     # Get version from remote-requirements.txt
-    #     PIPECAT_VERSION=$(grep "dv-pipecat-ai" examples/ringg-chatbot/remote-requirements.txt | sed -n 's/.*==\([^]]*\).*/\1/p')
-    #     echo "📦 Required pipecat version: $PIPECAT_VERSION"
+        # Get version from remote-requirements.txt
+        PIPECAT_VERSION=$(grep "dv-pipecat-ai" examples/ringg-chatbot/remote-requirements.txt | sed -n 's/.*==\([^]]*\).*/\1/p')
+        echo "📦 Required pipecat version: $PIPECAT_VERSION"
         
-    #     # Verify package is available on PyPI with retry logic
-    #     MAX_ATTEMPTS=30
-    #     ATTEMPT=1
-    #     PACKAGE_AVAILABLE=false
+        # Verify package is available on PyPI with retry logic
+        MAX_ATTEMPTS=30
+        ATTEMPT=1
+        PACKAGE_AVAILABLE=false
         
-    #     while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
-    #       echo "🔍 Attempt $ATTEMPT/$MAX_ATTEMPTS: Checking PyPI for dv-pipecat-ai==$PIPECAT_VERSION"
+        while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
+          echo "🔍 Attempt $ATTEMPT/$MAX_ATTEMPTS: Checking PyPI for dv-pipecat-ai==$PIPECAT_VERSION"
           
-    #       if python scripts/check-pypi-package.py dv-pipecat-ai "$PIPECAT_VERSION"; then
-    #         PACKAGE_AVAILABLE=true
-    #         echo "✅ PyPI package verification successful!"
-    #         break
-    #       else
-    #         if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
-    #           echo "❌ FAILED: Package dv-pipecat-ai==$PIPECAT_VERSION not available on PyPI after $MAX_ATTEMPTS attempts"
-    #           echo "🚨 This usually means:"
-    #           echo "   1. The auto-release workflow failed to publish"
-    #           echo "   2. PyPI is experiencing delays"
-    #           echo "   3. Version mismatch between requirements.txt and PyPI"
-    #           exit 1
-    #         else
-    #           WAIT_TIME=$((ATTEMPT * 10))
-    #           echo "⏳ Package not yet available, waiting ${WAIT_TIME}s before retry..."
-    #           sleep $WAIT_TIME
-    #         fi
-    #       fi
-    #       ATTEMPT=$((ATTEMPT + 1))
-    #     done
+          if python scripts/check-pypi-package.py dv-pipecat-ai "$PIPECAT_VERSION"; then
+            PACKAGE_AVAILABLE=true
+            echo "✅ PyPI package verification successful!"
+            break
+          else
+            if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
+              echo "❌ FAILED: Package dv-pipecat-ai==$PIPECAT_VERSION not available on PyPI after $MAX_ATTEMPTS attempts"
+              echo "🚨 This usually means:"
+              echo "   1. The auto-release workflow failed to publish"
+              echo "   2. PyPI is experiencing delays"
+              echo "   3. Version mismatch between requirements.txt and PyPI"
+              exit 1
+            else
+              WAIT_TIME=$((ATTEMPT * 10))
+              echo "⏳ Package not yet available, waiting ${WAIT_TIME}s before retry..."
+              sleep $WAIT_TIME
+            fi
+          fi
+          ATTEMPT=$((ATTEMPT + 1))
+        done
         
-    #     echo "PIPECAT_VERSION=$PIPECAT_VERSION" >> $GITHUB_ENV
+        echo "PIPECAT_VERSION=$PIPECAT_VERSION" >> $GITHUB_ENV
 
     - name: Authenticate to GCP using Workload Identity Federation
       id: auth
