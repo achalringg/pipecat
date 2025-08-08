@@ -507,15 +507,12 @@ async def run_bot(
         vocab=vocab,
     )
 
-    # Create dialect-aware TTS formatter
-    use_najdi = dialect and dialect.lower() == "najdi"
-    
     tts = initialize_tts_service(
         tts_provider=tts_provider,
         language=language,
         voice=tts_voice,
-        # Pass dialect-aware formatter
-        text_formatter=lambda text, lang_code=language: format_tts_text(text, lang_code, use_najdi=use_najdi),
+        # Pass dialect-aware formatter with correct signature
+        text_formatter=lambda text, lang_code: format_tts_text(text, lang_code, dialect=dialect),
         azure_api_key=api_config.AZURE_SPEECH_API_KEY,
         azure_region=api_config.AZURE_SPEECH_REGION,
         elevenlabs_api_key=api_config.ELEVENLABS_API_KEY,

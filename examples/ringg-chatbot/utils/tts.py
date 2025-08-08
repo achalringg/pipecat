@@ -205,10 +205,39 @@ def _choose_ar_unit(n: int, forms: tuple[str, str, str, str]) -> str:
     return forms[3]
 
 
-def najdiize_ar(text: str) -> str:
+def apply_arabic_dialect(text: str, dialect: str) -> str:
     """
-    Convert MSA number text to Najdi-ish pronunciation.
+    Apply Arabic dialect-specific transformations to MSA text.
+
+    Args:
+        text: MSA Arabic text to transform
+        dialect: Dialect name (case-insensitive)
+
+    Returns:
+        Dialect-transformed text
+
+    Supported Dialects:
+        "najdi": Najdi Saudi dialect transformations
+        Future: "hijazi", "gulf", "levantine", etc.
     """
+    dialect_lower = dialect.lower() if dialect else ""
+
+    if dialect_lower == "najdi":
+        return _najdiize_ar(text)
+    # Future: Add more dialects here
+    # elif dialect_lower == "hijazi":
+    #     return _hijazize_ar(text)
+    # elif dialect_lower in ["gulf", "khaleeji"]:
+    #     return _gulfize_ar(text)
+    # elif dialect_lower in ["levantine", "shami"]:
+    #     return _levantinize_ar(text)
+
+    # Unknown dialect - return unchanged
+    return text
+
+
+def _najdiize_ar(text: str) -> str:
+    """Convert MSA number text to Najdi pronunciation."""
     # Tens → -ين
     text = (
         text.replace("عشرون", "عشرين")
@@ -257,8 +286,8 @@ def my_num2words(
     if lang == "ar" and use_currency and currency_code:
         code = currency_code if currency_code in SUPPORTED_AR_CURRENCY_CODES else "SR"
         out = main_num2words(float(n), lang="ar", to="currency", currency=code)
-        if dialect and dialect.lower() == "najdi":
-            out = najdiize_ar(out)
+        if dialect:
+            out = apply_arabic_dialect(out, dialect)
         return out
 
     # Arabic decimals → "فاصلة"
@@ -271,8 +300,8 @@ def my_num2words(
         int_words = main_num2words(integer_part, lang="ar")
         frac_words = " ".join(main_num2words(int(d), lang="ar") for d in frac_str)
         out = f"{int_words} فاصلة {frac_words}"
-        if dialect and dialect.lower() == "najdi":
-            out = najdiize_ar(out)
+        if dialect:
+            out = apply_arabic_dialect(out, dialect)
         return out
 
     # Fallbacks
@@ -287,10 +316,22 @@ def my_num2words(
 # --------------------------
 
 
-def format_tts_text(text: str, lang_code: str = "en-IN", use_najdi: bool = True) -> str:
+def format_tts_text(text: str, lang_code: str = "en-IN", dialect: Optional[str] = None) -> str:
     """
     Format text for TTS with robust number, currency, date/time, and symbol handling.
-    For Arabic (ar-* locales), uses num2words currency + Najdi normalizer for SR/EGP/KWD/TND.
+
+    Args:
+        text: Input text to format
+        lang_code: Language code (e.g., "ar-SA", "en-US", "hi-IN")
+        dialect: Optional dialect specification (e.g., "najdi", "hijazi", "gulf")
+                 If None, uses standard/MSA forms for the language
+
+    Returns:
+        Formatted text optimized for TTS pronunciation
+
+    Supported Dialects:
+        Arabic: "najdi" - Uses Najdi pronunciation patterns (-ين endings, مية vs مائة, etc.)
+        Future: Can be extended for other Arabic dialects or languages
     """
     lang = lang_code[0:2]
 
@@ -331,14 +372,12 @@ def format_tts_text(text: str, lang_code: str = "en-IN", use_najdi: bool = True)
         # Arabic + supported currencies via num2words(currency)
         if lang == "ar" and symbol in SYMBOL_TO_AR_CODE:
             code = SYMBOL_TO_AR_CODE[symbol]
-            dialect = "najdi" if use_najdi else None
             return my_num2words(
                 float(val), "ar", use_currency=True, currency_code=code, dialect=dialect
             )
 
-        # Arabic + unsupported currencies → manual morphology + Najdi numbers
+        # Arabic + unsupported currencies → manual morphology + dialect numbers
         if lang == "ar" and symbol in AR_UNITS_FORMS:
-            dialect = "najdi" if use_najdi else None
             q = val.quantize(Decimal("0.01"))
             int_part = int(q)
             frac_num = int((q - int_part) * 100)
@@ -533,7 +572,7 @@ def initialize_tts_service(
     tts_provider: str,
     language: str,
     voice: str,
-    text_formatter: Optional[Callable[[str], str]] = None,
+    text_formatter: Optional[Callable[[str, str], str]] = None,
     **kwargs,
 ) -> TTSService:
     """Initializes and returns a TTSService instance based on the given configuration.
@@ -542,7 +581,7 @@ def initialize_tts_service(
         tts_provider: The TTS provider to use (e.g., "azure", "elevenlabs").
         language: The language code (e.g., "en-US").
         voice: The voice ID or name.
-        text_formatter: Optional text processing function.
+        text_formatter: Optional text processing function that takes (text, lang_code) and returns formatted text.
         **kwargs: Additional keyword arguments to pass to the TTSService constructor.
 
     Returns:
@@ -769,40 +808,41 @@ async def get_tts_file_from_redis(redis_client: redis.Redis, text: str, output_d
         print(f"No data found in Redis for key: {key}")
         return None
 
-    # --------------------------
-    # Quick self-test (optional)
-    # --------------------------
 
-    # if __name__ == "__main__":
-    print(format_tts_text("Hello, how are you? ₹5.6 lakhs $500k"))
-    print(format_tts_text("9986576544"))
-    print(format_tts_text("Hello, how are you? 04/08/2026 04-08-2026 2026-08-04", "en"))
-    print(format_tts_text("आप कैसे है  आप कैसे है  आप कैसे है 2026 04/08/2026 ₹10 lakhs ₹10 crores", "hi"))
-    print(format_tts_text("Hello, how are you? 2026", "en"))
-    print(format_tts_text("Hello, how are you? 2026", "te-IN"))
-    print(
-        format_tts_text('إذا في أي أسئلة أو مواضيع حابب تعرف عنها بخصوص "ConVox CCS 4.0."', "ar-AE")
-    )
-    print(format_tts_text("إذا في أي أسئلة أو مواضيع حابب تعرف عنها 2026-08-04 ", "ar-AE"))
-    print(
-        format_tts_text("إذا في أي أسئلة أو مواضيع حابب تعرف عنها 2026-08-04 04-08-2026 ", "ar-AE")
-    )
+# --------------------------
+# Quick self-test (optional)
+# --------------------------
 
-    print("=== Najdi vs MSA Comparison ===\n")
+# if __name__ == "__main__":
+#     print(format_tts_text("Hello, how are you? ₹5.6 lakhs $500k"))
+#     print(format_tts_text("9986576544"))
+#     print(format_tts_text("Hello, how are you? 04/08/2026 04-08-2026 2026-08-04", "en"))
+#     print(format_tts_text("आप कैसे है  आप कैसे है  आप कैसे है 2026 04/08/2026 ₹10 lakhs ₹10 crores", "hi"))
+#     print(format_tts_text("Hello, how are you? 2026", "en"))
+#     print(format_tts_text("Hello, how are you? 2026", "te-IN"))
+#     print(
+#         format_tts_text('إذا في أي أسئلة أو مواضيع حابب تعرف عنها بخصوص "ConVox CCS 4.0."', "ar-AE")
+#     )
+#     print(format_tts_text("إذا في أي أسئلة أو مواضيع حابب تعرف عنها 2026-08-04 ", "ar-AE"))
+#     print(
+#         format_tts_text("إذا في أي أسئلة أو مواضيع حابب تعرف عنها 2026-08-04 04-08-2026 ", "ar-AE")
+#     )
 
-    tests = [
-        ("ر.س 2", "ar-SA"),
-        ("ر.س 20", "ar-SA"),
-        ("ر.س 100", "ar-SA"),
-        ("ر.س 103", "ar-SA"),
-        ("ر.س 250.50", "ar-SA"),
-    ]
+#     print("=== Najdi vs MSA Comparison ===\n")
 
-    for amount, locale in tests:
-        msa = format_tts_text(amount, locale, use_najdi=False)
-        najdi = format_tts_text(amount, locale, use_najdi=True)
-        print(f"{amount}:\n  MSA:   {msa}\n  Najdi: {najdi}\n")
+#     tests = [
+#         ("ر.س 2", "ar-SA"),
+#         ("ر.س 20", "ar-SA"),
+#         ("ر.س 100", "ar-SA"),
+#         ("ر.س 103", "ar-SA"),
+#         ("ر.س 250.50", "ar-SA"),
+#     ]
 
-    print("=== Unsupported (custom) ===\n")
-    for amount, locale in [("د.إ 100", "ar-AE"), ("$200", "ar-SA"), ("د.إ 1.5k", "ar-AE")]:
-        print(f"{amount}: {format_tts_text(amount, locale, use_najdi=True)}")
+#     for amount, locale in tests:
+#         msa = format_tts_text(amount, locale, dialect=None)  # Standard/MSA
+#         najdi = format_tts_text(amount, locale, dialect="najdi")  # Najdi dialect
+#         print(f"{amount}:\n  MSA:   {msa}\n  Najdi: {najdi}\n")
+
+#     print("=== Unsupported (custom) ===\n")
+#     for amount, locale in [("د.إ 100", "ar-AE"), ("$200", "ar-SA"), ("د.إ 1.5k", "ar-AE")]:
+#         print(f"{amount}: {format_tts_text(amount, locale, dialect='najdi')}")
