@@ -221,6 +221,7 @@ async def run_bot(
             await weaviate_client.connect()
 
         language = call_config.get("language", language)
+        dialect = call_config.get("dialect", None)  # Extract dialect parameter
         additional_languages = call_config.get("add_langs", additional_languages)
         stt_provider = call_config.get("stt_provider", stt_provider)
         mute_during_intro = call_config.get("mute_during_intro", mute_during_intro)
@@ -506,12 +507,15 @@ async def run_bot(
         vocab=vocab,
     )
 
+    # Create dialect-aware TTS formatter
+    use_najdi = dialect and dialect.lower() == "najdi"
+    
     tts = initialize_tts_service(
         tts_provider=tts_provider,
         language=language,
         voice=tts_voice,
-        # Pass the function directly, the base TTSService will call it with dynamic lang_code
-        text_formatter=format_tts_text,
+        # Pass dialect-aware formatter
+        text_formatter=lambda text, lang_code=language: format_tts_text(text, lang_code, use_najdi=use_najdi),
         azure_api_key=api_config.AZURE_SPEECH_API_KEY,
         azure_region=api_config.AZURE_SPEECH_REGION,
         elevenlabs_api_key=api_config.ELEVENLABS_API_KEY,
