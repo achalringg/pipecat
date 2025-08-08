@@ -1,16 +1,18 @@
-import hashlib  # Added for hashing cache keys
-import io  # Added for handling bytes as files
+# -*- coding: utf-8 -*-
+# Text formatter + TTS helpers with Arabic Najdi currency handling
+
+import hashlib
+import io
 import json
 import re
 import socket
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
-import aiohttp
 import numpy as np
-import redis.asyncio as redis  # Added for Redis client type hinting
-from fastapi import HTTPException
+import redis.asyncio as redis
 from loguru import logger
 from num2words import num2words as main_num2words
 from num_to_words import num_to_word as indic_num2words
@@ -32,170 +34,32 @@ from pipecat.services.tts_service import TTSService
 from pipecat.transcriptions.language import Language
 from pipecat.transports.network.fastapi_websocket import FastAPIWebsocketTransport
 
-
-def initialize_tts_service(
-    tts_provider: str,
-    language: str,
-    voice: str,
-    text_formatter: Optional[Callable[[str], str]] = None,
-    **kwargs,
-) -> TTSService:
-    """Initializes and returns a TTSService instance based on the given configuration.
-
-    Args:
-        tts_provider: The TTS provider to use (e.g., "azure", "elevenlabs").
-        language: The language code (e.g., "en-US").
-        voice: The voice ID or name.
-        text_formatter: Optional text processing function.
-        **kwargs: Additional keyword arguments to pass to the TTSService constructor.
-
-    Returns:
-        A configured TTSService instance.
-    """
-    if tts_provider == "azure":
-        # Determine primary language enum
-        try:
-            primary_language_enum = Language(language)
-        except ValueError:
-            logger.warning(f"Invalid primary language code '{language}', defaulting to en-IN.")
-            primary_language_enum = Language.EN_IN
-            language = "en-IN"  # Ensure language string matches the default enum
-
-        additional_langs = None
-        additional_voices = None
-
-        # Conditionally set additional languages/voices based on the primary language string
-        if language.startswith("te"):
-            additional_langs = ["en-IN"]
-            # Using a common default voice, can be made configurable if needed
-            additional_voices = {"en-IN": voice}
-            logger.info(
-                "Primary language is Telugu (te-IN), adding en-IN as additional TTS language."
-            )
-
-        # Initialize AzureTTSService with primary and additional languages
-        # Note: We pass the primary language enum and voice directly.
-        # Create InputParams specifically for non-language SSML settings like rate.
-        speed_config = kwargs.get("voice_config", {}).get("speed")
-        azure_speed = str(speed_config) if speed_config is not None else "1.25"
-        input_params = AzureTTSService.InputParams(rate=azure_speed)
-        tts = AzureTTSService(
-            api_key=kwargs.get("azure_api_key"),
-            region=kwargs.get("azure_region"),
-            params=input_params,  # Pass the SSML params
-            language=primary_language_enum,
-            voice=voice,
-            additional_languages=additional_langs,
-            additional_voices=additional_voices,
-            text_formatter=text_formatter,
-        )
-    elif tts_provider == "elevenlabs":
-        tts_model = kwargs.get("tts_model", "eleven_turbo_v2_5")
-        speed_config = kwargs.get("voice_config", {}).get("speed")
-        elevenlabs_speed = 1.0  # Default float value
-        if speed_config is not None:
-            try:
-                elevenlabs_speed = float(speed_config)
-            except ValueError:
-                logger.warning(
-                    f"Invalid speed value '{speed_config}' for ElevenLabs, using default {elevenlabs_speed}."
-                )
-
-        input_params = ElevenLabsTTSService.InputParams(
-            language=Language(language),
-            speed=elevenlabs_speed,
-            stability=kwargs.get("voice_config", {}).get("stability", None),
-            similarity_boost=kwargs.get("voice_config", {}).get("similarity_boost", None),
-            style=kwargs.get("voice_config", {}).get("style", None),
-        )
-        tts = ElevenLabsTTSService(
-            api_key=kwargs.get("elevenlabs_api_key"),
-            voice_id=voice,
-            params=input_params,
-            model=tts_model,
-            sample_rate=16000,
-            text_formatter=text_formatter,
-        )
-    elif tts_provider == "google":
-        voice_lower = voice.lower()
-        is_chirp_or_journey = ("chirp" in voice_lower) or ("journey" in voice_lower)
-        google_speed = str(kwargs.get("voice_config", {}).get("speed", "1.0"))
-
-        if is_chirp_or_journey:
-            voice = f"{str(language_to_google_tts_language(Language(language))).lower()}-{str(voice).lower()}"
-            input_params = GoogleTTSService.InputParams(
-                language=Language(language), rate=float(google_speed)
-            )
-            tts = GoogleTTSService(
-                credentials_path=kwargs.get("google_credentials_path"),
-                voice_id=voice,
-                params=input_params,
-                text_formatter=text_formatter,
-            )
-        else:
-            input_params = GoogleHttpTTSService.InputParams(
-                language=Language(language), rate=google_speed
-            )
-            tts = GoogleHttpTTSService(
-                credentials_path=kwargs.get("google_credentials_path"),
-                voice_id=voice,
-                params=input_params,
-                text_formatter=text_formatter,
-            )
-    elif tts_provider == "deepgram":
-        tts = DeepgramTTSService(
-            api_key=kwargs.get("deepgram_api_key"),
-            voice=voice,
-            text_formatter=text_formatter,
-        )
-    elif tts_provider == "cartesia":
-        speed_config = kwargs.get("voice_config", {}).get("speed")
-        cartesia_speed = str(speed_config) if speed_config is not None else "1.0"
-        input_params = CartesiaTTSService.InputParams(
-            language=Language(language), speed=cartesia_speed
-        )
-        tts_model = kwargs.get("tts_model", "sonic")
-        if language == "hi":
-            tts = CartesiaHttpTTSService(
-                api_key=kwargs.get("cartesia_api_key"),
-                voice_id=voice,
-                params=input_params,
-                model=tts_model,
-                text_formatter=text_formatter,
-            )
-        else:
-            tts = CartesiaTTSService(
-                api_key=kwargs.get("cartesia_api_key"),
-                voice_id=voice,
-                params=input_params,
-                model=tts_model,
-                text_formatter=text_formatter,
-            )
-    else:
-        raise ValueError(f"Unsupported TTS provider: {tts_provider}")
-
-    return tts
+# --------------------------
+# Language detection helpers
+# --------------------------
 
 
-def is_hindi(text):
+def is_hindi(text: str) -> bool:
     hindi_chars = re.findall(r"[\u0900-\u097F]+", text)
     hindi_chars_count = sum(len(word) for word in hindi_chars)
     threshold = 0.25
     return hindi_chars_count / len(text) > threshold if text else False
 
 
-def is_arabic(text):
-    # Arabic Unicode ranges: Arabic (0600-06FF), Arabic Supplement (0750-077F),
-    # Arabic Extended-A (08A0-08FF), Arabic Presentation Forms (FB50-FDFF, FE70-FEFF)
+def is_arabic(text: str) -> bool:
     arabic_chars = re.findall(
-        r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+", text
+        r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+",
+        text,
     )
     arabic_chars_count = sum(len(word) for word in arabic_chars)
     threshold = 0.25
-    return arabic_chars_count / len(text) > threshold if text else False
+    return arabic_chars_count / len(text) >= threshold if text else False
 
 
-# Language-specific mappings
+# --------------------------
+# Localized constants
+# --------------------------
+
 CURRENCY_UNITS = {
     "en": {
         "₹": ("rupees", "paisa"),
@@ -205,7 +69,12 @@ CURRENCY_UNITS = {
         "د.إ": ("dirhams", "fils"),
         "ر.س": ("riyals", "halalas"),
     },
-    "hi": {"₹": ("रुपये", "पैसे"), "$": ("डॉलर", "सेंट"), "€": ("यूरो", "सेंट"), "£": ("पाउंड", "पेंस")},
+    "hi": {
+        "₹": ("रुपये", "पैसे"),
+        "$": ("डॉलर", "सेंट"),
+        "€": ("यूरो", "सेंट"),
+        "£": ("पाउंड", "पेंस"),
+    },
     "ar": {
         "₹": ("روبية", "بيسة"),
         "$": ("دولار", "سنت"),
@@ -291,32 +160,179 @@ SYMBOL_TRANSLATIONS = {
     },
 }
 
+# --------------------------
+# Arabic currency support via num2words + Najdi pass
+# --------------------------
 
-def my_num2words(n, lang):
-    # Choose the right num2words library based on language
-    if lang == "ar":
-        num2words_func = main_num2words
-    else:
-        num2words_func = indic_num2words
+SUPPORTED_AR_CURRENCY_CODES = {"SR", "EGP", "KWD", "TND"}
+SYMBOL_TO_AR_CODE = {
+    "ر.س": "SR",
+    "SAR": "SR",
+    "$SR": "SR",
+    "ج.م": "EGP",
+    "EGP": "EGP",
+    "د.ك": "KWD",
+    "KWD": "KWD",
+    "د.ت": "TND",
+    "TND": "TND",
+}
 
-    if isinstance(n, float):
+# Morphological forms for unsupported Arabic currencies (singular, dual, plural, singular_formal)
+AR_UNITS_FORMS = {
+    "د.إ": ("درهم", "درهمين", "دراهم", "درهم"),
+    "$": ("دولار", "دولارين", "دولارات", "دولار"),
+    "€": ("يورو", "يورو", "يورو", "يورو"),  # indeclinable in practice
+    "£": ("جنيه", "جنيهين", "جنيهات", "جنيه"),
+    "₹": ("روبية", "روبيتين", "روبيات", "روبية"),
+}
+AR_SUB_FORMS = {
+    "د.إ": ("فلس", "فلسين", "فلوس", "فلس"),
+    "$": ("سنت", "سنتين", "سنتات", "سنت"),
+    "€": ("سنت", "سنتين", "سنتات", "سنت"),
+    "£": ("بنس", "بنسين", "بنسات", "بنس"),
+    "₹": ("بيسة", "بيستين", "بيسات", "بيسة"),  # (kept as-is to match your earlier mapping)
+}
+
+
+def _choose_ar_unit(n: int, forms: tuple[str, str, str, str]) -> str:
+    n_mod = n % 100
+    if n == 1:
+        return forms[0]
+    if n == 2:
+        return forms[1]
+    if 3 <= n_mod <= 10:
+        return forms[2]
+    return forms[3]
+
+
+def apply_arabic_dialect(text: str, dialect: str) -> str:
+    """
+    Apply Arabic dialect-specific transformations to MSA text.
+
+    Args:
+        text: MSA Arabic text to transform
+        dialect: Dialect name (case-insensitive)
+
+    Returns:
+        Dialect-transformed text
+
+    Supported Dialects:
+        "najdi": Najdi Saudi dialect transformations
+        Future: "hijazi", "gulf", "levantine", etc.
+    """
+    dialect_lower = dialect.lower() if dialect else ""
+
+    if dialect_lower == "najdi":
+        return _najdiize_ar(text)
+    # Future: Add more dialects here
+    # elif dialect_lower == "hijazi":
+    #     return _hijazize_ar(text)
+    # elif dialect_lower in ["gulf", "khaleeji"]:
+    #     return _gulfize_ar(text)
+    # elif dialect_lower in ["levantine", "shami"]:
+    #     return _levantinize_ar(text)
+
+    # Unknown dialect - return unchanged
+    return text
+
+
+def _najdiize_ar(text: str) -> str:
+    """Convert MSA number text to Najdi pronunciation."""
+    # Tens → -ين
+    text = (
+        text.replace("عشرون", "عشرين")
+        .replace("ثلاثون", "ثلاثين")
+        .replace("أربعون", "أربعين")
+        .replace("خمسون", "خمسين")
+        .replace("ستون", "ستين")
+        .replace("سبعون", "سبعين")
+        .replace("ثمانون", "ثمانين")
+        .replace("تسعون", "تسعين")
+    )
+    # Duals → -ين
+    text = (
+        text.replace("ريالان", "ريالين")
+        .replace("درهمان", "درهمين")
+        .replace("جنيهان", "جنيهين")
+        .replace("ديناران", "دينارين")
+        .replace("هللتان", "هللتين")
+        .replace("قرشان", "قرشين")
+        .replace("فلسان", "فلسين")
+    )
+    # Optional colloquial hundreds
+    text = text.replace("مائة", "مية").replace("مئتان", "ميتين")
+    # Remove bookish tanwīn
+    text = (
+        text.replace("ريالاً", "ريال")
+        .replace("درهماً", "درهم")
+        .replace("ديناراً", "دينار")
+        .replace("جنيهاً", "جنيه")
+        .replace("اً", "")
+    )
+    return " ".join(text.split())
+
+
+def my_num2words(
+    n,
+    lang,
+    use_currency: bool = False,
+    currency_code: Optional[str] = None,
+    dialect: Optional[str] = None,
+):
+    """
+    Wrapper with Arabic currency (via num2words) + Najdi post-processing.
+    """
+    # Arabic currency via num2words public API
+    if lang == "ar" and use_currency and currency_code:
+        code = currency_code if currency_code in SUPPORTED_AR_CURRENCY_CODES else "SR"
+        out = main_num2words(float(n), lang="ar", to="currency", currency=code)
+        if dialect:
+            out = apply_arabic_dialect(out, dialect)
+        return out
+
+    # Arabic decimals → "فاصلة"
+    if isinstance(n, float) and lang == "ar":
         integer_part = int(n)
-        frac_str = str(n).split(".")[1]
-        int_words = my_num2words(integer_part, lang)
-        # Skip if every digit in the fraction is zero (e.g., 5.0)
-        if not frac_str.strip("0"):
-            return int_words
-        # Drop trailing zeros so 1.20 → '2' (not '2 0')
+        frac_str = str(n).split(".", 1)[1] if "." in str(n) else ""
+        if not frac_str or not frac_str.strip("0"):
+            return main_num2words(integer_part, lang="ar")
         frac_str = frac_str.rstrip("0")
-        frac_words = " ".join(my_num2words(int(d), lang) for d in frac_str)
-        point_word = "point" if lang == "en" else ("اعشاريه" if lang == "ar" else "पॉइंट")
-        return f"{int_words} {point_word} {frac_words}"
+        int_words = main_num2words(integer_part, lang="ar")
+        frac_words = " ".join(main_num2words(int(d), lang="ar") for d in frac_str)
+        out = f"{int_words} فاصلة {frac_words}"
+        if dialect:
+            out = apply_arabic_dialect(out, dialect)
+        return out
+
+    # Fallbacks
+    if lang == "ar":
+        return main_num2words(n, lang="ar").replace(",", "")
     else:
-        return num2words_func(n, lang=lang).replace(",", "")  # Remove commas for TTS
+        return indic_num2words(n, lang=lang).replace(",", "")
 
 
-def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
-    # Extract base language code (first 2 letters)
+# --------------------------
+# Formatter
+# --------------------------
+
+
+def format_tts_text(text: str, lang_code: str = "en-IN", dialect: Optional[str] = None) -> str:
+    """
+    Format text for TTS with robust number, currency, date/time, and symbol handling.
+
+    Args:
+        text: Input text to format
+        lang_code: Language code (e.g., "ar-SA", "en-US", "hi-IN")
+        dialect: Optional dialect specification (e.g., "najdi", "hijazi", "gulf")
+                 If None, uses standard/MSA forms for the language
+
+    Returns:
+        Formatted text optimized for TTS pronunciation
+
+    Supported Dialects:
+        Arabic: "najdi" - Uses Najdi pronunciation patterns (-ين endings, مية vs مائة, etc.)
+        Future: Can be extended for other Arabic dialects or languages
+    """
     lang = lang_code[0:2]
 
     # Handle Arabic using num2words (which supports 'ar') even though it's not in NUM2WORDS_SUPPORTED_LANGUAGES
@@ -326,67 +342,108 @@ def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
     elif lang not in NUM2WORDS_SUPPORTED_LANGUAGES:
         return text
 
-    # Language detection logic
+    # Language auto-detect for hi/en
     if lang in ["hi", "en"]:
         lang = "hi" if is_hindi(text) else "en"
-    elif lang == "ar":
-        # For Arabic regions (ar-AE, ar-SA etc), detect if text is actually Arabic
-        if not is_arabic(text):
-            # If Arabic locale but English text, use English processing
-            lang = "en"
 
     symbols = SYMBOL_TRANSLATIONS.get(lang, SYMBOL_TRANSLATIONS["en"])
     month_names = MONTH_NAMES.get(lang, MONTH_NAMES["en"])
 
-    # Preprocessing
+    # Normalize dashes
     text = re.sub(r"[―–—]", "-", text)
 
-    # Currency handling
+    # Currency replacement
     def replace_currency(match):
         symbol = match.group(1)
         amount_str = match.group(2).replace(",", "")
-        scale = match.group(3)
-        units = CURRENCY_UNITS.get(lang, CURRENCY_UNITS["en"])[symbol]
-        if "." in amount_str:
-            integer_part, fractional_part = amount_str.split(".", 1)
-            fractional_part = fractional_part.ljust(2, "0")[:2]
-            frac_num = int(fractional_part)
-            frac_words = f"{my_num2words(frac_num, lang)} {units[1]}" if frac_num > 0 else ""
-            integer_num = int(integer_part)
-        else:
-            integer_num = int(amount_str)
-            frac_words = ""
-        int_words = my_num2words(integer_num, lang) + (f" {scale.lower()}" if scale else "")
+        scale = (match.group(3) or "").lower()
+
+        # Compute numeric value with optional scale
+        val = Decimal(amount_str)
+        if scale == "k":
+            val *= 1_000
+        elif scale == "m":
+            val *= 1_000_000
+        elif scale in ("lakh", "lakhs"):
+            val *= 100_000
+        elif scale in ("crore", "crores"):
+            val *= 10_000_000
+
+        # Arabic + supported currencies via num2words(currency)
+        if lang == "ar" and symbol in SYMBOL_TO_AR_CODE:
+            code = SYMBOL_TO_AR_CODE[symbol]
+            return my_num2words(
+                float(val), "ar", use_currency=True, currency_code=code, dialect=dialect
+            )
+
+        # Arabic + unsupported currencies → manual morphology + dialect numbers
+        if lang == "ar" and symbol in AR_UNITS_FORMS:
+            q = val.quantize(Decimal("0.01"))
+            int_part = int(q)
+            frac_num = int((q - int_part) * 100)
+
+            # integer side
+            int_words = my_num2words(int_part, "ar", dialect=dialect)
+            unit_word = _choose_ar_unit(int_part if int_part != 0 else 1, AR_UNITS_FORMS[symbol])
+            result = f"{int_words} {unit_word}"
+
+            # fractional side
+            if frac_num > 0:
+                frac_words = my_num2words(frac_num, "ar", dialect=dialect)
+                sub_unit = _choose_ar_unit(frac_num, AR_SUB_FORMS[symbol])
+                result += f" و {frac_words} {sub_unit}"
+
+            return result
+
+        # Non-Arabic (en/hi etc.)
+        units = CURRENCY_UNITS.get(lang, CURRENCY_UNITS["en"]).get(symbol)
+        if not units:
+            return match.group(0)  # unknown symbol, leave as-is
+
+        q = val.quantize(Decimal("0.01"))
+        int_part = int(q)
+        frac_num = int((q - int_part) * 100)
+
+        int_words = my_num2words(int_part, lang)
         result = f"{int_words} {units[0]}"
-        if frac_words:
-            result += f" {frac_words}"
+        if frac_num > 0:
+            frac_words = my_num2words(frac_num, lang)
+            result += f" {frac_words} {units[1]}"
         return result
 
+    # Western currency symbols
     text = re.sub(
-        r"(\$|₹|€|£)\s*(\d+(?:[\d,.]*)?)\s*(lakhs?|crores?|k|m)?\b", replace_currency, text
+        r"(\$|₹|€|£)\s*(\d+(?:[\d,.]*)?)\s*(lakhs?|crores?|k|m)?\b",
+        replace_currency,
+        text,
+    )
+    # Arabic currency symbols (SR/EGP/KWD/TND/AED)
+    text = re.sub(
+        r"(ر\.س|د\.إ|ج\.م|د\.ك|د\.ت)\s*(\d+(?:[\d,.]*)?)\s*(lakhs?|crores?|k|m)?\b",
+        replace_currency,
+        text,
     )
 
-    # Phone number processing , "hi": ["दोहरा", "तिहरा"]
+    # Phone numbers (keep your earlier logic)
     repetition_terms = {"en": ["double", "triple"]}.get(lang, ["double", "triple"])
 
     def partition_run(count):
         groups = []
         while count > 0:
-            if count == 4:  # Split four repeats into two doubles
+            if count == 4:
                 groups.extend([2, 2])
                 count = 0
-            elif count >= 3:  # Use triple for three repeats
+            elif count >= 3:
                 groups.append(3)
                 count -= 3
-            elif count == 2:  # Use double for two repeats
+            elif count == 2:
                 groups.append(2)
                 count -= 2
-            else:  # Single digit
+            else:
                 groups.append(1)
                 count -= 1
         return groups
 
-    # Helper function to process phone numbers
     def process_phone(number):
         result = []
         i = 0
@@ -399,8 +456,7 @@ def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
                     run_length += 1
                     j += 1
             if run_length > 1:
-                groups = partition_run(run_length)
-                for group in groups:
+                for group in partition_run(run_length):
                     digit_word = my_num2words(int(current), lang)
                     if group == 2:
                         result.append(f"{repetition_terms[0]} {digit_word}")
@@ -414,69 +470,58 @@ def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
         return " ".join(result)
 
     text = re.sub(
-        r"(\+\d{1,3}[- ]?)?(\d{10})",  # Match +91 or standalone 10-digit numbers
+        r"(\+\d{1,3}[- ]?)?(\d{10})",
         lambda m: process_phone(re.sub(r"\D", "", m.group(2)[-10:]))
         if m.group(1) and m.group(1).startswith("+91")
         else process_phone(re.sub(r"\D", "", m.group(0))),
         text,
     )
+
+    # Symbols (@, #, etc.)
     text = re.sub(r"([@#%&=+_=])", lambda m: f" {symbols[m.group(1)]} ", text)
-    # Date handling
-    # current_year = datetime.now().year
+
+    # Dates
     current_year = 2025
 
-    # Handle yyyy-mm-dd format first
-    def replace_date_yyyy_mm_dd(match):
-        year_part = match.group(1)
-        month_part = match.group(2)
-        day_part = match.group(3)
-
-        day_word = my_num2words(int(day_part), lang)
-        year_word = my_num2words(int(year_part), lang)
-
-        if month_part.isdigit():
-            month_index = int(month_part)
-            month_word = month_names[month_index - 1] if 1 <= month_index <= 12 else month_part
+    def replace_date_yyyy_mm_dd(m):
+        y, mo, d = m.group(1), m.group(2), m.group(3)
+        day_word = my_num2words(int(d), lang)
+        year_word = my_num2words(int(y), lang)
+        if mo.isdigit():
+            idx = int(mo)
+            month_word = month_names[idx - 1] if 1 <= idx <= 12 else mo
         else:
-            month_word = month_part
+            month_word = mo
+        return (
+            f"{day_word} {month_word}"
+            if int(y) == current_year
+            else f"{day_word} {month_word}, {year_word}"
+        )
 
-        # For current year, omit year; otherwise include it
-        if int(year_part) != current_year:
-            return f"{day_word} {month_word}, {year_word}"
-        else:
-            return f"{day_word} {month_word}"
-
-    # Process yyyy-mm-dd format first
     text = re.sub(r"\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b", replace_date_yyyy_mm_dd, text)
 
-    def replace_date_extended(match):
-        day = match.group(1)
-        month_part = match.group(2)
-        year_part = match.group(4)
-        day_word = my_num2words(int(day), lang)
-        if month_part.isdigit():
-            month_index = int(month_part)
-            month_word = month_names[month_index - 1] if 1 <= month_index <= 12 else month_part
+    def replace_date_extended(m):
+        d, mo, y = m.group(1), m.group(2), m.group(4)
+        day_word = my_num2words(int(d), lang)
+        if mo.isdigit():
+            idx = int(mo)
+            month_word = month_names[idx - 1] if 1 <= idx <= 12 else mo
         else:
-            candidate = month_part.lower()
+            candidate = mo.lower()
             month_word = next(
-                (name for name in month_names if name.lower().startswith(candidate)), month_part
+                (name for name in month_names if name.lower().startswith(candidate)), mo
             )
-        if year_part:
+        if y:
             full_year = (
-                int(year_part)
-                if len(year_part) == 4
-                else (
-                    2000 + int(year_part)
-                    if int(year_part) <= current_year % 100
-                    else 1900 + int(year_part)
-                )
+                int(y)
+                if len(y) == 4
+                else (2000 + int(y) if int(y) <= current_year % 100 else 1900 + int(y))
             )
             year_word = my_num2words(full_year, lang)
             return (
-                f"{day_word} {month_word}, {year_word}"
-                if full_year != current_year
-                else f"{day_word} {month_word}"
+                f"{day_word} {month_word}"
+                if full_year == current_year
+                else f"{day_word} {month_word}, {year_word}"
             )
         return f"{day_word} {month_word}"
 
@@ -484,14 +529,16 @@ def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
         r"\b(\d{1,2})[-/](\d{1,2}|[A-Za-z]+)([-/](\d{2,4}))?\b", replace_date_extended, text
     )
 
-    # Time handling
+    # Time
     text = re.sub(
         r"(\d{1,2}):(\d{2})(?:\s*([AaPp][Mm]))?",
-        lambda m: f"{my_num2words(int(m.group(1)) % 12 or 12, lang)} {'' if int(m.group(2)) == 0 else my_num2words(int(m.group(2)), lang)} {m.group(3) or ('PM' if int(m.group(1)) >= 12 else 'AM')}",
+        lambda m: f"{my_num2words(int(m.group(1)) % 12 or 12, lang)} "
+        f"{'' if int(m.group(2)) == 0 else my_num2words(int(m.group(2)), lang)} "
+        f"{m.group(3) or ('PM' if int(m.group(1)) >= 12 else 'AM')}",
         text,
     )
 
-    # URL/Email handling
+    # URLs/emails
     text = re.sub(
         r"\b(https?://\S+|www\.\S+)\b",
         lambda m: " ".join(symbols.get(c, c) for c in m.group().lower()),
@@ -503,9 +550,8 @@ def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
         text,
     )
 
-    # Handle standalone decimal numbers first
+    # Numbers (decimals first so we don't double-convert)
     text = re.sub(r"\b(\d+\.\d+)\b", lambda m: my_num2words(float(m.group()), lang), text)
-
     text = re.sub(
         r"\b\d{1,3}(,\d{2,3})+(?!\d)\b",
         lambda m: my_num2words(int(m.group().replace(",", "")), lang),
@@ -514,17 +560,163 @@ def format_tts_text(text: str, lang_code: str = "en-IN") -> str:
     text = re.sub(r"\b(\d+)(st|nd|rd|th)\b", lambda m: my_num2words(int(m.group(1)), lang), text)
     text = re.sub(r"\b(\d{1,})\b", lambda m: my_num2words(int(m.group()), lang), text)
 
-    # Clean up
     return " ".join(text.split())
 
 
-# Helper function for TTS with caching, sending audio directly via transport
+# --------------------------
+# TTS service initialization
+# --------------------------
+
+
+def initialize_tts_service(
+    tts_provider: str,
+    language: str,
+    voice: str,
+    text_formatter: Optional[Callable[[str, str], str]] = None,
+    **kwargs,
+) -> TTSService:
+    """Initializes and returns a TTSService instance based on the given configuration.
+
+    Args:
+        tts_provider: The TTS provider to use (e.g., "azure", "elevenlabs").
+        language: The language code (e.g., "en-US").
+        voice: The voice ID or name.
+        text_formatter: Optional text processing function that takes (text, lang_code) and returns formatted text.
+        **kwargs: Additional keyword arguments to pass to the TTSService constructor.
+
+    Returns:
+        A configured TTSService instance.
+    """
+    if tts_provider == "azure":
+        try:
+            primary_language_enum = Language(language)
+        except ValueError:
+            logger.warning(f"Invalid primary language code '{language}', defaulting to en-IN.")
+            primary_language_enum = Language.EN_IN
+            language = "en-IN"
+
+        additional_langs = None
+        additional_voices = None
+
+        if language.startswith("te"):
+            additional_langs = ["en-IN"]
+            additional_voices = {"en-IN": voice}
+            logger.info(
+                "Primary language is Telugu (te-IN), adding en-IN as additional TTS language."
+            )
+        # Note: We pass the primary language enum and voice directly.
+        # Create InputParams specifically for non-language SSML settings like rate.
+        speed_config = kwargs.get("voice_config", {}).get("speed")
+        azure_speed = str(speed_config) if speed_config is not None else "1.25"
+        input_params = AzureTTSService.InputParams(rate=azure_speed)
+        tts = AzureTTSService(
+            api_key=kwargs.get("azure_api_key"),
+            region=kwargs.get("azure_region"),
+            params=input_params,
+            language=primary_language_enum,
+            voice=voice,
+            additional_languages=additional_langs,
+            additional_voices=additional_voices,
+            text_formatter=text_formatter,
+        )
+    elif tts_provider == "elevenlabs":
+        tts_model = kwargs.get("tts_model", "eleven_turbo_v2_5")
+        speed_config = kwargs.get("voice_config", {}).get("speed")
+        try:
+            elevenlabs_speed = float(speed_config) if speed_config is not None else 1.0
+        except ValueError:
+            logger.warning(
+                f"Invalid speed value '{speed_config}' for ElevenLabs, using default 1.0."
+            )
+            elevenlabs_speed = 1.0
+
+        input_params = ElevenLabsTTSService.InputParams(
+            language=Language(language),
+            speed=elevenlabs_speed,
+            stability=kwargs.get("voice_config", {}).get("stability", None),
+            similarity_boost=kwargs.get("voice_config", {}).get("similarity_boost", None),
+            style=kwargs.get("voice_config", {}).get("style", None),
+        )
+        tts = ElevenLabsTTSService(
+            api_key=kwargs.get("elevenlabs_api_key"),
+            voice_id=voice,
+            params=input_params,
+            model=tts_model,
+            sample_rate=16000,
+            text_formatter=text_formatter,
+        )
+    elif tts_provider == "google":
+        voice_lower = voice.lower()
+        is_chirp_or_journey = ("chirp" in voice_lower) or ("journey" in voice_lower)
+        google_speed = str(kwargs.get("voice_config", {}).get("speed", "1.0"))
+
+        if is_chirp_or_journey:
+            voice = f"{str(language_to_google_tts_language(Language(language))).lower()}-{str(voice).lower()}"
+            input_params = GoogleTTSService.InputParams(
+                language=Language(language), rate=float(google_speed)
+            )
+            tts = GoogleTTSService(
+                credentials_path=kwargs.get("google_credentials_path"),
+                voice_id=voice,
+                params=input_params,
+                text_formatter=text_formatter,
+            )
+        else:
+            input_params = GoogleHttpTTSService.InputParams(
+                language=Language(language), rate=google_speed
+            )
+            tts = GoogleHttpTTSService(
+                credentials_path=kwargs.get("google_credentials_path"),
+                voice_id=voice,
+                params=input_params,
+                text_formatter=text_formatter,
+            )
+    elif tts_provider == "deepgram":
+        tts = DeepgramTTSService(
+            api_key=kwargs.get("deepgram_api_key"),
+            voice=voice,
+            text_formatter=text_formatter,
+        )
+    elif tts_provider == "cartesia":
+        speed_config = kwargs.get("voice_config", {}).get("speed")
+        cartesia_speed = str(speed_config) if speed_config is not None else "1.0"
+        input_params = CartesiaTTSService.InputParams(
+            language=Language(language), speed=cartesia_speed
+        )
+        tts_model = kwargs.get("tts_model", "sonic")
+        if language == "hi":
+            tts = CartesiaHttpTTSService(
+                api_key=kwargs.get("cartesia_api_key"),
+                voice_id=voice,
+                params=input_params,
+                model=tts_model,
+                text_formatter=text_formatter,
+            )
+        else:
+            tts = CartesiaTTSService(
+                api_key=kwargs.get("cartesia_api_key"),
+                voice_id=voice,
+                params=input_params,
+                model=tts_model,
+                text_formatter=text_formatter,
+            )
+    else:
+        raise ValueError(f"Unsupported TTS provider: {tts_provider}")
+
+    return tts
+
+
+# --------------------------
+# TTS cache + playback
+# --------------------------
+
+
 async def say_with_cache(
     tts_service,
     redis_client: redis.Redis,
     use_cache: bool,
     text: str,
-    transport: FastAPIWebsocketTransport,
+    transport: Optional[FastAPIWebsocketTransport],
     logger,
 ):
     key = f"intro_tts_{hashlib.sha256(text.encode()).hexdigest()}"
@@ -534,33 +726,33 @@ async def say_with_cache(
             if cached_mp3 and len(cached_mp3) > 4:
                 logger.info(f"TTS cache hit for {key}")
 
-                # Decode with FFmpeg
+                # Decode MP3
                 seg = AudioSegment.from_file(io.BytesIO(cached_mp3), format="mp3")
                 pcm_int16 = np.array(seg.get_array_of_samples(), dtype=np.int16)
 
-                # Stereo → mono if needed
+                # Stereo → mono
                 if seg.channels > 1:
                     pcm_int16 = pcm_int16.reshape(-1, seg.channels).mean(axis=1).astype(np.int16)
 
-                # Resample to 8 kHz if needed
-                if seg.frame_rate != 8_000:
+                # Resample to 8kHz if needed
+                sample_rate = seg.frame_rate
+                if sample_rate != 8_000:
                     resampler = SOXRAudioResampler()
                     pcm_bytes = pcm_int16.tobytes()
-                    resampled_bytes = await resampler.resample(pcm_bytes, seg.frame_rate, 8_000)
+                    resampled_bytes = await resampler.resample(pcm_bytes, sample_rate, 8_000)
                     pcm_int16 = np.frombuffer(resampled_bytes, dtype=np.int16)
 
-                # Stream in 20 ms blocks
-                block_size = 160  # 160 samples @ 8 kHz = 20 ms
-                for start in range(0, len(pcm_int16), block_size):
-                    chunk = pcm_int16[start : start + block_size]
-                    if not chunk.size:
-                        break
-                    frame = TTSAudioRawFrame(
-                        audio=chunk.tobytes(),
-                        sample_rate=8_000,
-                        num_channels=1,
-                    )
-                    await transport.output().send_audio(frame)
+                # If a transport is provided, stream; otherwise just return
+                if transport is not None:
+                    block_size = 160  # 20ms @ 8kHz mono
+                    for start in range(0, len(pcm_int16), block_size):
+                        chunk = pcm_int16[start : start + block_size]
+                        if not chunk.size:
+                            break
+                        frame = TTSAudioRawFrame(
+                            audio=chunk.tobytes(), sample_rate=8_000, num_channels=1
+                        )
+                        await transport.output().send_audio(frame)
 
                 logger.info("Finished cached playback.")
                 return True
@@ -569,67 +761,20 @@ async def say_with_cache(
         except Exception as e:
             logger.error(f"Redis/decode error for {key}: {e}")
 
-    # Fallback
     logger.info("Using live TTS service (via pipeline).")
-    await tts_service.say(text)
+    if tts_service is not None:
+        await tts_service.say(text)
     return False
 
 
-async def resample_to_8k_mp3_and_cache(
-    redis_client: redis.Redis,
-    text: str,
-    mp3_bytes: bytes,
-    ttl_seconds: int = 86_400,  # one day
-    out_bitrate: str = "24k",  # keep file tiny, still good enough for 8 kHz
-) -> str:
-    """• Decode original MP3 (any sample‑rate) to PCM.
-    • soxr‑resample → 8 kHz mono.
-    • Re‑encode to MP3 @ 8 kHz (bit‑rate ~24 kbps).
-    • Push compressed result into Redis.
-    """
-    # -- 1. decode ----------------------------------------------------------
-    original = AudioSegment.from_file(io.BytesIO(mp3_bytes), format="mp3")
-
-    # -- 2. soxr resample to 8 kHz mono PCM --------------------------------
-    pcm = original.set_channels(1).get_array_of_samples()
-    pcm_np = pcm.tobytes()  # raw little‑endian 16‑bit
-    resampled = soxr.resample(
-        pcm_np,
-        original.frame_rate,
-        8_000,
-        channels=1,
-        input_dtype="int16",
-        output_dtype="int16",
-    )
-
-    # -- 3. wrap back into AudioSegment & encode MP3 ------------------------
-    seg = AudioSegment(resampled.tobytes(), frame_rate=8_000, sample_width=2, channels=1)
-    buf = io.BytesIO()
-    seg.export(buf, format="mp3", bitrate=out_bitrate)
-    mp3_8k_bytes = buf.getvalue()
-
-    # -- 4. store in Redis --------------------------------------------------
-    key = f"intro_tts_{hashlib.sha256(text.encode()).hexdigest()}"
-    await redis_client.set(key, mp3_8k_bytes, ex=ttl_seconds)
-    logger.info(
-        "Cached {} (size={} kB, TTL={} s)".format(key, len(mp3_8k_bytes) // 1024, ttl_seconds)
-    )
-    return key
-
-
-# This function is for testing the cache_tts_mp3 function
 async def cache_tts_mp3(
     redis_client: redis.Redis,
     text: str,
     mp3_bytes: bytes,
     ttl_seconds: int = 10_000,
 ) -> str:
-    """Cache an MP3 blob so `say_with_cache()` can play it later.
-    Returns the Redis key used, so callers can log/inspect.
-    """
     key = f"intro_tts_{hashlib.sha256(text.encode()).hexdigest()}"
     try:
-        # binary‑safe: Redis stores the raw bytes as‑is
         await redis_client.set(name=key, value=mp3_bytes, ex=ttl_seconds)
         logger.info("Cached TTS audio under {} (TTL={} s)".format(key, ttl_seconds))
     except Exception as exc:
@@ -637,40 +782,25 @@ async def cache_tts_mp3(
     return key
 
 
-# This function is for testing the cache_tts_mp3 function
-# ffmpeg -i test_cache.mp3 \
-#        -ar 8000 \
-#        -ac 1 \
-#        -codec:a libmp3lame \
-#        -b:a 16k \
-#        test_cache_8k.mp3
 async def put_file_on_redis(redis_client, text: str, filename: str):
     mp3_bytes = Path(filename).read_bytes()
     return await cache_tts_mp3(redis_client, text, mp3_bytes)
 
 
-# Corrected function
 async def get_tts_file_from_redis(redis_client: redis.Redis, text: str, output_dir: str = "."):
     """Retrieves MP3 bytes from Redis and saves them to a file."""
-    await say_with_cache(None, redis_client, True, text, None, logger)
     key = f"intro_tts_{hashlib.sha256(text.encode()).hexdigest()}"
     mp3_bytes = await redis_client.get(key)
 
-    print(f"Retrieved bytes for key {key}: {len(mp3_bytes) if mp3_bytes else 'None'}")
-
     if mp3_bytes:
-        print(mp3_bytes[:4])
-        # Ensure output directory exists
         output_path = Path(output_dir)
         output_path.mkdir(parents=True, exist_ok=True)
-
-        # Construct filename using the hash key
         filename = output_path / f"{key}.mp3"
         try:
             with open(filename, "wb") as f:
                 f.write(mp3_bytes)
             print(f"Successfully saved MP3 to: {filename}")
-            return str(filename)  # Return the path to the saved file
+            return str(filename)
         except Exception as e:
             print(f"Error saving MP3 file {filename}: {e}")
             return None
@@ -679,11 +809,40 @@ async def get_tts_file_from_redis(redis_client: redis.Redis, text: str, output_d
         return None
 
 
-# print(format_tts_text("Hello, how are you?"))
-# print(format_tts_text("Hello, how are you? 04/08/2026 04-08-2026 2026-08-04", "en"))
-# print(format_tts_text("आप कैसे है 2026 04/08/2026", "hi"))
-# print(format_tts_text("Hello, how are you? 2026", "en"))
-# print(format_tts_text("Hello, how are you? 2026", "te-IN"))
-# print(format_tts_text('إذا في أي أسئلة أو مواضيع حابب تعرف عنها بخصوص "ConVox CCS 4.0."', "ar-AE"))
-# print(format_tts_text("إذا في أي أسئلة أو مواضيع حابب تعرف عنها 2026-08-04 ", "ar-AE"))
-# print(format_tts_text("إذا في أي أسئلة أو مواضيع حابب تعرف عنها 2026-08-04 04-08-2026 ", "ar-AE"))
+# --------------------------
+# Quick self-test (optional)
+# --------------------------
+
+# if __name__ == "__main__":
+#     print(format_tts_text("Hello, how are you? ₹5.6 lakhs $500k"))
+#     print(format_tts_text("9986576544"))
+#     print(format_tts_text("Hello, how are you? 04/08/2026 04-08-2026 2026-08-04", "en"))
+#     print(format_tts_text("आप कैसे है  आप कैसे है  आप कैसे है 2026 04/08/2026 ₹10 lakhs ₹10 crores", "hi"))
+#     print(format_tts_text("Hello, how are you? 2026", "en"))
+#     print(format_tts_text("Hello, how are you? 2026", "te-IN"))
+#     print(
+#         format_tts_text('إذا في أي أسئلة أو مواضيع حابب تعرف عنها بخصوص "ConVox CCS 4.0."', "ar-AE")
+#     )
+#     print(format_tts_text("إذا في أي أسئلة أو مواضيع حابب تعرف عنها 2026-08-04 ", "ar-AE"))
+#     print(
+#         format_tts_text("إذا في أي أسئلة أو مواضيع حابب تعرف عنها 2026-08-04 04-08-2026 ", "ar-AE")
+#     )
+
+#     print("=== Najdi vs MSA Comparison ===\n")
+
+#     tests = [
+#         ("ر.س 2", "ar-SA"),
+#         ("ر.س 20", "ar-SA"),
+#         ("ر.س 100", "ar-SA"),
+#         ("ر.س 103", "ar-SA"),
+#         ("ر.س 250.50", "ar-SA"),
+#     ]
+
+#     for amount, locale in tests:
+#         msa = format_tts_text(amount, locale, dialect=None)  # Standard/MSA
+#         najdi = format_tts_text(amount, locale, dialect="najdi")  # Najdi dialect
+#         print(f"{amount}:\n  MSA:   {msa}\n  Najdi: {najdi}\n")
+
+#     print("=== Unsupported (custom) ===\n")
+#     for amount, locale in [("د.إ 100", "ar-AE"), ("$200", "ar-SA"), ("د.إ 1.5k", "ar-AE")]:
+#         print(f"{amount}: {format_tts_text(amount, locale, dialect='najdi')}")
