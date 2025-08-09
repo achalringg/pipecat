@@ -279,9 +279,7 @@ def my_num2words(
     currency_code: Optional[str] = None,
     dialect: Optional[str] = None,
 ):
-    """
-    Wrapper with Arabic currency (via num2words) + Najdi post-processing.
-    """
+    """Wrapper with Arabic currency (via num2words) + Najdi post-processing."""
     # Arabic currency via num2words public API
     if lang == "ar" and use_currency and currency_code:
         code = currency_code if currency_code in SUPPORTED_AR_CURRENCY_CODES else "SR"
@@ -304,11 +302,23 @@ def my_num2words(
             out = apply_arabic_dialect(out, dialect)
         return out
 
+    if isinstance(n, float) and lang in NUM2WORDS_SUPPORTED_LANGUAGES:
+        integer_part = int(n)
+        frac_str = str(n).split(".", 1)[1] if "." in str(n) else ""
+        if not frac_str or not frac_str.strip("0"):
+            return indic_num2words(integer_part, lang=lang).replace(",", "")
+        frac_str = frac_str.rstrip("0")
+        int_words = indic_num2words(integer_part, lang=lang)
+        frac_words = " ".join(indic_num2words(int(d), lang=lang) for d in frac_str)
+        decimal_word = "point"
+        return f"{int_words} {decimal_word} {frac_words}".replace(",", "")
+
     # Fallbacks
     if lang == "ar":
         return main_num2words(n, lang="ar").replace(",", "")
     else:
-        return indic_num2words(n, lang=lang).replace(",", "")
+        # Convert float to int for indic_num2words which only accepts integers
+        return indic_num2words(int(n), lang=lang).replace(",", "")
 
 
 # --------------------------
@@ -317,8 +327,7 @@ def my_num2words(
 
 
 def format_tts_text(text: str, lang_code: str = "en-IN", dialect: Optional[str] = None) -> str:
-    """
-    Format text for TTS with robust number, currency, date/time, and symbol handling.
+    """Format text for TTS with robust number, currency, date/time, and symbol handling.
 
     Args:
         text: Input text to format
@@ -814,8 +823,14 @@ async def get_tts_file_from_redis(redis_client: redis.Redis, text: str, output_d
 # --------------------------
 
 # if __name__ == "__main__":
-#     print(format_tts_text("Hello, how are you? ₹5.6 lakhs $500k"))
-#     print(format_tts_text("9986576544"))
+#     print(
+#         format_tts_text(
+#             "यह CROCS का cash on delivery order है जिसमें Getaway Printed Strappy Chalk Women Flip-7 है, और order value 5745.00 रुपए है।",
+#             "hi",
+#         )
+#     )
+#     print(format_tts_text("Hello, how are you? ₹5.6 lakhs $500k 500000"))
+#     print(format_tts_text("9986576544, 998657654"))
 #     print(format_tts_text("Hello, how are you? 04/08/2026 04-08-2026 2026-08-04", "en"))
 #     print(format_tts_text("आप कैसे है  आप कैसे है  आप कैसे है 2026 04/08/2026 ₹10 lakhs ₹10 crores", "hi"))
 #     print(format_tts_text("Hello, how are you? 2026", "en"))
