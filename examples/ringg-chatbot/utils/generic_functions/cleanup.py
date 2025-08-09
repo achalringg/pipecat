@@ -1,12 +1,27 @@
 import asyncio
+import json
+from typing import Any, List, Literal, Optional
 
 import aiohttp
 from env_config import api_config
+from pydantic import BaseModel
 
 from pipecat.frames.frames import CancelFrame
 
 from ..call_status import update_call_status
-from ..transcript import TranscriptHandler, store_transcript  # noqa: D100
+from ..transcript import (
+    TranscriptHandler,
+    store_transcript,
+)  # noqa: D100
+
+
+class CallCompletionRequest(BaseModel):
+    call_id: str  # Can be UUID or call_sid
+    status: Literal["completed"]
+    call_duration: float
+    transcript: str  # Stringified JSON array of transcript objects
+    functions_called: Optional[List[str]] = None
+    voicemail_detected: Optional[bool] = False
 
 
 async def fetch_column_value(table_name: str, primary_id: str, column_name: list[str], logger):
@@ -34,7 +49,7 @@ async def fetch_column_value(table_name: str, primary_id: str, column_name: list
         return {}
 
 
-async def update_db(table_name: str, primary_id: str, column_values: dict[str, any], logger):
+async def update_db(table_name: str, primary_id: str, column_values: dict[str, Any], logger):
     url = f"{api_config.CALLING_BACKEND_URL}/external_hook/update_db"
 
     payload = {
@@ -56,6 +71,54 @@ async def update_db(table_name: str, primary_id: str, column_values: dict[str, a
                 return False
 
 
+async def call_completion(
+    call_id: str,
+    call_duration: float,
+    transcript: str,
+    functions_called: Optional[List[str]] = None,
+    voicemail_detected: Optional[bool] = False,
+    logger=None,
+):
+    """Send call completion data to the new /call_completion endpoint."""
+    url = f"{api_config.CALLING_BACKEND_URL}/external_hook/call_completion"
+
+    payload = CallCompletionRequest(
+        call_id=call_id,
+        status="completed",
+        call_duration=call_duration,
+        transcript=transcript,
+        functions_called=functions_called,
+        voicemail_detected=voicemail_detected,
+    )
+
+    headers = {
+        "X-API-KEY": api_config.CALLING_BACKEND_API_KEY,
+        "Content-Type": "application/json",
+    }
+
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(url, json=payload.model_dump(), headers=headers) as response:
+                if response.status == 200:
+                    if logger:
+                        logger.info(f"Call completion data sent successfully for {call_id}")
+                    return True
+                else:
+                    error_msg = f"Failed to send call completion data for {call_id}. Status: {response.status}, Response: {await response.text()}"
+                    if logger:
+                        logger.error(error_msg)
+                    else:
+                        print(f"ERROR: {error_msg}")
+                    return False
+    except Exception as e:
+        error_msg = f"Error in call_completion: {str(e)}"
+        if logger:
+            logger.exception(error_msg)
+        else:
+            print(f"ERROR: {error_msg}")
+        return False
+
+
 async def cleanup_connection(
     callback_call_id,
     context_aggregator,
@@ -66,9 +129,10 @@ async def cleanup_connection(
     logger,
     record_locally=False,
     telephony_provider=None,
+    call_duration=None,
 ):
-    logger.info(f"Performing connection cleanup for {callback_call_id}", call_id=callback_call_id)
     # await task.queue_frame(CancelFrame())
+    logger.info(f"Performing connection cleanup for {callback_call_id}", call_id=callback_call_id)
 
     # Task cancellation with timeout to prevent hanging on ElevenLabs WebSocket close issues
     try:
@@ -96,44 +160,34 @@ async def cleanup_connection(
     else:
         history = context_aggregator.assistant().context.get_messages_for_persistent_storage()
 
-    # Create tasks for parallel execution
-    tasks = []
+    # Task 1: Store transcript first
+    transcript_stored = await store_transcript(callback_call_id, history, record_locally)
 
-    # Task 1: Store transcript
-    tasks.append(store_transcript(callback_call_id, history, record_locally))
-
-    # Task 2: Database update if function calls were made
-    async def update_function_call_db():
+    # Task 2: Send call completion data
+    async def send_call_completion():
+        voicemail_detected = False
         if function_call_monitor:
-            function_call_monitor_dict = {i: True for i in list(set(function_call_monitor))}
-            logger.info("updating db for all function calls: {}", function_call_monitor_dict)
-            current_analysis_value = await fetch_column_value(
-                "calls", callback_call_id, ["analysis"], logger
-            )
-            if current_analysis_value.get("data"):
-                current_analysis_value = current_analysis_value["data"][0]["analysis"]
-                current_analysis_value.update(function_call_monitor_dict)
-                update_db_response = await update_db(
-                    "calls", callback_call_id, {"analysis": current_analysis_value}, logger
-                )
-                logger.info(
-                    "Update db response for id: {}", update_db_response, call_id=callback_call_id
-                )
-                return update_db_response
-            else:
-                logger.error(f"Failed to fetch column value for id {callback_call_id} ")
-                return False
-        return True
+            # Check if voicemail was detected
+            voicemail_detected = "voicemail_detected" in function_call_monitor
+            if voicemail_detected:
+                logger.info("voicemail was detected during the call")
 
-    tasks.append(update_function_call_db())
+        logger.info(f"Functions called: {function_call_monitor}")
 
-    # Execute tasks in parallel
-    results = await asyncio.gather(*tasks, return_exceptions=True)
+        # Send call completion data
+        success = await call_completion(
+            call_id=callback_call_id,
+            call_duration=call_duration or 0.0,
+            transcript=json.dumps(transcript_stored) if transcript_stored else "[]",
+            functions_called=function_call_monitor,
+            voicemail_detected=voicemail_detected,
+            logger=logger,
+        )
+        return success
 
-    # Log results
-    transcript_stored = results[0] if not isinstance(results[0], Exception) else False
+    await send_call_completion()
     logger.debug(
-        f"Stored transcript with length: {len(history)}, success: {transcript_stored}",
+        f"Stored transcript with length: {len(history)}, success: {True if transcript_stored else False}",
         call_id=callback_call_id,
     )
 

@@ -6,6 +6,7 @@ from pipecat.frames.frames import (
     BotStoppedSpeakingFrame,
     Frame,
     LLMMessagesAppendFrame,
+    CancelTaskFrame,
     StartInterruptionFrame,
     STTMuteFrame,
     TranscriptionFrame,
@@ -15,7 +16,14 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 
 class VoicemailDetector(FrameProcessor):
-    def __init__(self, end_callback, vad_params_bot_silent, function_call_monitor, **kwargs):
+    def __init__(
+        self,
+        end_callback,
+        vad_params_bot_silent,
+        function_call_monitor,
+        voicemail_config=None,
+        **kwargs,
+    ):
         super().__init__(**kwargs)
         self.end_callback = end_callback
         self.is_muted = False
@@ -24,8 +32,18 @@ class VoicemailDetector(FrameProcessor):
         self.voicemail_phrases = ["leave a message", "after the tone", "voicemail", "voice mail"]
         self.vad_params_bot_silent = vad_params_bot_silent
         self.function_call_monitor = function_call_monitor
-        # self.final_message = final_message
-        # self.delivering_final_message = False
+
+        # Handle new voicemail configuration structure
+        if voicemail_config is None:
+            voicemail_config = {}
+
+        # Extract configuration values with defaults
+        self.voicemail_detect = voicemail_config.get("detect", False)
+        self.voicemail_action = voicemail_config.get("action", "end")
+        self.voicemail_retry = voicemail_config.get("retry", False)
+        self.logger.debug(
+            f"Voicemail config: detect: {self.voicemail_detect}, action: {self.voicemail_action}, retry: {self.voicemail_retry}"
+        )
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         if isinstance(frame, StartInterruptionFrame):
@@ -52,9 +70,11 @@ class VoicemailDetector(FrameProcessor):
             text = frame.text.lower()
             if self.is_muted:
                 self.logger.debug(f"Transcript Frame:{text}")
-                # Voicemail detection
-                if not self._first_speech_handled and any(
-                    phrase in text for phrase in self.voicemail_phrases
+                # Voicemail detection - only if voicemail_detect is True
+                if (
+                    self.voicemail_detect
+                    and not self._first_speech_handled
+                    and any(phrase in text for phrase in self.voicemail_phrases)
                 ):
                     self.logger.debug("Voicemail detected")
                     self.function_call_monitor.append("voicemail_detected")
@@ -64,17 +84,25 @@ class VoicemailDetector(FrameProcessor):
                     await self.push_frame(STTMuteFrame(mute=False), FrameDirection.UPSTREAM)
 
                     self.voicemail_detected = True
-                    await self.push_frame(
-                        LLMMessagesAppendFrame(
-                            messages=[
-                                {
-                                    "role": "system",
-                                    "content": "The user could not hear any of the previous messages. So, first give a summary of the message you wanted to say to user, then call the end_call tool with a final message: 'thank you'.",
-                                }
-                            ]
-                        ),
-                        FrameDirection.DOWNSTREAM,
-                    )
+
+                    # Handle different voicemail actions
+                    if self.voicemail_action == "summarise":
+                        # Summarize the message for voicemail
+                        await self.push_frame(
+                            LLMMessagesAppendFrame(
+                                messages=[
+                                    {
+                                        "role": "system",
+                                        "content": "The call has been forwarded to voicemail. So, first give a summary of the message you wanted to say to user, then call the end_call tool with a final message: 'thank you'.",
+                                    }
+                                ]
+                            ),
+                            FrameDirection.DOWNSTREAM,
+                        )
+                    elif self.voicemail_action == "end":
+                        # Just end the call immediately
+                        await self.push_frame(CancelTaskFrame(), FrameDirection.UPSTREAM)
+
                     # Interrupt the bot here as whatever it is saying wont be heard by user yet
                     await self.push_frame(BotInterruptionFrame(), FrameDirection.UPSTREAM)
             else:

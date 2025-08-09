@@ -560,12 +560,6 @@ async def twilio_call_statu(request: Request):
                 "call_provider_call_id": call_sid,
             }
 
-            # call has ended so delete the call config and fetch transcript
-            if call_ended:
-                await delete_call_config(callback_call_id)
-                transcript = get_transcript_url(callback_call_id)
-                request_body["transcript"] = transcript
-
             async with aiohttp.ClientSession() as session:
                 async with session.patch(
                     url,
@@ -772,10 +766,6 @@ async def plivo_hangup_callback(
             call_sub_status = parsed_body.get("HangupCauseName", [None])[0]
             if call_sub_status and "XML" in call_sub_status:
                 call_sub_status = "Normal Hangup"
-
-            # Delete call config using helper function
-            await delete_call_config(callback_call_id)
-            transcript = get_transcript_url(callback_call_id)
             logger.info(
                 "Status update payload: url {}, callback_call_id {}, call_status {}, call_uuid {}",
                 str(url),
@@ -793,7 +783,6 @@ async def plivo_hangup_callback(
                         "sub_status": call_sub_status,
                         "call_provider": "plivo",
                         "call_provider_call_id": call_uuid,
-                        "transcript": transcript,
                     },
                 ) as response:
                     response.raise_for_status()
@@ -1139,10 +1128,6 @@ async def exotel_hangup_callback(
             url = update_call_status_url.format(callback_call_id)
             call_status = request_form.get("Status")
             call_sid = request_form.get("CallSid")
-
-            # Delete call config using helper function
-            await delete_call_config(callback_call_id)
-            transcript = get_transcript_url(callback_call_id)
             logger.info(
                 f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_sid}"
             )
@@ -1154,7 +1139,6 @@ async def exotel_hangup_callback(
                         "status": call_status,
                         "call_provider": "exotel",
                         "call_provider_call_id": call_sid,
-                        "transcript": transcript,
                     },
                 ) as response:
                     logger.info(
@@ -1531,11 +1515,6 @@ async def convox_status_callback(
                 "call_provider": "convox",
                 "call_provider_call_id": call_id,
             }
-
-            # Add transcript if call has ended
-            if call_status in ["completed", "failed", "no-answer", "busy"]:
-                transcript = get_transcript_url(callback_call_id)
-                status_payload["transcript"] = transcript
 
             async with aiohttp.ClientSession() as session:
                 async with session.patch(url, json=status_payload) as response:

@@ -10,6 +10,7 @@ import hashlib  # Added for hashing cache keys
 import io  # Added for handling bytes as files
 import time
 from copy import deepcopy
+from datetime import datetime, timezone
 
 import redis.asyncio as redis  # Added for Redis client type hinting
 
@@ -143,11 +144,17 @@ async def run_bot(
 ):
     bot_logger = logger.bind(call_id=callback_call_id or call_id)
     bot_logger.info(f"Call config: {call_config}")
+
+    # Track call timing
+    call_start_time = datetime.now(timezone.utc)
+    call_end_time = None
+    call_duration = None
+
     # Default configurations
     llm_model = "gpt-4o-mini"
     llm_provider = "openai"  # Added llm_provider to config Groq
     tts_provider = "azure"
-    voicemail_detect = False
+    voicemail_config = None
     call_hold_config = {"detect": False, "end_count": 3}
     tts_voice = "en-US-SaraNeural"
     intro_message = "Hi there!"
@@ -196,7 +203,10 @@ async def run_bot(
 
         kb_name_to_id_map = call_config.get("kb_name_to_id_map", kb_name_to_id_map)
         collection_name = call_config.get("collection_name", collection_name)
-        voicemail_detect = call_config.get("voicemail_detect", voicemail_detect)
+
+        # Handle voicemail configuration - now using voicemail_config instead of voicemail_detect
+        voicemail_config = call_config.get("voicemail", voicemail_config)
+
         call_hold_config = call_config.get("call_hold_config", call_hold_config)
         prompt = call_config.get("prompt", prompt)
         prompt += "\nNote: Today's date is : " + time.strftime("%d %B,%Y and day is %A.")
@@ -582,7 +592,7 @@ async def run_bot(
     initialize_voicemail_detector(
         mute_during_intro,
         mute_while_bot_speaking,
-        voicemail_detect,
+        voicemail_config,
         pipeline_steps,
         vad_params_bot_silent,
         lambda idle_proc: end_callback(
@@ -664,7 +674,9 @@ async def run_bot(
             audio_in_sample_rate=audio_in_sample_rate,
             audio_out_sample_rate=audio_out_sample_rate,
             start_metadata={
-                "voicemail_detect": voicemail_detect,
+                "voicemail_detect": voicemail_config.get("detect", False)
+                if voicemail_config
+                else False,
                 "call_id": callback_call_id or call_id,
             },
         ),
@@ -708,7 +720,7 @@ async def run_bot(
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
-        nonlocal cleaning_up
+        nonlocal cleaning_up, call_end_time, call_duration
         async with cleanup_lock:
             if cleaning_up:
                 bot_logger.info("Cleanup already performed, skipping.")
@@ -716,6 +728,10 @@ async def run_bot(
             cleaning_up = True
 
         bot_logger.info("Client disconnected, performing cleanup.")
+
+        # Calculate call end time and duration
+        call_end_time = datetime.now(timezone.utc)
+        call_duration = (call_end_time - call_start_time).total_seconds()
 
         # Stop audio recording if enabled
         try:
@@ -744,6 +760,7 @@ async def run_bot(
             bot_logger,
             record_locally,
             telephony_provider,
+            call_duration,
         )
 
     runner = PipelineRunner(handle_sigint=False)
