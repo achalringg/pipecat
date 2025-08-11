@@ -6,6 +6,7 @@ from env_config import api_config  # Import api_config
 from loguru import logger
 from starlette.websockets import WebSocket
 from utils.plivo_utils import create_plivo_basic_auth_header  # Import the utility function
+from utils.http_client import create_http_client_session
 
 # Define the tool schema for the LLM
 call_transfer_tool = {
@@ -84,7 +85,7 @@ async def call_transfer_handler(
 
             # Use the utility function to get headers
             headers = create_plivo_basic_auth_header(plivo_auth_id, plivo_auth_token)
-            async with aiohttp.ClientSession() as session:
+            async with create_http_client_session() as session:
                 # Use the generated headers
                 async with session.post(
                     transfer_api_url, json=payload, headers=headers

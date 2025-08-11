@@ -113,6 +113,34 @@ class Config(BaseSettings):
     NGROK_URL: str = "ngrok_url"
     PLIVO_AUTH_ID: str = "plivo_auth_id"
     PLIVO_AUTH_TOKEN: str = "plivo_auth_token"
+    
+    # HTTP Client Configuration for API calls
+    HTTP_CLIENT_TIMEOUT_TOTAL: float = 30.0       # Total timeout for HTTP requests (seconds)
+    HTTP_CLIENT_TIMEOUT_CONNECT: float = 10.0     # Connection timeout (seconds)
+    HTTP_CLIENT_TIMEOUT_READ: float = 15.0        # Socket read timeout (seconds)
+    HTTP_CLIENT_POOL_SIZE: int = 20               # Total connection pool size
+    HTTP_CLIENT_POOL_SIZE_PER_HOST: int = 5       # Max connections per host
+    HTTP_CLIENT_DNS_CACHE_TTL: int = 300          # DNS cache TTL (seconds)
+    HTTP_CLIENT_KEEPALIVE_TIMEOUT: int = 30       # Keep-alive timeout (seconds)
+    
+    # Rate Limiting Configuration
+    PLIVO_RATE_LIMIT_CPS: float = 1.8             # Plivo calls per second (slightly under 2 CPS limit)
+    PLIVO_RATE_LIMIT_BURST: int = 3               # Burst capacity for rate limiter
+    PLIVO_CIRCUIT_BREAKER_FAILURE_THRESHOLD: int = 3  # Failures before opening circuit
+    PLIVO_CIRCUIT_BREAKER_RECOVERY_TIMEOUT: float = 30.0  # Recovery timeout (seconds)
+    
+    # Twilio Rate Limiting Configuration
+    TWILIO_RATE_LIMIT_CPS: float = 1.0            # Twilio calls per second (conservative for trial accounts)
+    TWILIO_RATE_LIMIT_BURST: int = 2              # Burst capacity for rate limiter
+    TWILIO_CIRCUIT_BREAKER_FAILURE_THRESHOLD: int = 3  # Failures before opening circuit
+    TWILIO_CIRCUIT_BREAKER_RECOVERY_TIMEOUT: float = 30.0  # Recovery timeout (seconds)
+    
+    # Retry Configuration  
+    API_RETRY_MAX_ATTEMPTS: int = 3               # Maximum retry attempts
+    API_RETRY_INITIAL_DELAY: float = 1.0          # Initial retry delay (seconds)
+    API_RETRY_MAX_DELAY: float = 60.0             # Maximum retry delay (seconds)
+    API_RETRY_EXPONENTIAL_BASE: float = 2.0       # Exponential backoff base
+    
     CARTESIA_API_KEY: str = "cartesia_api_key"
     AWS_ACCESS_KEY_ID: str = "aws_access_key_id"
     AWS_REGION: str = "us-east-1"  # Keep default if desired

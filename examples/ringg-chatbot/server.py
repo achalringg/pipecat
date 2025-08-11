@@ -28,11 +28,20 @@ from starlette.websockets import WebSocketDisconnect, WebSocketState
 from twilio.rest import Client
 from utils.call_status import update_call_status
 from utils.generic_functions.common import call_config_validator
+from utils.plivo_async_client import AsyncPlivoAPIError, cleanup_plivo_session, create_plivo_call
+from utils.rate_limiter import (
+    CircuitBreakerError,
+    RetryWithExponentialBackoff,
+    with_plivo_rate_limiting_and_circuit_breaker,
+    with_twilio_rate_limiting_and_circuit_breaker,
+)
 from utils.transcript import get_transcript_text, get_transcript_url
 from utils.tts import (
     get_tts_file_from_redis,  # Import the new function
     put_file_on_redis,
 )
+from utils.twilio_async_client import AsyncTwilioAPIError, cleanup_twilio_client, create_twilio_call
+from utils.http_client import create_http_client_session
 
 # IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
 from pipecat.utils import logger_config
@@ -81,6 +90,11 @@ async def lifespan(app: FastAPI):
     # Clean up resources
     if redis_client:
         await redis_client.aclose()
+
+    # Clean up HTTP client sessions
+    await cleanup_plivo_session()
+    await cleanup_twilio_client()
+
     logger.info("Graceful shutdown completed")
     # Wait for active websocket connections to finish (with timeout)
 
@@ -199,7 +213,7 @@ async def inbound_plivo_hangup_callback(request: Request):
             f"Status update payload: url {url}; callback_call_id {call_sid}, {call_status}",
             call_id=call_sid,
         )
-        async with aiohttp.ClientSession() as session:
+        async with create_http_client_session() as session:
             async with session.patch(
                 url,
                 json={
@@ -292,7 +306,7 @@ async def make_plivo_inbound_call(request: Request):
             call_id=call_sid,
         )
 
-        async with aiohttp.ClientSession() as session:
+        async with create_http_client_session() as session:
             async with session.post(
                 url,
                 json={"from_number": from_number, "to_number": to_number, "call_sid": call_sid},
@@ -371,7 +385,7 @@ async def make_call(request: Request):
         call_id = call_details.get("call_id")
         # logger.info(f"make_call request body:{call_details}", call_id=call_id)
         call_config_validator(call_details.get("call_config"))
-        plivo_client = plivo.RestClient(api_config.PLIVO_AUTH_ID, api_config.PLIVO_AUTH_TOKEN)
+
         update_call_status_url = call_details.get("update_call_status_url")
         max_call_length = call_details.get("call_config").get("max_call_length", 240)
         encoded_call_id = urllib.parse.quote(call_id)
@@ -395,27 +409,60 @@ async def make_call(request: Request):
             )
             ring_url = f"{ngrok_url}/pc/v1/ring_call?callback_call_id={encoded_call_id}"
 
-        plivo_client.calls.create(
-            from_=call_details.get("from"),
-            to_=call_details.get("recipient_phone_number"),
-            answer_url=answer_url,
-            hangup_url=hangup_url,
-            ring_url=ring_url,
-            answer_method="POST",
+        # Initialize retry mechanism with configured parameters
+        retry_handler = RetryWithExponentialBackoff(
+            max_attempts=api_config.API_RETRY_MAX_ATTEMPTS,
+            initial_delay=api_config.API_RETRY_INITIAL_DELAY,
+            max_delay=api_config.API_RETRY_MAX_DELAY,
+            exponential_base=api_config.API_RETRY_EXPONENTIAL_BASE,
         )
-        # logger.info(f"Plivo call initiated to {call_details.get('recipient_phone_number')}", call_id=call_id)
-        # plivo_client.calls.create(
-        #     from_=call_details.get("from"),
-        #     to_=call_details.get("recipient_phone_number"),
-        #     answer_url=f"{ngrok_url}/start_call",
-        #     hangup_url=f"{ngrok_url}/plivo_hangup_callback",
-        #     answer_method="POST",
-        # )
+
+        # Async Plivo call with rate limiting, circuit breaker, and retry logic
+        async def make_plivo_call():
+            return await create_plivo_call(
+                auth_id=api_config.PLIVO_AUTH_ID,
+                auth_token=api_config.PLIVO_AUTH_TOKEN,
+                from_=call_details.get("from"),
+                to_=call_details.get("recipient_phone_number"),
+                answer_url=answer_url,
+                hangup_url=hangup_url,
+                ring_url=ring_url,
+                answer_method="POST",
+            )
+
+        # Execute with rate limiting and circuit breaker protection
+        plivo_response = await retry_handler.execute(
+            lambda: with_plivo_rate_limiting_and_circuit_breaker(make_plivo_call()),
+            retryable_exceptions=(AsyncPlivoAPIError, aiohttp.ClientError, asyncio.TimeoutError),
+        )
+
+        logger.info(
+            f"Plivo call initiated successfully to {call_details.get('recipient_phone_number')}",
+            call_id=call_id,
+        )
+
     except HTTPException as e:
         logger.error(f"HTTPException occurred in make_call: {e}", call_id=call_id)
         raise e  # Re-raise the HTTPException to send the same status code and message
+    except CircuitBreakerError:
+        logger.error(f"Circuit breaker open - Plivo API unavailable", call_id=call_id)
+        raise HTTPException(status_code=503, detail="Telephony service temporarily unavailable")
+    except AsyncPlivoAPIError as e:
+        logger.error(f"Plivo API error in make_call: {e}", call_id=call_id)
+        # Map Plivo API errors to appropriate HTTP status codes
+        if e.status_code >= 500:
+            raise HTTPException(status_code=503, detail="Telephony service error")
+        elif e.status_code == 429:
+            raise HTTPException(status_code=429, detail="Rate limit exceeded, please retry later")
+        elif e.status_code >= 400:
+            raise HTTPException(status_code=400, detail=f"Invalid request: {e.message}")
+        else:
+            raise HTTPException(status_code=500, detail="Telephony service error")
+    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        logger.error(f"Network/timeout error in make_call: {e}", call_id=call_id)
+        raise HTTPException(status_code=503, detail="Telephony service timeout")
     except Exception as e:
-        logger.error(f"Exception occurred in make_call: {e}", call_id=call_id)
+        logger.error(f"Unexpected exception occurred in make_call: {e}", call_id=call_id)
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
@@ -427,9 +474,6 @@ async def make_call_via_twilio(request: Request):
         call_id = call_details.get("call_id")
         # logger.info(f"make_call request body:{call_details}", call_id=call_id)
         call_config_validator(call_details.get("call_config"))
-
-        # Authenticate your Client with Account SID & Auth Token
-        twilio_client = Client(api_config.TWILIO_ACCOUNT_SID, api_config.TWILIO_AUTH_TOKEN)
 
         update_call_status_url = call_details.get("update_call_status_url")
         max_call_length = call_details.get("call_config").get("max_call_length", 240)
@@ -443,33 +487,65 @@ async def make_call_via_twilio(request: Request):
         answer_url = f"{ngrok_url}/pc/v1/start_call?callback_call_id={encoded_call_id}&max_call_length={max_call_length}&record={record}&telephony_source=twilio"
         status_url = f"{ngrok_url}/pc/v1/twilio/call_status?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
 
-        twilio_client.calls.create(
-            from_=call_details.get("from"),
-            to=call_details.get("recipient_phone_number"),
-            url=answer_url,
-            record=False if record else True,
-            status_callback=status_url,
-            status_callback_event=[
-                "initiated",
-                "ringing",
-                "answered",
-                "completed",
-                "failed",
-                "no-answer",
-            ],
-            status_callback_method="POST",
-            time_limit=max_call_length,
+        # Initialize retry mechanism with configured parameters
+        retry_handler = RetryWithExponentialBackoff(
+            max_attempts=api_config.API_RETRY_MAX_ATTEMPTS,
+            initial_delay=api_config.API_RETRY_INITIAL_DELAY,
+            max_delay=api_config.API_RETRY_MAX_DELAY,
+            exponential_base=api_config.API_RETRY_EXPONENTIAL_BASE,
+        )
+
+        # Async Twilio call with rate limiting, circuit breaker, and retry logic
+        async def make_twilio_call():
+            return await create_twilio_call(
+                account_sid=api_config.TWILIO_ACCOUNT_SID,
+                auth_token=api_config.TWILIO_AUTH_TOKEN,
+                from_=call_details.get("from"),
+                to=call_details.get("recipient_phone_number"),
+                url=answer_url,
+                record=record,
+                status_callback=status_url,
+                status_callback_event=[
+                    "initiated",
+                    "ringing",
+                    "answered",
+                    "completed",
+                    "failed",
+                    "no-answer",
+                ],
+                status_callback_method="POST",
+                time_limit=max_call_length,
+            )
+
+        # Execute with rate limiting and circuit breaker protection
+        twilio_response = await retry_handler.execute(
+            lambda: with_twilio_rate_limiting_and_circuit_breaker(make_twilio_call()),
+            retryable_exceptions=(AsyncTwilioAPIError, Exception),
         )
 
         logger.info(
-            f"Twilio call initiated to {call_details.get('recipient_phone_number')}",
+            f"Twilio call initiated successfully to {call_details.get('recipient_phone_number')} (SID: {twilio_response.get('sid')})",
             call_id=call_id,
         )
     except HTTPException as e:
-        logger.error(f"HTTPException occurred in make_call: {e}", call_id=call_id)
+        logger.error(f"HTTPException occurred in make_call_via_twilio: {e}", call_id=call_id)
         raise e  # Re-raise the HTTPException to send the same status code and message
+    except CircuitBreakerError:
+        logger.error(f"Circuit breaker open - Twilio API unavailable", call_id=call_id)
+        raise HTTPException(status_code=503, detail="Telephony service temporarily unavailable")
+    except AsyncTwilioAPIError as e:
+        logger.error(f"Twilio API error in make_call_via_twilio: {e}", call_id=call_id)
+        # Map Twilio API errors to appropriate HTTP status codes
+        if e.status_code >= 500:
+            raise HTTPException(status_code=503, detail="Telephony service error")
+        elif e.status_code == 429:
+            raise HTTPException(status_code=429, detail="Rate limit exceeded, please retry later")
+        elif e.status_code >= 400:
+            raise HTTPException(status_code=400, detail=f"Invalid request: {e.message}")
+        else:
+            raise HTTPException(status_code=500, detail="Telephony service error")
     except Exception as e:
-        logger.error(f"Exception occurred in make_call: {e}", call_id=call_id)
+        logger.error(f"Unexpected exception occurred in make_call_via_twilio: {e}", call_id=call_id)
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
@@ -560,7 +636,7 @@ async def twilio_call_statu(request: Request):
                 "call_provider_call_id": call_sid,
             }
 
-            async with aiohttp.ClientSession() as session:
+            async with create_http_client_session() as session:
                 async with session.patch(
                     url,
                     json=request_body,
@@ -621,7 +697,7 @@ async def ring_call(request: Request):
                 f"Update call status URL: {update_call_status_url}", call_id=callback_call_id
             )
             url = update_call_status_url.format(callback_call_id)
-            async with aiohttp.ClientSession() as session:
+            async with create_http_client_session() as session:
                 async with session.patch(
                     url,
                     json={
@@ -774,7 +850,7 @@ async def plivo_hangup_callback(
                 str(call_uuid),
                 call_id=callback_call_id,
             )
-            async with aiohttp.ClientSession() as session:
+            async with create_http_client_session() as session:
                 async with session.patch(
                     url,
                     json={
@@ -948,7 +1024,7 @@ async def make_exotel_call(request: Request):  # Renamed function to avoid confl
         await set_call_config(callback_call_id, call_details.get("call_config"))
         logger.info(f"Exotel api url {exotel_api_url}", call_id=callback_call_id)
         # Make the API call to Exotel using aiohttp
-        async with aiohttp.ClientSession() as session:
+        async with create_http_client_session() as session:
             async with session.post(exotel_api_url, data=payload) as response:
                 if response.status == 200:
                     response_json = await response.json()
@@ -1053,7 +1129,7 @@ async def exotel_inbound_call(request: Request):
         url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound"
         url = url + f"?client={client}&language={language}&digits={digits}"
 
-        async with aiohttp.ClientSession() as session:
+        async with create_http_client_session() as session:
             async with session.post(
                 url,
                 json={"from_number": call_from, "to_number": call_to, "call_sid": call_sid},
@@ -1131,7 +1207,7 @@ async def exotel_hangup_callback(
             logger.info(
                 f"Status update payload: url {url}; callback_call_id {callback_call_id}, {call_status}, {call_sid}"
             )
-            async with aiohttp.ClientSession() as session:
+            async with create_http_client_session() as session:
                 async with session.patch(
                     url,
                     json={
@@ -1164,7 +1240,7 @@ async def exotel_hangup_callback(
             duration = request_query.get("Stream[Duration]")
             call_sid = request_query.get("CallSid")
 
-            async with aiohttp.ClientSession() as session:
+            async with create_http_client_session() as session:
                 async with session.patch(
                     url,
                     json={
@@ -1252,7 +1328,7 @@ async def make_convox_call(request: Request):
         # Make ConVox API call
         headers = {"Authorization": f"Bearer {convox_api_key}", "Content-Type": "application/json"}
 
-        async with aiohttp.ClientSession() as session:
+        async with create_http_client_session() as session:
             async with session.post(
                 convox_api_url, json=convox_payload, headers=headers
             ) as response:
@@ -1372,7 +1448,7 @@ async def convox_websocket_endpoint(
 
             logger.info(f"Backend request: POST {backend_url} with payload: {payload}")
 
-            async with aiohttp.ClientSession() as session:
+            async with create_http_client_session() as session:
                 async with session.post(backend_url, json=payload) as response:
                     response_text = await response.text()
                     logger.info(f"backend response: status={response.status}, body={response_text}")
@@ -1516,7 +1592,7 @@ async def convox_status_callback(
                 "call_provider_call_id": call_id,
             }
 
-            async with aiohttp.ClientSession() as session:
+            async with create_http_client_session() as session:
                 async with session.patch(url, json=status_payload) as response:
                     if response.status == 200:
                         response_json = await response.json()
