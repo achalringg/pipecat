@@ -397,7 +397,9 @@ def format_tts_text(text: str, lang_code: str = "en-IN", dialect: Optional[str] 
 
                 # integer side
                 int_words = my_num2words(int_part, "ar", dialect=dialect)
-                unit_word = _choose_ar_unit(int_part if int_part != 0 else 1, AR_UNITS_FORMS[symbol])
+                unit_word = _choose_ar_unit(
+                    int_part if int_part != 0 else 1, AR_UNITS_FORMS[symbol]
+                )
                 result = f"{int_words} {unit_word}"
 
                 # fractional side
@@ -582,7 +584,7 @@ def format_tts_text(text: str, lang_code: str = "en-IN", dialect: Optional[str] 
         )
 
         return " ".join(text.split())
-    
+
     except Exception as e:
         # Log the error but return original text to prevent flow breakage
         logger.error(f"Error in format_tts_text: {e}")
