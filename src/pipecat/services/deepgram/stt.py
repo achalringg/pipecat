@@ -6,6 +6,7 @@
 
 """Deepgram speech-to-text service implementation."""
 
+import asyncio
 import logging
 from typing import AsyncGenerator, Dict, Optional
 
@@ -113,15 +114,20 @@ class DeepgramSTTService(STTService):
         self._settings = merged_options
         self._addons = addons
 
+        # Connection retry settings
+        self._max_connect_retries = 3
+        self._connect_retry_delay_s = 0.1
+
         self._client = DeepgramClient(
             api_key,
             config=DeepgramClientOptions(
                 url=base_url,
                 options={
                     "keepalive": "true",
+                    "open_timeout": 3,  # Max wait for only 3 seconds for the connection to establish #
                     # "termination_exception_connect": True,  # Enable exception propagation
                 },
-                verbose=logging.ERROR,  # Enable warning level and above logging
+                verbose=logging.ERROR,  # Enable error level and above logging
             ),
         )
 
@@ -210,27 +216,55 @@ class DeepgramSTTService(STTService):
         yield None
 
     async def _connect(self):
-        self.logger.debug("Connecting to Deepgram")
+        self.logger.debug("Attempting to connect to Deepgram...")
 
-        self._connection: AsyncListenWebSocketClient = self._client.listen.asyncwebsocket.v("1")
+        for attempt in range(self._max_connect_retries):
+            try:
+                # Create a new connection object for a clean attempt
+                self._connection: AsyncListenWebSocketClient = self._client.listen.asyncwebsocket.v(
+                    "1"
+                )
 
-        self._connection.on(
-            LiveTranscriptionEvents(LiveTranscriptionEvents.Transcript), self._on_message
+                # Register event handlers
+                self._connection.on(
+                    LiveTranscriptionEvents(LiveTranscriptionEvents.Transcript), self._on_message
+                )
+                self._connection.on(
+                    LiveTranscriptionEvents(LiveTranscriptionEvents.Error), self._on_error
+                )
+
+                if self.vad_enabled:
+                    self._connection.on(
+                        LiveTranscriptionEvents(LiveTranscriptionEvents.SpeechStarted),
+                        self._on_speech_started,
+                    )
+                    self._connection.on(
+                        LiveTranscriptionEvents(LiveTranscriptionEvents.UtteranceEnd),
+                        self._on_utterance_end,
+                    )
+
+                # Attempt to start the connection (timeout handled by open_timeout config)
+                if await self._connection.start(options=self._settings, addons=self._addons):
+                    self.logger.info("Successfully connected to Deepgram.")
+                    return  # Exit the method on success
+
+                self.logger.warning(
+                    f"Deepgram connection attempt {attempt + 1}/{self._max_connect_retries} failed."
+                )
+
+            except Exception as e:
+                self.logger.warning(
+                    f"Deepgram connection attempt {attempt + 1}/{self._max_connect_retries} failed with an exception: {e}"
+                )
+
+            # If this is not the last attempt, wait briefly before retrying
+            if attempt < self._max_connect_retries - 1:
+                self.logger.info(f"Retrying in {self._connect_retry_delay_s} second(s)...")
+                await asyncio.sleep(self._connect_retry_delay_s)
+
+        self.logger.error(
+            f"{self}: unable to connect to Deepgram after {self._max_connect_retries} attempts."
         )
-        self._connection.on(LiveTranscriptionEvents(LiveTranscriptionEvents.Error), self._on_error)
-
-        if self.vad_enabled:
-            self._connection.on(
-                LiveTranscriptionEvents(LiveTranscriptionEvents.SpeechStarted),
-                self._on_speech_started,
-            )
-            self._connection.on(
-                LiveTranscriptionEvents(LiveTranscriptionEvents.UtteranceEnd),
-                self._on_utterance_end,
-            )
-
-        if not await self._connection.start(options=self._settings, addons=self._addons):
-            self.logger.error(f"{self}: unable to connect to Deepgram")
 
     async def _disconnect(self):
         if self._connection.is_connected:

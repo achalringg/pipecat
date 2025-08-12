@@ -81,7 +81,7 @@ CURRENCY_UNITS = {
         "€": ("يورو", "سنت"),
         "£": ("جنيه", "بنس"),
         "د.إ": ("درهم", "فلس"),
-        "ر.س": ("ريال", "هللة"),
+        "ر.س": ("ريال", "هلله"),
     },
 }
 
@@ -315,7 +315,10 @@ def my_num2words(
 
     # Fallbacks
     if lang == "ar":
-        return main_num2words(n, lang="ar").replace(",", "")
+        out = main_num2words(n, lang="ar").replace(",", "")
+        if dialect:
+            out = apply_arabic_dialect(out, dialect)
+        return out
     else:
         # Convert float to int for indic_num2words which only accepts integers
         return indic_num2words(int(n), lang=lang).replace(",", "")
@@ -342,234 +345,250 @@ def format_tts_text(text: str, lang_code: str = "en-IN", dialect: Optional[str] 
         Arabic: "najdi" - Uses Najdi pronunciation patterns (-ين endings, مية vs مائة, etc.)
         Future: Can be extended for other Arabic dialects or languages
     """
-    lang = lang_code[0:2]
+    try:
+        lang = lang_code[0:2]
 
-    # Handle Arabic using num2words (which supports 'ar') even though it's not in NUM2WORDS_SUPPORTED_LANGUAGES
-    if lang == "ar":
-        # Arabic is supported by num2words but not indic-num2words
-        pass
-    elif lang not in NUM2WORDS_SUPPORTED_LANGUAGES:
-        return text
+        # Handle Arabic using num2words (which supports 'ar') even though it's not in NUM2WORDS_SUPPORTED_LANGUAGES
+        if lang == "ar":
+            # Arabic is supported by num2words but not indic-num2words
+            pass
+        elif lang not in NUM2WORDS_SUPPORTED_LANGUAGES:
+            return text
 
-    # Language auto-detect for hi/en
-    if lang in ["hi", "en"]:
-        lang = "hi" if is_hindi(text) else "en"
+        # Language auto-detect for hi/en
+        if lang in ["hi", "en"]:
+            lang = "hi" if is_hindi(text) else "en"
 
-    symbols = SYMBOL_TRANSLATIONS.get(lang, SYMBOL_TRANSLATIONS["en"])
-    month_names = MONTH_NAMES.get(lang, MONTH_NAMES["en"])
+        symbols = SYMBOL_TRANSLATIONS.get(lang, SYMBOL_TRANSLATIONS["en"])
+        month_names = MONTH_NAMES.get(lang, MONTH_NAMES["en"])
 
-    # Normalize dashes
-    text = re.sub(r"[―–—]", "-", text)
+        # Normalize dashes
+        text = re.sub(r"[―–—]", "-", text)
 
-    # Currency replacement
-    def replace_currency(match):
-        symbol = match.group(1)
-        amount_str = match.group(2).replace(",", "")
-        scale = (match.group(3) or "").lower()
+        # Currency replacement
+        def replace_currency(match):
+            symbol = match.group(1)
+            amount_str = match.group(2).replace(",", "")
+            scale = (match.group(3) or "").lower()
 
-        # Compute numeric value with optional scale
-        val = Decimal(amount_str)
-        if scale == "k":
-            val *= 1_000
-        elif scale == "m":
-            val *= 1_000_000
-        elif scale in ("lakh", "lakhs"):
-            val *= 100_000
-        elif scale in ("crore", "crores"):
-            val *= 10_000_000
+            # Compute numeric value with optional scale
+            val = Decimal(amount_str)
+            if scale == "k":
+                val *= 1_000
+            elif scale == "m":
+                val *= 1_000_000
+            elif scale in ("lakh", "lakhs"):
+                val *= 100_000
+            elif scale in ("crore", "crores"):
+                val *= 10_000_000
 
-        # Arabic + supported currencies via num2words(currency)
-        if lang == "ar" and symbol in SYMBOL_TO_AR_CODE:
-            code = SYMBOL_TO_AR_CODE[symbol]
-            return my_num2words(
-                float(val), "ar", use_currency=True, currency_code=code, dialect=dialect
-            )
+            # Arabic + supported currencies via num2words(currency)
+            if lang == "ar" and symbol in SYMBOL_TO_AR_CODE:
+                code = SYMBOL_TO_AR_CODE[symbol]
+                return my_num2words(
+                    float(val), "ar", use_currency=True, currency_code=code, dialect=dialect
+                )
 
-        # Arabic + unsupported currencies → manual morphology + dialect numbers
-        if lang == "ar" and symbol in AR_UNITS_FORMS:
+            # Arabic + unsupported currencies → manual morphology + dialect numbers
+            if lang == "ar" and symbol in AR_UNITS_FORMS:
+                q = val.quantize(Decimal("0.01"))
+                int_part = int(q)
+                frac_num = int((q - int_part) * 100)
+
+                # integer side
+                int_words = my_num2words(int_part, "ar", dialect=dialect)
+                unit_word = _choose_ar_unit(
+                    int_part if int_part != 0 else 1, AR_UNITS_FORMS[symbol]
+                )
+                result = f"{int_words} {unit_word}"
+
+                # fractional side
+                if frac_num > 0:
+                    frac_words = my_num2words(frac_num, "ar", dialect=dialect)
+                    sub_unit = _choose_ar_unit(frac_num, AR_SUB_FORMS[symbol])
+                    result += f" و {frac_words} {sub_unit}"
+
+                return result
+
+            # Non-Arabic (en/hi etc.)
+            units = CURRENCY_UNITS.get(lang, CURRENCY_UNITS["en"]).get(symbol)
+            if not units:
+                return match.group(0)  # unknown symbol, leave as-is
+
             q = val.quantize(Decimal("0.01"))
             int_part = int(q)
             frac_num = int((q - int_part) * 100)
 
-            # integer side
-            int_words = my_num2words(int_part, "ar", dialect=dialect)
-            unit_word = _choose_ar_unit(int_part if int_part != 0 else 1, AR_UNITS_FORMS[symbol])
-            result = f"{int_words} {unit_word}"
-
-            # fractional side
+            int_words = my_num2words(int_part, lang)
+            result = f"{int_words} {units[0]}"
             if frac_num > 0:
-                frac_words = my_num2words(frac_num, "ar", dialect=dialect)
-                sub_unit = _choose_ar_unit(frac_num, AR_SUB_FORMS[symbol])
-                result += f" و {frac_words} {sub_unit}"
-
+                frac_words = my_num2words(frac_num, lang)
+                result += f" {frac_words} {units[1]}"
             return result
 
-        # Non-Arabic (en/hi etc.)
-        units = CURRENCY_UNITS.get(lang, CURRENCY_UNITS["en"]).get(symbol)
-        if not units:
-            return match.group(0)  # unknown symbol, leave as-is
-
-        q = val.quantize(Decimal("0.01"))
-        int_part = int(q)
-        frac_num = int((q - int_part) * 100)
-
-        int_words = my_num2words(int_part, lang)
-        result = f"{int_words} {units[0]}"
-        if frac_num > 0:
-            frac_words = my_num2words(frac_num, lang)
-            result += f" {frac_words} {units[1]}"
-        return result
-
-    # Western currency symbols
-    text = re.sub(
-        r"(\$|₹|€|£)\s*(\d+(?:[\d,.]*)?)\s*(lakhs?|crores?|k|m)?\b",
-        replace_currency,
-        text,
-    )
-    # Arabic currency symbols (SR/EGP/KWD/TND/AED)
-    text = re.sub(
-        r"(ر\.س|د\.إ|ج\.م|د\.ك|د\.ت)\s*(\d+(?:[\d,.]*)?)\s*(lakhs?|crores?|k|m)?\b",
-        replace_currency,
-        text,
-    )
-
-    # Phone numbers (keep your earlier logic)
-    repetition_terms = {"en": ["double", "triple"]}.get(lang, ["double", "triple"])
-
-    def partition_run(count):
-        groups = []
-        while count > 0:
-            if count == 4:
-                groups.extend([2, 2])
-                count = 0
-            elif count >= 3:
-                groups.append(3)
-                count -= 3
-            elif count == 2:
-                groups.append(2)
-                count -= 2
-            else:
-                groups.append(1)
-                count -= 1
-        return groups
-
-    def process_phone(number):
-        result = []
-        i = 0
-        while i < len(number):
-            current = number[i]
-            run_length = 1
-            j = i + 1
-            if lang == "en":
-                while j < len(number) and number[j] == current:
-                    run_length += 1
-                    j += 1
-            if run_length > 1:
-                for group in partition_run(run_length):
-                    digit_word = my_num2words(int(current), lang)
-                    if group == 2:
-                        result.append(f"{repetition_terms[0]} {digit_word}")
-                    elif group == 3:
-                        result.append(f"{repetition_terms[1]} {digit_word}")
-                    else:
-                        result.append(digit_word)
-            else:
-                result.append(my_num2words(int(current), lang))
-            i = j
-        return " ".join(result)
-
-    text = re.sub(
-        r"(\+\d{1,3}[- ]?)?(\d{10})",
-        lambda m: process_phone(re.sub(r"\D", "", m.group(2)[-10:]))
-        if m.group(1) and m.group(1).startswith("+91")
-        else process_phone(re.sub(r"\D", "", m.group(0))),
-        text,
-    )
-
-    # Symbols (@, #, etc.)
-    text = re.sub(r"([@#%&=+_=])", lambda m: f" {symbols[m.group(1)]} ", text)
-
-    # Dates
-    current_year = 2025
-
-    def replace_date_yyyy_mm_dd(m):
-        y, mo, d = m.group(1), m.group(2), m.group(3)
-        day_word = my_num2words(int(d), lang)
-        year_word = my_num2words(int(y), lang)
-        if mo.isdigit():
-            idx = int(mo)
-            month_word = month_names[idx - 1] if 1 <= idx <= 12 else mo
-        else:
-            month_word = mo
-        return (
-            f"{day_word} {month_word}"
-            if int(y) == current_year
-            else f"{day_word} {month_word}, {year_word}"
+        # Western currency symbols
+        text = re.sub(
+            r"(\$|₹|€|£)\s*(\d+(?:[\d,.]*)?)\s*(lakhs?|crores?|k|m)?\b",
+            replace_currency,
+            text,
+        )
+        # Arabic currency symbols (SR/EGP/KWD/TND/AED)
+        text = re.sub(
+            r"(ر\.س|د\.إ|ج\.م|د\.ك|د\.ت)\s*(\d+(?:[\d,.]*)?)\s*(lakhs?|crores?|k|m)?\b",
+            replace_currency,
+            text,
         )
 
-    text = re.sub(r"\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b", replace_date_yyyy_mm_dd, text)
+        # Phone numbers (keep your earlier logic)
+        repetition_terms = {"en": ["double", "triple"]}.get(lang, ["double", "triple"])
 
-    def replace_date_extended(m):
-        d, mo, y = m.group(1), m.group(2), m.group(4)
-        day_word = my_num2words(int(d), lang)
-        if mo.isdigit():
-            idx = int(mo)
-            month_word = month_names[idx - 1] if 1 <= idx <= 12 else mo
-        else:
-            candidate = mo.lower()
-            month_word = next(
-                (name for name in month_names if name.lower().startswith(candidate)), mo
-            )
-        if y:
-            full_year = (
-                int(y)
-                if len(y) == 4
-                else (2000 + int(y) if int(y) <= current_year % 100 else 1900 + int(y))
-            )
-            year_word = my_num2words(full_year, lang)
+        def partition_run(count):
+            groups = []
+            while count > 0:
+                if count == 4:
+                    groups.extend([2, 2])
+                    count = 0
+                elif count >= 3:
+                    groups.append(3)
+                    count -= 3
+                elif count == 2:
+                    groups.append(2)
+                    count -= 2
+                else:
+                    groups.append(1)
+                    count -= 1
+            return groups
+
+        def process_phone(number):
+            result = []
+            i = 0
+            while i < len(number):
+                current = number[i]
+                run_length = 1
+                j = i + 1
+                if lang == "en":
+                    while j < len(number) and number[j] == current:
+                        run_length += 1
+                        j += 1
+                if run_length > 1:
+                    for group in partition_run(run_length):
+                        digit_word = my_num2words(int(current), lang, dialect=dialect)
+                        if group == 2:
+                            result.append(f"{repetition_terms[0]} {digit_word}")
+                        elif group == 3:
+                            result.append(f"{repetition_terms[1]} {digit_word}")
+                        else:
+                            result.append(digit_word)
+                else:
+                    result.append(my_num2words(int(current), lang, dialect=dialect))
+                i = j
+            return " ".join(result)
+
+        text = re.sub(
+            r"(\+\d{1,3}[- ]?)?(\d{10})",
+            lambda m: process_phone(re.sub(r"\D", "", m.group(2)[-10:]))
+            if m.group(1) and m.group(1).startswith("+91")
+            else process_phone(re.sub(r"\D", "", m.group(0))),
+            text,
+        )
+
+        # Symbols (@, #, etc.)
+        text = re.sub(r"([@#%&=+_=])", lambda m: f" {symbols[m.group(1)]} ", text)
+
+        # Dates
+        current_year = 2025
+
+        def replace_date_yyyy_mm_dd(m):
+            y, mo, d = m.group(1), m.group(2), m.group(3)
+            day_word = my_num2words(int(d), lang, dialect=dialect)
+            year_word = my_num2words(int(y), lang, dialect=dialect)
+            if mo.isdigit():
+                idx = int(mo)
+                month_word = month_names[idx - 1] if 1 <= idx <= 12 else mo
+            else:
+                month_word = mo
             return (
                 f"{day_word} {month_word}"
-                if full_year == current_year
+                if int(y) == current_year
                 else f"{day_word} {month_word}, {year_word}"
             )
-        return f"{day_word} {month_word}"
 
-    text = re.sub(
-        r"\b(\d{1,2})[-/](\d{1,2}|[A-Za-z]+)([-/](\d{2,4}))?\b", replace_date_extended, text
-    )
+        text = re.sub(r"\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b", replace_date_yyyy_mm_dd, text)
 
-    # Time
-    text = re.sub(
-        r"(\d{1,2}):(\d{2})(?:\s*([AaPp][Mm]))?",
-        lambda m: f"{my_num2words(int(m.group(1)) % 12 or 12, lang)} "
-        f"{'' if int(m.group(2)) == 0 else my_num2words(int(m.group(2)), lang)} "
-        f"{m.group(3) or ('PM' if int(m.group(1)) >= 12 else 'AM')}",
-        text,
-    )
+        def replace_date_extended(m):
+            d, mo, y = m.group(1), m.group(2), m.group(4)
+            day_word = my_num2words(int(d), lang, dialect=dialect)
+            if mo.isdigit():
+                idx = int(mo)
+                month_word = month_names[idx - 1] if 1 <= idx <= 12 else mo
+            else:
+                candidate = mo.lower()
+                month_word = next(
+                    (name for name in month_names if name.lower().startswith(candidate)), mo
+                )
+            if y:
+                full_year = (
+                    int(y)
+                    if len(y) == 4
+                    else (2000 + int(y) if int(y) <= current_year % 100 else 1900 + int(y))
+                )
+                year_word = my_num2words(full_year, lang, dialect=dialect)
+                return (
+                    f"{day_word} {month_word}"
+                    if full_year == current_year
+                    else f"{day_word} {month_word}, {year_word}"
+                )
+            return f"{day_word} {month_word}"
 
-    # URLs/emails
-    text = re.sub(
-        r"\b(https?://\S+|www\.\S+)\b",
-        lambda m: " ".join(symbols.get(c, c) for c in m.group().lower()),
-        text,
-    )
-    text = re.sub(
-        r"\b(\w+@\w+\.\w+)\b",
-        lambda m: " ".join(symbols.get(c, c) for c in m.group().lower()),
-        text,
-    )
+        text = re.sub(
+            r"\b(\d{1,2})[-/](\d{1,2}|[A-Za-z]+)([-/](\d{2,4}))?\b", replace_date_extended, text
+        )
 
-    # Numbers (decimals first so we don't double-convert)
-    text = re.sub(r"\b(\d+\.\d+)\b", lambda m: my_num2words(float(m.group()), lang), text)
-    text = re.sub(
-        r"\b\d{1,3}(,\d{2,3})+(?!\d)\b",
-        lambda m: my_num2words(int(m.group().replace(",", "")), lang),
-        text,
-    )
-    text = re.sub(r"\b(\d+)(st|nd|rd|th)\b", lambda m: my_num2words(int(m.group(1)), lang), text)
-    text = re.sub(r"\b(\d{1,})\b", lambda m: my_num2words(int(m.group()), lang), text)
+        # Time
+        text = re.sub(
+            r"(\d{1,2}):(\d{2})(?:\s*([AaPp][Mm]))?",
+            lambda m: f"{my_num2words(int(m.group(1)) % 12 or 12, lang, dialect=dialect)} "
+            f"{'' if int(m.group(2)) == 0 else my_num2words(int(m.group(2)), lang, dialect=dialect)} "
+            f"{m.group(3) or ('PM' if int(m.group(1)) >= 12 else 'AM')}",
+            text,
+        )
 
-    return " ".join(text.split())
+        # URLs/emails
+        text = re.sub(
+            r"\b(https?://\S+|www\.\S+)\b",
+            lambda m: " ".join(symbols.get(c, c) for c in m.group().lower()),
+            text,
+        )
+        text = re.sub(
+            r"\b(\w+@\w+\.\w+)\b",
+            lambda m: " ".join(symbols.get(c, c) for c in m.group().lower()),
+            text,
+        )
+
+        # Numbers (decimals first so we don't double-convert)
+        text = re.sub(
+            r"\b(\d+\.\d+)\b", lambda m: my_num2words(float(m.group()), lang, dialect=dialect), text
+        )
+        text = re.sub(
+            r"\b\d{1,3}(,\d{2,3})+(?!\d)\b",
+            lambda m: my_num2words(int(m.group().replace(",", "")), lang, dialect=dialect),
+            text,
+        )
+        text = re.sub(
+            r"\b(\d+)(st|nd|rd|th)\b",
+            lambda m: my_num2words(int(m.group(1)), lang, dialect=dialect),
+            text,
+        )
+        text = re.sub(
+            r"\b(\d{1,})\b", lambda m: my_num2words(int(m.group()), lang, dialect=dialect), text
+        )
+
+        return " ".join(text.split())
+
+    except Exception as e:
+        # Log the error but return original text to prevent flow breakage
+        logger.error(f"Error in format_tts_text: {e}")
+        return text
 
 
 # --------------------------
@@ -825,11 +844,11 @@ async def get_tts_file_from_redis(redis_client: redis.Redis, text: str, output_d
 # if __name__ == "__main__":
 #     print(
 #         format_tts_text(
-#             "यह CROCS का cash on delivery order है जिसमें Getaway Printed Strappy Chalk Women Flip-7 है, और order value 5745.00 रुपए है।",
+#             "यह CROCS का cash on delivery order है जिसमें Getaway Printed Strappy Chalk Women Flip-7 है, और order value 5745.00 रुपए है। 50.03 and  50.30",
 #             "hi",
 #         )
 #     )
-#     print(format_tts_text("Hello, how are you? ₹5.6 lakhs $500k 500000"))
+#     print(format_tts_text("Hello, how are you? ₹5.6 lakhs $500k 500000 "))
 #     print(format_tts_text("9986576544, 998657654"))
 #     print(format_tts_text("Hello, how are you? 04/08/2026 04-08-2026 2026-08-04", "en"))
 #     print(format_tts_text("आप कैसे है  आप कैसे है  आप कैसे है 2026 04/08/2026 ₹10 lakhs ₹10 crores", "hi"))
@@ -861,3 +880,39 @@ async def get_tts_file_from_redis(redis_client: redis.Redis, text: str, output_d
 #     print("=== Unsupported (custom) ===\n")
 #     for amount, locale in [("د.إ 100", "ar-AE"), ("$200", "ar-SA"), ("د.إ 1.5k", "ar-AE")]:
 #         print(f"{amount}: {format_tts_text(amount, locale, dialect='najdi')}")
+# print(
+#     format_tts_text(
+#         "9876.98 ريال،",
+#         "ar-SA",
+#     )
+# )
+# print(
+#     format_tts_text(
+#         "ر.س 250.05",
+#         "ar-SA",
+#         dialect="najdi",
+#     )
+# )
+
+# print(
+#     format_tts_text(
+#         "31-07-2025",
+#         "ar-SA",
+#         dialect="najdi",
+#     )
+# )
+# print(
+#     format_tts_text(
+#         "31-07-2025",
+#         "ar-SA",
+#     )
+# )
+# print(format_tts_text("0,5,0,0,0", "en"))
+# print(format_tts_text("Rs. 2026.05 Rs. 2026.50", "en"))
+# print(
+#     format_tts_text(
+#         "ريال، 250.05 230.07",
+#         "ar-SA",
+#         dialect="najdi",
+#     )
+# )

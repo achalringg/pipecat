@@ -86,6 +86,27 @@ def call_config_validator(call_config):
                 status_code=400,
                 detail="For 'te-IN' or 'gu-IN' language, 'stt_provider' must be 'azure/google/gladia'",
             )
+
+    # Validate voicemail configuration
+    voicemail_config = call_config.get("voicemail_config")
+    if voicemail_config is not None:
+        # New structure: {"detect": true/false, "action": "summarise/end", "retry": true/false}
+        detect = voicemail_config.get("detect")
+        action = voicemail_config.get("action", "end")
+        retry = voicemail_config.get("retry", False)
+
+        if not isinstance(detect, bool):
+            raise HTTPException(status_code=400, detail="voicemail_config.detect must be a boolean")
+
+        if action not in ["summarise", "end"]:
+            raise HTTPException(
+                status_code=400,
+                detail="voicemail_config.action must be either 'summarise' or 'end'",
+            )
+
+        if not isinstance(retry, bool):
+            raise HTTPException(status_code=400, detail="voicemail_config.retry must be a boolean")
+
     dtmf_input = call_config.get("dtmf_input")
     if dtmf_input:
         if not isinstance(dtmf_input, dict):

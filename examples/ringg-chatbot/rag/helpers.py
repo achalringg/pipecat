@@ -1,6 +1,5 @@
 import os
 
-
 rag_tool = {
     "name": "query_knowledge_base",
     "description": (

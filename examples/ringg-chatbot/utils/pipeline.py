@@ -28,21 +28,23 @@ def initialize_stt_mute_strategy(mute_during_intro, mute_while_bot_speaking, pip
 def initialize_voicemail_detector(
     mute_during_intro,
     mute_while_bot_speaking,
-    voicemail_detect,
+    voicemail_config,
     pipeline_steps,
     vad_params_bot_silent,
     end_callback,
     function_call_monitor,
 ):
+    if not voicemail_config:
+        voicemail_config = {}
+    # Processor to handle voicemail and when the user puts the call on hold.
     if mute_during_intro or mute_while_bot_speaking:
-        # Processor to handle voicemail and when the user puts the call on hold.
-        if voicemail_detect:
-            voicemail_detector = VoicemailDetector(
-                end_callback=end_callback,
-                vad_params_bot_silent=vad_params_bot_silent,
-                function_call_monitor=function_call_monitor,
-            )
-            pipeline_steps.append(voicemail_detector)
+        voicemail_detector = VoicemailDetector(
+            end_callback=end_callback,
+            vad_params_bot_silent=vad_params_bot_silent,
+            function_call_monitor=function_call_monitor,
+            voicemail_config=voicemail_config,
+        )
+        pipeline_steps.append(voicemail_detector)
 
 
 def initialize_filler_config(call_config, transport, tts_voice, language, pipeline_steps):

@@ -60,6 +60,9 @@ class AzureSTTService(STTService):
             region=region,
             speech_recognition_language=language_to_azure_language(language),
         )
+
+        # Optimize Azure STT for faster transcripts
+        self._speech_config.set_property(PropertyId.Speech_SegmentationSilenceTimeoutMs, "400")
         self._primary_language = language
         self._additional_languages = additional_languages
 
@@ -212,6 +215,9 @@ class AzureSTTService(STTService):
 
         # Update the speech config
         self._speech_config.speech_recognition_language = azure_language
+
+        # Re-apply optimizations for faster transcripts
+        self._speech_config.set_property(PropertyId.Speech_SegmentationSilenceTimeoutMs, "400")
 
         # If we have an active recognizer, we need to recreate it with the new language settings
         if self._speech_recognizer:

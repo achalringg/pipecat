@@ -5,6 +5,7 @@ import json
 import aiohttp
 from env_config import api_config
 from loguru import logger
+from utils.http_client import create_http_client_session
 
 
 async def update_call_status(
@@ -28,7 +29,7 @@ async def update_call_status(
         if error_message:
             logger.error(f"Error {error_message} for {call_provider}", call_id=call_id)
 
-        async with aiohttp.ClientSession() as session:
+        async with create_http_client_session() as session:
             async with session.patch(status_url, json=payload) as response:
                 logger.info(
                     f"{call_provider} status update ({status}): {response.status}",

@@ -2,9 +2,9 @@ import os
 
 import weaviate
 from dotenv import load_dotenv
+from env_config import api_config
 from weaviate.classes.init import AdditionalConfig, Timeout
 from weaviate.connect import ConnectionParams
-from env_config import api_config
 
 load_dotenv(override=True)
 

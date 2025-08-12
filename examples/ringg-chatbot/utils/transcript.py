@@ -198,10 +198,10 @@ async def store_transcript(call_id: str, transcript: list, should_upload_recordi
     try:
         # Convert transcript to JSON string
         transcript_json = json.dumps(filtered_transcript, ensure_ascii=False)
-        
+
         # Create tasks for parallel execution
         tasks = []
-        
+
         # Task 1: Upload transcript to S3
         async def upload_transcript():
             try:
@@ -213,7 +213,9 @@ async def store_transcript(call_id: str, transcript: list, should_upload_recordi
                         ContentType="application/json",
                     )
                 logger.info(
-                    "Transcript successfully uploaded to S3 for call {}", str(call_id), call_id=call_id
+                    "Transcript successfully uploaded to S3 for call {}",
+                    str(call_id),
+                    call_id=call_id,
                 )
                 return True
             except Exception as e:
@@ -228,11 +230,12 @@ async def store_transcript(call_id: str, transcript: list, should_upload_recordi
                 except Exception as local_error:
                     logger.error(f"Failed to store transcript locally: {str(local_error)}")
                     return False
-        
+
         tasks.append(upload_transcript())
-        
+
         # Task 2: Upload recording if requested
         if should_upload_recording:
+
             async def upload_recording():
                 try:
                     recording_url = await upload_recording_to_s3(call_id)
@@ -243,19 +246,21 @@ async def store_transcript(call_id: str, transcript: list, should_upload_recordi
                 except Exception as e:
                     logger.error(f"Error uploading recording: {str(e)}")
                     return None
-            
+
             tasks.append(upload_recording())
-        
+
         # Execute tasks in parallel
         results = await asyncio.gather(*tasks, return_exceptions=True)
-        
-        # Extract transcript upload result
-        transcript_stored = results[0] if not isinstance(results[0], Exception) else False
-        
-        return transcript_stored
+
+        for result in results:
+            if isinstance(result, Exception):
+                logger.error(f"Error in store_transcript: {str(result)}")
+                return filtered_transcript
+
+        return filtered_transcript
     except Exception as e:
         logger.error(f"Error in store_transcript: {str(e)}", exc_info=True)
-        return False
+        return filtered_transcript
 
 
 async def get_transcript_text(call_id: str):

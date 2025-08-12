@@ -1,7 +1,9 @@
 import asyncio
-from pipecat.services.openai import OpenAILLMService
+from typing import Any, Callable, Dict
+
 from loguru import logger
-from typing import Callable, Any, Dict
+
+from pipecat.services.openai import OpenAILLMService
 
 
 async def send_email_generic(
