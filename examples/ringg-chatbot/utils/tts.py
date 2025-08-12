@@ -288,15 +288,46 @@ def my_num2words(
             out = apply_arabic_dialect(out, dialect)
         return out
 
-    # Arabic decimals → "فاصلة"
-    if isinstance(n, float) and lang == "ar":
-        integer_part = int(n)
-        frac_str = str(n).split(".", 1)[1] if "." in str(n) else ""
-        if not frac_str or not frac_str.strip("0"):
+    # Arabic decimals → "فاصلة" with smart handling
+    if lang == "ar" and (isinstance(n, float) or (isinstance(n, str) and "." in str(n))):
+        if isinstance(n, str):
+            # String input preserves trailing zeros
+            parts = n.split(".")
+            integer_part = int(parts[0])
+            frac_str = parts[1]
+        else:
+            # Float input (legacy)
+            integer_part = int(n)
+            frac_str = str(n).split(".", 1)[1] if "." in str(n) else ""
+
+        # Check if decimal part is all zeros
+        if not frac_str or frac_str.strip("0") == "":
             return main_num2words(integer_part, lang="ar")
-        frac_str = frac_str.rstrip("0")
+
         int_words = main_num2words(integer_part, lang="ar")
-        frac_words = " ".join(main_num2words(int(d), lang="ar") for d in frac_str)
+
+        # Smart handling for 2-digit decimals
+        if len(frac_str) == 2:
+            if frac_str.endswith("0") and frac_str[0] != "0":
+                # .40, .50, .60, .70, .80, .90 → treat as whole tens
+                tens_value = int(frac_str[0]) * 10  # 4 -> 40
+                frac_words = main_num2words(tens_value, lang="ar")
+            elif frac_str[0] == "0":
+                # .04, .05, .07 etc. → "zero X"
+                frac_words = (
+                    f"{main_num2words(0, lang='ar')} {main_num2words(int(frac_str[1]), lang='ar')}"
+                )
+            else:
+                # .34, .56, .78 etc. → treat as whole number (34, 56, 78)
+                frac_number = int(frac_str)
+                frac_words = main_num2words(frac_number, lang="ar")
+        else:
+            # For other lengths (.123, .5, etc.) → individual digits
+            frac_str = frac_str.rstrip("0")
+            if not frac_str:
+                return main_num2words(integer_part, lang="ar")
+            frac_words = " ".join(main_num2words(int(d), lang="ar") for d in frac_str)
+
         out = f"{int_words} فاصلة {frac_words}"
         if dialect:
             out = apply_arabic_dialect(out, dialect)
@@ -566,9 +597,16 @@ def format_tts_text(text: str, lang_code: str = "en-IN", dialect: Optional[str] 
         )
 
         # Numbers (decimals first so we don't double-convert)
-        text = re.sub(
-            r"\b(\d+\.\d+)\b", lambda m: my_num2words(float(m.group()), lang, dialect=dialect), text
-        )
+        def replace_decimal(match):
+            decimal_str = match.group()
+            if lang == "ar":
+                # For Arabic, pass the original string to preserve trailing zeros
+                return my_num2words(decimal_str, lang, dialect=dialect)
+            else:
+                # Non-Arabic: use float conversion
+                return my_num2words(float(decimal_str), lang, dialect=dialect)
+
+        text = re.sub(r"\b(\d+\.\d+)\b", replace_decimal, text)
         text = re.sub(
             r"\b\d{1,3}(,\d{2,3})+(?!\d)\b",
             lambda m: my_num2words(int(m.group().replace(",", "")), lang, dialect=dialect),
@@ -886,14 +924,24 @@ async def get_tts_file_from_redis(redis_client: redis.Redis, text: str, output_d
 #         "ar-SA",
 #     )
 # )
-# print(
-#     format_tts_text(
-#         "ر.س 250.05",
-#         "ar-SA",
-#         dialect="najdi",
-#     )
-# )
+# Test Arabic decimal pronunciation
+# print("=== Arabic Decimal Tests ===")
+# print("250.40:", format_tts_text("250.40", "ar-SA", dialect="najdi"))  # Should be "forty"
+# print("250.04:", format_tts_text("250.04", "ar-SA", dialect="najdi"))  # Should be "zero four"
+# print("250.05:", format_tts_text("250.05", "ar-SA", dialect="najdi"))  # Should be "zero five"
+# print("250.50:", format_tts_text("250.50", "ar-SA", dialect="najdi"))  # Should be "fifty"
+# print("250.90:", format_tts_text("250.90", "ar-SA", dialect="najdi"))  # Should be "ninety"
+# print("250.07:", format_tts_text("250.07", "ar-SA", dialect="najdi"))  # Should be "zero seven"
+# print("250.34:", format_tts_text("250.34", "ar-SA", dialect="najdi"))  # Should be "thirty four"
+# print("250.56:", format_tts_text("250.56", "ar-SA", dialect="najdi"))  # Should be "fifty six"
+# print("250.00:", format_tts_text("250.00", "ar-SA", dialect="najdi"))  # Should ignore decimal part
+# print("250.10:", format_tts_text("250.10", "ar-SA", dialect="najdi"))
 
+# # Test direct my_num2words calls
+# print("\n=== Direct my_num2words Tests ===")
+# print("String '250.34':", format_tts_text("250.34", "ar", dialect="najdi"))
+# print("String '250.40':", format_tts_text("250.40", "ar", dialect="najdi"))
+# print("String '250.00':", format_tts_text("250.00", "ar", dialect="najdi"))
 # print(
 #     format_tts_text(
 #         "31-07-2025",
@@ -911,8 +959,11 @@ async def get_tts_file_from_redis(redis_client: redis.Redis, text: str, output_d
 # print(format_tts_text("Rs. 2026.05 Rs. 2026.50", "en"))
 # print(
 #     format_tts_text(
-#         "ريال، 250.05 230.07",
+#         "ريال 250.05 ريال",
 #         "ar-SA",
 #         dialect="najdi",
 #     )
 # )
+
+# print(format_tts_text("Hello, 1.20 how are you? ₹5.6 lakhs $500k 500000 "))
+# print(format_tts_text("9986576544, 998657654"))
