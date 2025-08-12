@@ -254,7 +254,7 @@ async def store_transcript(call_id: str, transcript: list, should_upload_recordi
 
         for result in results:
             if isinstance(result, Exception):
-                logger.error(f"Error uploading transcript: {str(result)}")
+                logger.error(f"Error in store_transcript: {str(result)}")
                 return filtered_transcript
 
         return filtered_transcript
