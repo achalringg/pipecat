@@ -55,7 +55,17 @@ def initialize_stt_service(
             fillers = base_fillers_en
         if is_nova3:
             # KEYTERMS (no boosts)
-            if dg_lang.startswith("hi"):
+            if dg_lang[:2] in (
+                "hi",
+                "nl",
+                "ru",
+                "pt",
+                "es",
+                "de",
+                "fr",
+                "ja",
+                "it",
+            ):
                 dg_lang = "multi"
             keyterms.extend(fillers)
             keyterms.extend(_clean_vocab(vocab))
