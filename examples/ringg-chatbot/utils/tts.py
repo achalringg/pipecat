@@ -924,6 +924,7 @@ async def get_tts_file_from_redis(redis_client: redis.Redis, text: str, output_d
 #         "ar-SA",
 #     )
 # )
+<<<<<<< HEAD
 # Test Arabic decimal pronunciation
 # print("=== Arabic Decimal Tests ===")
 # print("250.40:", format_tts_text("250.40", "ar-SA", dialect="najdi"))  # Should be "forty"
@@ -942,6 +943,16 @@ async def get_tts_file_from_redis(redis_client: redis.Redis, text: str, output_d
 # print("String '250.34':", format_tts_text("250.34", "ar", dialect="najdi"))
 # print("String '250.40':", format_tts_text("250.40", "ar", dialect="najdi"))
 # print("String '250.00':", format_tts_text("250.00", "ar", dialect="najdi"))
+=======
+# print(
+#     format_tts_text(
+#         "ر.س 250.05",
+#         "ar-SA",
+#         dialect="najdi",
+#     )
+# )
+
+>>>>>>> origin/dv-main
 # print(
 #     format_tts_text(
 #         "31-07-2025",
@@ -959,11 +970,18 @@ async def get_tts_file_from_redis(redis_client: redis.Redis, text: str, output_d
 # print(format_tts_text("Rs. 2026.05 Rs. 2026.50", "en"))
 # print(
 #     format_tts_text(
+<<<<<<< HEAD
 #         "ريال 250.05 ريال",
+=======
+#         "ريال، 250.05 230.07",
+>>>>>>> origin/dv-main
 #         "ar-SA",
 #         dialect="najdi",
 #     )
 # )
+<<<<<<< HEAD
 
 # print(format_tts_text("Hello, 1.20 how are you? ₹5.6 lakhs $500k 500000 "))
 # print(format_tts_text("9986576544, 998657654"))
+=======
+>>>>>>> origin/dv-main
