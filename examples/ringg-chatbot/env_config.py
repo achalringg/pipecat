@@ -77,6 +77,7 @@ if os.path.isdir(SECRETS_DIR):
         "CONVOX_API_URL",
         "CONVOX_API_KEY",
         "CONVOX_API_SECRET",
+        "SPEECHMATICS_API_KEY",
     ]
     loaded_secrets_count = 0
     for secret_name in secrets_to_read:
@@ -165,6 +166,7 @@ class Config(BaseSettings):
     TWILIO_AUTH_TOKEN: str = "twilio_auth_token"
     CONVOX_API_URL: str = "convox_api_url"
     CONVOX_API_KEY: str = "convox_api_key"
+    SPEECHMATICS_API_KEY: str = "speechmatics_api_key"
 
     class Config:
         # Keep env_file for local development fallback, although environment vars take precedence.

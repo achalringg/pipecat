@@ -96,9 +96,7 @@ def call_config_validator(call_config):
         retry = voicemail_config.get("retry", False)
 
         if not isinstance(detect, bool):
-            raise HTTPException(
-                status_code=400, detail="voicemail_config.detect must be a boolean"
-            )
+            raise HTTPException(status_code=400, detail="voicemail_config.detect must be a boolean")
 
         if action not in ["summarise", "end"]:
             raise HTTPException(
@@ -107,9 +105,7 @@ def call_config_validator(call_config):
             )
 
         if not isinstance(retry, bool):
-            raise HTTPException(
-                status_code=400, detail="voicemail_config.retry must be a boolean"
-            )
+            raise HTTPException(status_code=400, detail="voicemail_config.retry must be a boolean")
 
     dtmf_input = call_config.get("dtmf_input")
     if dtmf_input:

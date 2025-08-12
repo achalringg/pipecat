@@ -28,6 +28,7 @@ from starlette.websockets import WebSocketDisconnect, WebSocketState
 from twilio.rest import Client
 from utils.call_status import update_call_status
 from utils.generic_functions.common import call_config_validator
+from utils.http_client import create_http_client_session
 from utils.plivo_async_client import AsyncPlivoAPIError, cleanup_plivo_session, create_plivo_call
 from utils.rate_limiter import (
     CircuitBreakerError,
@@ -41,7 +42,6 @@ from utils.tts import (
     put_file_on_redis,
 )
 from utils.twilio_async_client import AsyncTwilioAPIError, cleanup_twilio_client, create_twilio_call
-from utils.http_client import create_http_client_session
 
 # IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
 from pipecat.utils import logger_config

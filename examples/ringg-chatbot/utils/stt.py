@@ -2,6 +2,7 @@ from typing import List, Optional
 
 from deepgram import LiveOptions  # noqa: D100
 from env_config import api_config
+from speechmatics.rt import OperatingPoint
 
 from pipecat.services.azure.stt import AzureSTTService
 from pipecat.services.deepgram.stt import DeepgramSTTService
@@ -10,6 +11,7 @@ from pipecat.services.deepgram.stt import DeepgramSTTService
 from pipecat.services.gladia.config import GladiaInputParams, LanguageConfig
 from pipecat.services.gladia.stt import GladiaSTTService, language_to_gladia_language
 from pipecat.services.google.stt import GoogleSTTService
+from pipecat.services.speechmatics.stt import AdditionalVocabEntry, SpeechmaticsSTTService
 from pipecat.transcriptions.language import Language
 
 
@@ -128,6 +130,52 @@ def initialize_stt_service(
             params=params,  # Pass the configured params object
             audio_passthrough=record_locally,
             vocab=vocab,  # Pass vocab via kwargs
+            # metrics=SentryMetrics(),
+        )
+    elif stt_provider == "speechmatics":
+
+        def _clean_vocab(words: Optional[List[str]]) -> List[str]:
+            return [w.strip() for w in words or [] if isinstance(w, str) and w.strip()]
+
+        # Base filler words for better recognition (like Deepgram)
+        base_fillers_hi = ["हाँ", "हाँ जी"]
+        base_fillers_en = ["ha", "haan", "yes", "okay"]
+
+        # Select fillers based on language
+        if language.startswith("hi"):
+            fillers = base_fillers_hi
+        else:
+            fillers = base_fillers_en
+
+        # Build additional vocabulary entries
+        additional_vocab_entries = []
+
+        # Add filler words
+        for word in fillers:
+            additional_vocab_entries.append(AdditionalVocabEntry(content=word))
+
+        # Add user-provided vocabulary
+        for word in _clean_vocab(vocab):
+            additional_vocab_entries.append(AdditionalVocabEntry(content=word))
+
+        # Limit vocabulary size (Speechmatics has performance penalties with large lists)
+        additional_vocab_entries = additional_vocab_entries[:50]  # Conservative limit
+
+        params = SpeechmaticsSTTService.InputParams(
+            language="en_ta" if language.startswith("ta") else Language(language),
+            enable_diarization=False,  # Disabled as requested
+            end_of_utterance_silence_trigger=0.6,  # Set to 0.6 as requested
+            enable_partials=True,
+            operating_point=OperatingPoint.ENHANCED,
+            additional_vocab=additional_vocab_entries,  # Use processed vocabulary
+        )
+
+        logger.info(f"Speechmatics vocab={[entry.content for entry in additional_vocab_entries]}")
+
+        stt = SpeechmaticsSTTService(
+            api_key=api_config.SPEECHMATICS_API_KEY,
+            params=params,
+            audio_passthrough=record_locally,
             # metrics=SentryMetrics(),
         )
 

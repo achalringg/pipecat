@@ -5,8 +5,8 @@ import aiohttp
 from env_config import api_config  # Import api_config
 from loguru import logger
 from starlette.websockets import WebSocket
-from utils.plivo_utils import create_plivo_basic_auth_header  # Import the utility function
 from utils.http_client import create_http_client_session
+from utils.plivo_utils import create_plivo_basic_auth_header  # Import the utility function
 
 # Define the tool schema for the LLM
 call_transfer_tool = {

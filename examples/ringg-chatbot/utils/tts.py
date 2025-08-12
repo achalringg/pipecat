@@ -81,7 +81,7 @@ CURRENCY_UNITS = {
         "€": ("يورو", "سنت"),
         "£": ("جنيه", "بنس"),
         "د.إ": ("درهم", "فلس"),
-        "ر.س": ("ريال", "هللة"),
+        "ر.س": ("ريال", "هلله"),
     },
 }
 
@@ -905,5 +905,14 @@ async def get_tts_file_from_redis(redis_client: redis.Redis, text: str, output_d
 #     format_tts_text(
 #         "31-07-2025",
 #         "ar-SA",
+#     )
+# )
+# print(format_tts_text("0,5,0,0,0", "en"))
+# print(format_tts_text("Rs. 2026.05 Rs. 2026.50", "en"))
+# print(
+#     format_tts_text(
+#         "ريال، 250.05 230.07",
+#         "ar-SA",
+#         dialect="najdi",
 #     )
 # )

@@ -7,11 +7,11 @@ API provider limits (e.g., Plivo's 2 CPS outbound call limit).
 
 import asyncio
 import time
-from typing import Optional, Dict, Any
 from collections import deque
-from loguru import logger
+from typing import Any, Dict, Optional
 
 from env_config import api_config
+from loguru import logger
 
 
 class TokenBucketRateLimiter:

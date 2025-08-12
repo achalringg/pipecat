@@ -1,18 +1,19 @@
-import uvicorn
+import asyncio
+import json
 import os
-from fastapi import FastAPI, WebSocket, Request, HTTPException, Query
+import traceback
+import urllib.parse
+from urllib.parse import parse_qs
+
+import aioboto3
+import aiohttp
+import plivo
+import uvicorn
+from botocore.exceptions import ClientError
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import HTMLResponse, PlainTextResponse
-import asyncio
-import aiohttp
-from urllib.parse import parse_qs
-import aioboto3
-import json
-from botocore.exceptions import ClientError
 from transcript_service import get_transcript_text, get_transcript_url
-import traceback
-import plivo
-import urllib.parse
 
 app = FastAPI()
 ngrok_url = os.getenv("NGROK_URL")

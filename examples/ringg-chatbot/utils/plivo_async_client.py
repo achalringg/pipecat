@@ -8,12 +8,12 @@ designed to eliminate blocking operations that cause timeouts under high load.
 import asyncio
 import base64
 import json
-from typing import Dict, Any, Optional
-import aiohttp
-from loguru import logger
+from typing import Any, Dict, Optional
 
+import aiohttp
 from env_config import api_config
-from utils.http_client import get_default_timeout, get_default_connector
+from loguru import logger
+from utils.http_client import get_default_connector, get_default_timeout
 
 
 class AsyncPlivoAPIError(Exception):
