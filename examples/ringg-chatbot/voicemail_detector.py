@@ -101,7 +101,7 @@ class VoicemailDetector(FrameProcessor):
                         )
                     elif self.voicemail_action == "end":
                         # Just end the call immediately
-                        await self.push_frame(CancelTaskFrame(), FrameDirection.UPSTREAM)
+                        await self.end_callback(None)
 
                     # Interrupt the bot here as whatever it is saying wont be heard by user yet
                     await self.push_frame(BotInterruptionFrame(), FrameDirection.UPSTREAM)
