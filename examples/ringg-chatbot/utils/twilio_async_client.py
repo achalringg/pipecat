@@ -83,7 +83,7 @@ class AsyncTwilioCallsManager:
                 status_callback=status_callback,
                 status_callback_event=status_callback_event or [],
                 status_callback_method=status_callback_method,
-                timeout=time_limit,
+                time_limit=time_limit,
                 **kwargs,
             )
 
