@@ -91,7 +91,7 @@ class AsyncTwilioCallsManager:
             return {
                 "sid": call.sid,
                 "account_sid": call.account_sid,
-                "from_": call.from_,
+                "from_": call.from_formatted,
                 "to": call.to,
                 "status": call.status,
                 "start_time": call.start_time,
