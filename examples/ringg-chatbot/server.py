@@ -478,7 +478,7 @@ async def make_call_via_twilio(request: Request):
         update_call_status_url = call_details.get("update_call_status_url")
         max_call_length = call_details.get("call_config").get("max_call_length", 240)
         encoded_call_id = urllib.parse.quote(call_id)
-        record = call_details.get("call_config", {}).get("record", False)
+        twilio_record = not call_details.get("call_config", {}).get("record", False)
 
         encoded_update_call_status_url = urllib.parse.quote(update_call_status_url)
         await set_call_config(call_id, call_details.get("call_config"))
@@ -503,7 +503,7 @@ async def make_call_via_twilio(request: Request):
                 from_=call_details.get("from"),
                 to=call_details.get("recipient_phone_number"),
                 url=answer_url,
-                record=record,
+                record=twilio_record,
                 status_callback=status_url,
                 status_callback_event=[
                     "initiated",

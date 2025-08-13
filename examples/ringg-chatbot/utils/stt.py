@@ -135,7 +135,14 @@ def initialize_stt_service(
             # metrics=SentryMetrics(),
         )
     elif stt_provider == "gladia":
-        params = GladiaInputParams(language_config=LanguageConfig(languages=[Language(language)]))
+        languages = [Language(language)]
+        for l in additional_languages:
+            languages.append(Language(l))
+
+        params = GladiaInputParams(
+            language_config=LanguageConfig(languages=languages),
+            code_switching=True if len(languages) > 1 else False,
+        )
 
         stt = GladiaSTTService(
             api_key=api_config.GLADIA_API_KEY,
