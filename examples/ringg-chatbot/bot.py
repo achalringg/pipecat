@@ -665,6 +665,8 @@ async def run_bot(
 
     audio_in_sample_rate = 16000 if telephony_provider == "convox" else 8000
     audio_out_sample_rate = 16000 if telephony_provider == "convox" else 8000
+    if stt_provider == "speechmatics":
+        audio_in_sample_rate = 16000
 
     task = PipelineTask(
         pipeline,

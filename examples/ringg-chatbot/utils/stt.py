@@ -168,24 +168,24 @@ def initialize_stt_service(
 
         # Build additional vocabulary entries
         additional_vocab_entries = []
+        # TODO: There's a bug in pipecat where if you dont set the sounds_like, it sends an empty array and Speechmatics throws an error
+        # # Add filler words
+        # for word in fillers:
+        #     additional_vocab_entries.append(AdditionalVocabEntry(content=word))
 
-        # Add filler words
-        for word in fillers:
-            additional_vocab_entries.append(AdditionalVocabEntry(content=word))
+        # # Add user-provided vocabulary
+        # for word in _clean_vocab(vocab):
+        #     additional_vocab_entries.append(AdditionalVocabEntry(content=word))
 
-        # Add user-provided vocabulary
-        for word in _clean_vocab(vocab):
-            additional_vocab_entries.append(AdditionalVocabEntry(content=word))
-
-        # Limit vocabulary size (Speechmatics has performance penalties with large lists)
-        additional_vocab_entries = additional_vocab_entries[:50]  # Conservative limit
+        # # Limit vocabulary size (Speechmatics has performance penalties with large lists)
+        # additional_vocab_entries = additional_vocab_entries[:50]  # Conservative limit
 
         params = SpeechmaticsSTTService.InputParams(
             language="en_ta" if language.startswith("ta") else Language(language),
             enable_diarization=False,  # Disabled as requested
-            end_of_utterance_silence_trigger=0.6,  # Set to 0.6 as requested
+            end_of_utterance_silence_trigger=0.5,  # Set to 0.6 as requested
             enable_partials=True,
-            operating_point=OperatingPoint.ENHANCED,
+            operating_point=OperatingPoint.STANDARD,
             additional_vocab=additional_vocab_entries,  # Use processed vocabulary
         )
 
