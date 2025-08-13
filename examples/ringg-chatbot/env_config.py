@@ -116,11 +116,11 @@ class Config(BaseSettings):
     PLIVO_AUTH_TOKEN: str = "plivo_auth_token"
 
     # HTTP Client Configuration for API calls
-    HTTP_CLIENT_TIMEOUT_TOTAL: float = 30.0  # Total timeout for HTTP requests (seconds)
-    HTTP_CLIENT_TIMEOUT_CONNECT: float = 10.0  # Connection timeout (seconds)
-    HTTP_CLIENT_TIMEOUT_READ: float = 15.0  # Socket read timeout (seconds)
-    HTTP_CLIENT_POOL_SIZE: int = 20  # Total connection pool size
-    HTTP_CLIENT_POOL_SIZE_PER_HOST: int = 5  # Max connections per host
+    HTTP_CLIENT_TIMEOUT_TOTAL: float = 60.0  # Total timeout for HTTP requests (seconds)
+    HTTP_CLIENT_TIMEOUT_CONNECT: float = 20.0  # Connection timeout (seconds)
+    HTTP_CLIENT_TIMEOUT_READ: float = 30.0  # Socket read timeout (seconds)
+    HTTP_CLIENT_POOL_SIZE: int = 50  # Total connection pool size
+    HTTP_CLIENT_POOL_SIZE_PER_HOST: int = 10  # Max connections per host
     HTTP_CLIENT_DNS_CACHE_TTL: int = 300  # DNS cache TTL (seconds)
     HTTP_CLIENT_KEEPALIVE_TIMEOUT: int = 30  # Keep-alive timeout (seconds)
 

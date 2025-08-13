@@ -11,7 +11,6 @@ import json
 from typing import Any, Dict, Optional
 
 import aiohttp
-from env_config import api_config
 from loguru import logger
 from utils.http_client import get_default_connector, get_default_timeout
 
