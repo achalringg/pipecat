@@ -754,6 +754,7 @@ async def run_bot(
 
         await cleanup_connection(
             callback_call_id,
+            call_id,
             context_aggregator,
             transcript_handler,
             task,
