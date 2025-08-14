@@ -28,16 +28,25 @@ async def query_knowledge_base(
 
     try:
         # Check if the knowledge base exists
-        rag_file_name = arguments["rag_file_name"]
-        if rag_file_name not in kb_name_to_id_map:
-            logger.error(
-                f"Knowledge base '{rag_file_name}' not found in available knowledge bases: {list(kb_name_to_id_map.keys())}"
-            )
+        # rag_file_name = arguments["rag_file_name"]
+        # if rag_file_name not in kb_name_to_id_map:
+        #     logger.error(
+        #         f"Knowledge base '{rag_file_name}' not found in available knowledge bases: {list(kb_name_to_id_map.keys())}"
+        #     )
+        #     answer = f"Not able to fetch the information at the moment."
+        #     await result_callback(answer)
+        #     return
+
+        if kb_name_to_id_map is None or not kb_name_to_id_map:
+            kb_id = None
+        else:
+            kb_id = next(iter(kb_name_to_id_map.values()))
+        
+        if kb_id is None:
+            logger.error(f"Kb Id not found in {tool_call_id}")
             answer = f"Not able to fetch the information at the moment."
             await result_callback(answer)
             return
-
-        kb_id = kb_name_to_id_map[rag_file_name]
         start = time.perf_counter()
 
         collection = weaviate_client.collections.get(collection_name)
