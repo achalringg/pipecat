@@ -484,7 +484,7 @@ async def make_call_via_twilio(request: Request):
         await set_call_config(call_id, call_details.get("call_config"))
         # Construct callback URLs with the new prefix
 
-        answer_url = f"{ngrok_url}/pc/v1/start_call?callback_call_id={encoded_call_id}&max_call_length={max_call_length}&record={record}&telephony_source=twilio"
+        answer_url = f"{ngrok_url}/pc/v1/start_call?callback_call_id={encoded_call_id}&max_call_length={max_call_length}&record={twilio_record}&telephony_source=twilio"
         status_url = f"{ngrok_url}/pc/v1/twilio/call_status?update_call_status_url={encoded_update_call_status_url}&callback_call_id={encoded_call_id}"
 
         # Initialize retry mechanism with configured parameters
