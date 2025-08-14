@@ -36,12 +36,12 @@ async def query_knowledge_base(
         #     answer = f"Not able to fetch the information at the moment."
         #     await result_callback(answer)
         #     return
-
+        # Just get the value
         if kb_name_to_id_map is None or not kb_name_to_id_map:
             kb_id = None
         else:
             kb_id = next(iter(kb_name_to_id_map.values()))
-        
+
         if kb_id is None:
             logger.error(f"Kb Id not found in {tool_call_id}")
             answer = f"Not able to fetch the information at the moment."
