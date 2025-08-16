@@ -337,6 +337,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
             self.set_tool_choice(frame.tool_choice)
         elif isinstance(frame, LLMFullResponseStartFrame):
             self._last_llm_response_start_time = time.time()
+            self._latest_final_transcript = ""
         else:
             await self.push_frame(frame, direction)
 

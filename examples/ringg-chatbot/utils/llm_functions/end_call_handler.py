@@ -160,6 +160,7 @@ async def end_call(
             # await transport.cleanup()
             await cleanup_connection(
                 callback_call_id,
+                call_id,
                 context_aggregator,
                 transcript_handler,
                 task,

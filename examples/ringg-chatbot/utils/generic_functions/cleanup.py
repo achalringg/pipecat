@@ -17,6 +17,7 @@ from ..transcript import (
 
 class CallCompletionRequest(BaseModel):
     call_id: str  # Can be UUID or call_sid
+    call_sid: str  # Add this field for telephony provider's call ID
     status: Literal["completed"]
     call_duration: float
     transcript: str  # Stringified JSON array of transcript objects
@@ -73,6 +74,7 @@ async def update_db(table_name: str, primary_id: str, column_values: dict[str, A
 
 async def call_completion(
     call_id: str,
+    call_sid: str,
     call_duration: float,
     transcript: str,
     functions_called: Optional[List[str]] = None,
@@ -84,6 +86,7 @@ async def call_completion(
 
     payload = CallCompletionRequest(
         call_id=call_id,
+        call_sid=call_sid,  # Pass the call_sid
         status="completed",
         call_duration=call_duration,
         transcript=transcript,
@@ -121,6 +124,7 @@ async def call_completion(
 
 async def cleanup_connection(
     callback_call_id,
+    call_id,
     context_aggregator,
     transcript_handler: TranscriptHandler,
     task,
@@ -174,9 +178,9 @@ async def cleanup_connection(
 
         logger.info(f"Functions called: {function_call_monitor}")
 
-        # Send call completion data
         success = await call_completion(
-            call_id=callback_call_id,
+            call_id=callback_call_id,  # Our internal call ID
+            call_sid=call_id,  # Telephony provider's call ID
             call_duration=call_duration or 0.0,
             transcript=json.dumps(transcript_stored) if transcript_stored else "[]",
             functions_called=function_call_monitor,
