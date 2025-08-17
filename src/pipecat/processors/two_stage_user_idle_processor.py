@@ -5,6 +5,7 @@ from loguru import logger
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     Frame,
+    FunctionCallResultFrame,
     InterimTranscriptionFrame,
     TranscriptionFrame,
     UserStartedSpeakingFrame,
@@ -24,7 +25,6 @@ class TwoStageUserIdleProcessor(UserIdleProcessor):
         super().__init__(callback=self._internal_callback, timeout=warning_timeout, **kwargs)
         self.warning_timeout = warning_timeout
         self.end_timeout = end_timeout
-        self.original_timeout = warning_timeout  # Store initial timeout
         self.warning_callback = warning_callback
         self.end_callback = end_callback
         self.stage = 0  # 0: warning stage, 1: end stage
@@ -63,5 +63,10 @@ class TwoStageUserIdleProcessor(UserIdleProcessor):
             ):
                 self.logger.debug("Resetting stage to 0")
                 self.stage = 0
-                self._timeout = self.original_timeout
+                self._timeout = self.warning_timeout
                 self._idle_event.set()  # Apply timeout reset immediately
+            if isinstance(frame, FunctionCallResultFrame):
+                self.logger.debug("Function call result received")
+                self.stage = 0
+                self._timeout = self.warning_timeout
+                self._idle_event.set()
