@@ -60,8 +60,8 @@ from utils.tts import format_tts_text, initialize_tts_service, say_with_cache
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
 from pipecat.audio.turn.smart_turn.fal_smart_turn import FalSmartTurnAnalyzer
-from pipecat.audio.turn.smart_turn.local_smart_turn_v2 import LocalSmartTurnAnalyzerV2
 
+# from pipecat.audio.turn.smart_turn.local_smart_turn_v2 import LocalSmartTurnAnalyzerV2
 # from pipecat.transcriptions.language import Language # Moved to switch_language.py
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 

@@ -26,7 +26,8 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.status import HTTP_503_SERVICE_UNAVAILABLE  # Import status code
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 from twilio.rest import Client
-from utils.analyzer_pool import initialize_smart_turn_pool
+
+# from utils.analyzer_pool import initialize_smart_turn_pool
 from utils.call_status import update_call_status
 from utils.generic_functions.common import call_config_validator
 from utils.http_client import create_http_client_session
