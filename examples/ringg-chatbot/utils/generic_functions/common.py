@@ -42,24 +42,24 @@ def validate_vad_input(vad_input):  # noqa: D417
     return all(key in vad_input for key in required_keys)
 
 
-def get_vad_params(advanced_vad, vad_input=None):
-    if advanced_vad:
-        # Params to use when the bot is speaking
-        if vad_input and validate_vad_input(vad_input):
-            vad_params_speaking = VADParams(
-                confidence=vad_input["confidence"],
-                start_secs=vad_input["start_secs"],
-                stop_secs=vad_input["stop_secs"],
-                min_volume=vad_input["min_volume"],
-            )
-        else:
-            vad_params_speaking = VADParams(
-                confidence=0.75, start_secs=0.30, stop_secs=0.7, min_volume=0.7
-            )
-        vad_params_bot_silent = VADParams(
-            confidence=0.65, start_secs=0.10, stop_secs=0.7, min_volume=0.6
-        )
-    else:
+def _clamp(v, lo, hi):
+    """Clamp value between low and high bounds."""
+    return max(lo, min(hi, v))
+
+
+def get_vad_params(advanced_vad, smart_turn_enabled=False, vad_input=None):
+    """Get VAD parameters optimized for the detection mode.
+
+    Args:
+        advanced_vad: Whether to use advanced VAD with separate speaking/silent params
+        smart_turn_enabled: Whether Smart Turn semantic detection is enabled
+        vad_input: Optional dict with custom VAD parameters
+
+    Returns:
+        Tuple of (vad_params_speaking, vad_params_bot_silent)
+    """
+    # Legacy path: no advanced VAD
+    if not advanced_vad:
         vad_params_speaking = None
         if vad_input and validate_vad_input(vad_input):
             vad_params_bot_silent = VADParams(
@@ -70,8 +70,53 @@ def get_vad_params(advanced_vad, vad_input=None):
             )
         else:
             vad_params_bot_silent = VADParams()
+        return vad_params_speaking, vad_params_bot_silent
 
-    return vad_params_speaking, vad_params_bot_silent
+    # Advanced VAD with Smart Turn optimization
+    if smart_turn_enabled:
+        # Smart Turn: release sooner, let semantic detector arbitrate the turn
+        sp_default = VADParams(confidence=0.70, start_secs=0.20, stop_secs=0.2, min_volume=0.60)
+        sl_default = VADParams(confidence=0.60, start_secs=0.10, stop_secs=0.2, min_volume=0.60)
+
+        if vad_input and validate_vad_input(vad_input):
+            vad_params_speaking = VADParams(
+                confidence=vad_input.get("confidence", sp_default.confidence),
+                start_secs=vad_input.get("start_secs", sp_default.start_secs),
+                # Keep stop short for fast hand-off (clamp to ~0.15–0.35s)
+                stop_secs=_clamp(vad_input.get("stop_secs", sp_default.stop_secs), 0.15, 0.35),
+                min_volume=vad_input.get("min_volume", sp_default.min_volume),
+            )
+            # Also allow vad_input to override silent params when Smart Turn is on
+            vad_params_bot_silent = VADParams(
+                confidence=vad_input.get("confidence", sl_default.confidence),
+                start_secs=vad_input.get("start_secs", sl_default.start_secs),
+                stop_secs=_clamp(vad_input.get("stop_secs", sl_default.stop_secs), 0.15, 0.35),
+                min_volume=vad_input.get("min_volume", sl_default.min_volume),
+            )
+        else:
+            vad_params_speaking = sp_default
+            vad_params_bot_silent = sl_default
+
+        return vad_params_speaking, vad_params_bot_silent
+
+    else:
+        # Advanced VAD without Smart Turn: existing values
+        if vad_input and validate_vad_input(vad_input):
+            vad_params_speaking = VADParams(
+                confidence=vad_input["confidence"],
+                start_secs=vad_input["start_secs"],
+                stop_secs=vad_input["stop_secs"],
+                min_volume=vad_input["min_volume"],
+            )
+        else:
+            vad_params_speaking = VADParams(
+                confidence=0.75, start_secs=0.30, stop_secs=0.70, min_volume=0.70
+            )
+
+        vad_params_bot_silent = VADParams(
+            confidence=0.65, start_secs=0.10, stop_secs=0.70, min_volume=0.60
+        )
+        return vad_params_speaking, vad_params_bot_silent
 
 
 def call_config_validator(call_config):

@@ -78,6 +78,10 @@ if os.path.isdir(SECRETS_DIR):
         "CONVOX_API_KEY",
         "CONVOX_API_SECRET",
         "SPEECHMATICS_API_KEY",
+        # "ANALYZER_POOL_SIZE",
+        # "ENABLE_SMART_TURN",
+        # "LOCAL_SMART_TURN_MODEL_PATH",
+        "FAL_API_KEY",
     ]
     loaded_secrets_count = 0
     for secret_name in secrets_to_read:
@@ -167,6 +171,12 @@ class Config(BaseSettings):
     CONVOX_API_URL: str = "convox_api_url"
     CONVOX_API_KEY: str = "convox_api_key"
     SPEECHMATICS_API_KEY: str = "speechmatics_api_key"
+    FAL_API_KEY: str = "fal_api_key"  # FAL API key for Smart Turn service
+
+    # # Analyzer Pool Configuration for Turn Detection
+    # ANALYZER_POOL_SIZE: int = 5  # Number of analyzer pairs to pre-warm
+    # ENABLE_SMART_TURN: bool = False  # Enable Smart Turn v2 semantic turn detection
+    # LOCAL_SMART_TURN_MODEL_PATH: str = ""  # Path to local Smart Turn model (optional)
 
     class Config:
         # Keep env_file for local development fallback, although environment vars take precedence.
