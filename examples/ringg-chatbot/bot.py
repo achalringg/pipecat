@@ -12,6 +12,7 @@ import time
 from copy import deepcopy
 from datetime import datetime, timezone
 
+import aiohttp
 import redis.asyncio as redis  # Added for Redis client type hinting
 
 # Third-Party Imports
@@ -21,6 +22,8 @@ from env_config import api_config
 from loguru import logger
 from rag.weaviate_script import get_weaviate_client
 from starlette.websockets import WebSocket
+
+# from utils.analyzer_pool import get_smart_turn_pool
 from utils.background_audio import background_audio_manager
 from utils.callbacks import end_callback, warning_callback
 from utils.frames_monitor import BotSpeakingFrameMonitor
@@ -55,6 +58,9 @@ from utils.transcript import TranscriptHandler, save_audio_to_file
 from utils.tts import format_tts_text, initialize_tts_service, say_with_cache
 
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
+from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
+from pipecat.audio.turn.smart_turn.fal_smart_turn import FalSmartTurnAnalyzer
+from pipecat.audio.turn.smart_turn.local_smart_turn_v2 import LocalSmartTurnAnalyzerV2
 
 # from pipecat.transcriptions.language import Language # Moved to switch_language.py
 from pipecat.audio.vad.silero import SileroVADAnalyzer
@@ -263,12 +269,42 @@ async def run_bot(
         else:
             bot_logger.info("No background audio ID provided, skipping background audio")
 
+    # Check if smart turn should be enabled based on configuration
+    enable_smart_turn = call_config.get("enable_smart_turn", False) if call_config else False
+
     # Create the final_message_done_event for synchronization
     final_message_done_event = asyncio.Event()
-    vad_params_speaking, vad_params_bot_silent = get_vad_params(advanced_vad, vad_input)
+    vad_params_speaking, vad_params_bot_silent = get_vad_params(
+        advanced_vad, smart_turn_enabled=enable_smart_turn, vad_input=vad_input
+    )
     bot_speaking_frame_monitor = BotSpeakingFrameMonitor(
         final_message_done_event, vad_params_bot_silent, vad_params_speaking
     )
+
+    # Create VAD analyzer as before
+    vad_analyzer = SileroVADAnalyzer()
+
+    # Get pre-warmed Smart Turn analyzer from pool if enabled
+    # turn_analyzer = None
+    # smart_turn_pool = get_smart_turn_pool()
+
+    # if enable_smart_turn and smart_turn_pool and smart_turn_pool.is_ready:
+    #     try:
+    #         turn_analyzer = await smart_turn_pool.acquire()
+    #         if turn_analyzer:
+    #             bot_logger.info("Using pre-warmed Smart Turn V2 analyzer from pool")
+    #         else:
+    #             bot_logger.error(
+    #                 "Smart Turn pool is empty - this should not happen with proper sizing"
+    #             )
+    #             # Don't fallback, this indicates a configuration or pool sizing issue
+    #             turn_analyzer = None
+    #     except Exception as e:
+    #         bot_logger.error(f"Failed to acquire Smart Turn analyzer from pool: {e}")
+    #         turn_analyzer = None
+    # elif enable_smart_turn:
+    #     bot_logger.warning("Smart Turn requested but pool not available or not ready")
+    #     turn_analyzer = None
 
     # Create transcript processor and handler
     transcript = TranscriptProcessor()
@@ -278,13 +314,27 @@ async def run_bot(
     cleaning_up = False
     cleanup_lock = asyncio.Lock()
 
+    # Configure turn analyzer based on enable_smart_turn setting
+    turn_analyzer = None
+    fal_session = None
+    if enable_smart_turn:
+        fal_session = aiohttp.ClientSession()
+        turn_analyzer = FalSmartTurnAnalyzer(
+            api_key=api_config.FAL_API_KEY,
+            aiohttp_session=fal_session,
+        )
+        bot_logger.info("FalSmartTurnAnalyzer enabled for semantic turn detection")
+    else:
+        bot_logger.debug("Smart turn detection disabled")
+
     transport = FastAPIWebsocketTransport(
         websocket=websocket_client,
         params=FastAPIWebsocketParams(
             audio_out_enabled=True,
             add_wav_header=False,
             vad_enabled=True,
-            vad_analyzer=SileroVADAnalyzer(),
+            vad_analyzer=vad_analyzer,
+            turn_analyzer=turn_analyzer,
             audio_in_passthrough=True,
             serializer=get_telephony_serialiser(telephony_provider, stream_id, call_id),
             audio_out_mixer=background_mixer,
@@ -665,7 +715,7 @@ async def run_bot(
 
     audio_in_sample_rate = 16000 if telephony_provider == "convox" else 8000
     audio_out_sample_rate = 16000 if telephony_provider == "convox" else 8000
-    if stt_provider == "speechmatics":
+    if stt_provider == "speechmatics" or enable_smart_turn:
         audio_in_sample_rate = 16000
 
     task = PipelineTask(
@@ -731,6 +781,14 @@ async def run_bot(
 
         bot_logger.info("Client disconnected, performing cleanup.")
 
+        # Release Smart Turn analyzer back to pool if used
+        # if smart_turn_pool and turn_analyzer:
+        #     try:
+        #         await smart_turn_pool.release(turn_analyzer)
+        #         bot_logger.debug("Released Smart Turn analyzer back to pool")
+        #     except Exception as e:
+        #         bot_logger.error(f"Failed to release Smart Turn analyzer: {e}")
+
         # Calculate call end time and duration
         call_end_time = datetime.now(timezone.utc)
         call_duration = (call_end_time - call_start_time).total_seconds()
@@ -749,6 +807,14 @@ async def run_bot(
                     await weaviate_client.close()
         except Exception as e:
             bot_logger.error(f"Error closing Weaviate connection: {e}")
+
+        # Close FAL session if it was created
+        if fal_session:
+            try:
+                await fal_session.close()
+                bot_logger.debug("Closed FAL aiohttp session")
+            except Exception as e:
+                bot_logger.error(f"Error closing FAL session: {e}")
 
         telephony_provider = call_config.get("telephony_provider")
 

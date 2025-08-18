@@ -26,6 +26,7 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.status import HTTP_503_SERVICE_UNAVAILABLE  # Import status code
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 from twilio.rest import Client
+from utils.analyzer_pool import initialize_smart_turn_pool
 from utils.call_status import update_call_status
 from utils.generic_functions.common import call_config_validator
 from utils.http_client import create_http_client_session
@@ -71,6 +72,27 @@ async def lifespan(app: FastAPI):
     redis_pool = redis.ConnectionPool.from_url(REDIS_URL, decode_responses=False)
     redis_client = redis.Redis.from_pool(redis_pool)
     logger.info("Redis connection pool initialized (decode_responses=False)")
+
+    # Initialize Smart Turn analyzer pool for zero-latency turn detection
+    # try:
+    #     if api_config.ENABLE_SMART_TURN:
+    #         logger.info(f"Initializing Smart Turn analyzer pool (size={api_config.ANALYZER_POOL_SIZE})")
+
+    #         smart_turn_pool = await initialize_smart_turn_pool(
+    #             pool_size=api_config.ANALYZER_POOL_SIZE,
+    #             enable_smart_turn=api_config.ENABLE_SMART_TURN
+    #         )
+
+    #         if smart_turn_pool:
+    #             logger.info("Smart Turn analyzer pool initialized and warmed successfully")
+    #         else:
+    #             logger.info("Smart Turn disabled or pool initialization skipped")
+    #     else:
+    #         logger.info("Smart Turn is disabled in configuration")
+    # except Exception as e:
+    #     logger.error(f"Failed to initialize Smart Turn analyzer pool: {e}")
+    #     logger.info("Continuing without pre-warmed Smart Turn analyzers")
+
     is_shutting_down = False
     yield
     is_shutting_down = True

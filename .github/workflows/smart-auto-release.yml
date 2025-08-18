@@ -21,6 +21,7 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
       with:
+        ref: dv-stage
         fetch-depth: 0
         token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -147,8 +148,13 @@ jobs:
         BUILT_VERSION="${{ steps.extract-version.outputs.BUILT_VERSION }}"
         echo "📝 Updating ${{ env.REQUIREMENTS_FILE }} with actual built version $BUILT_VERSION"
         
-        # Update the version in remote-requirements.txt
-        sed -i.bak "s/${{ env.PACKAGE_NAME }}\[.*\]==.*/${{ env.PACKAGE_NAME }}[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,google,groq,sentry,soundfile]==$BUILT_VERSION/" ${{ env.REQUIREMENTS_FILE }}
+        # Update the version in remote-requirements.txt while preserving existing dependencies
+        # Extract current dependencies from the existing line
+        CURRENT_DEPS=$(grep "${{ env.PACKAGE_NAME }}" ${{ env.REQUIREMENTS_FILE }} | sed -n 's/.*\[\([^]]*\)\].*/\1/p')
+        echo "🔍 Current dependencies: $CURRENT_DEPS"
+        
+        # Update only the version, keeping existing dependencies
+        sed -i.bak "s/${{ env.PACKAGE_NAME }}\[.*\]==.*/${{ env.PACKAGE_NAME }}[$CURRENT_DEPS]==$BUILT_VERSION/" ${{ env.REQUIREMENTS_FILE }}
         
         # Show the change
         echo "📋 Updated requirements file:"
