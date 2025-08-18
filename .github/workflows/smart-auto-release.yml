@@ -21,6 +21,7 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
       with:
+        ref: dv-stage
         fetch-depth: 0
         token: ${{ secrets.GITHUB_TOKEN }}
 

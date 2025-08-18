@@ -32,7 +32,7 @@ jobs:
 
     steps:
     - name: Wait for auto-release to complete
-      if: github.event_name == 'push'
+      if: github.ref == 'refs/heads/dv-stage'
       run: |
         echo "⏳ Waiting for auto-release workflow to complete..."
         
@@ -62,8 +62,11 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-    - name: Checkout code
+    - name: Checkout code (fresh after auto-release)
       uses: actions/checkout@v4
+      with:
+        ref: dv-stage
+        fetch-depth: 1
 
     - name: Set up Python
       uses: actions/setup-python@v4
