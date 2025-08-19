@@ -322,7 +322,7 @@ async def run_bot(
         turn_analyzer = FalSmartTurnAnalyzer(
             api_key=api_config.FAL_API_KEY,
             aiohttp_session=fal_session,
-            params=SmartTurnParams(stop_secs=1.0, pre_speech_ms=0.0, max_duration_secs=8.0),
+            params=SmartTurnParams(stop_secs=0.75, pre_speech_ms=0.0, max_duration_secs=8.0),
         )
         bot_logger.info("FalSmartTurnAnalyzer enabled for semantic turn detection")
     else:
