@@ -260,18 +260,23 @@ jobs:
         cd examples/ringg-chatbot
         
         # Set platform and cache references
-        PLATFORM="linux/${{ (github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main') && 'arm64' || 'amd64' }}"
-        PLATFORM_CACHE_SUFFIX=$(echo $PLATFORM | tr '/' '-')
-        CACHE_REF="$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:cache-$PLATFORM_CACHE_SUFFIX"
+        PLATFORM="linux/${{ github.ref_name == 'dv-main' && 'arm64' || 'amd64' }}"
+        ARCH="${PLATFORM#linux/}"
+        CACHE_REF="$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:cache-${{ github.ref_name }}-$ARCH"
         
         echo "🚀 Building Docker image with comprehensive caching strategy..."
         echo "Platform: $PLATFORM"
         echo "Cache Ref: $CACHE_REF"
         echo "Image: $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA"
         
-        # Build with platform-aware caching (prevents cache churn between architectures)
         docker buildx build \
-          --platform linux/${{ github.ref_name == 'dv-main' && 'arm64' || 'amd64' }} \
+          --platform "$PLATFORM" \
+          --cache-from type=gha \
+          --cache-from type=registry,ref=$CACHE_REF \
+          --cache-from type=registry,ref=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:latest \
+          --cache-to type=gha,mode=max \
+          --cache-to type=registry,ref=$CACHE_REF,mode=max \
+          --cache-to type=inline \
           -t $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA \
           -f remote-Dockerfile \
           --push .
