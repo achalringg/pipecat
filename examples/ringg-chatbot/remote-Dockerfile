@@ -5,18 +5,19 @@ FROM python:3.12-bookworm as base
 
 # Install system dependencies with apt cache mounts (performance optimization)
 RUN --mount=type=cache,target=/var/cache/apt \
-    --mount=type=cache,target=/var/lib/apt/lists \
-    apt-get update && apt-get install -y \
-    git \
-    git-lfs \
-    ffmpeg \
-    cmake \
-    build-essential \
-    wget \
-    curl \
-    ca-certificates \
-    && git lfs install \
-    && rm -rf /var/lib/apt/lists/*
+    set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
+      git \
+      git-lfs \
+      ffmpeg \
+      cmake \
+      build-essential \
+      wget \
+      curl \
+      ca-certificates; \
+    git lfs install; \
+    rm -rf /var/lib/apt/lists/*
 
 # ==========================================
 # Stage 2: Build pyrnnoise (cached compilation)
@@ -66,12 +67,12 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # ==========================================
 FROM python:3.12-slim-bookworm as runtime
 
-# Install minimal runtime dependencies with apt cache mounts
-RUN --mount=type=cache,target=/var/cache/apt \
-    --mount=type=cache,target=/var/lib/apt/lists \
-    apt-get update && apt-get install -y \
-    ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
+# Install minimal runtime dependencies (do NOT cache /var/lib/apt/lists)
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
+      ffmpeg; \
+    rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
