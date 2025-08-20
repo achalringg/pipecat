@@ -3,7 +3,7 @@ name: Smart Auto-Release on PR Merge
 on:
   pull_request:
     types: [closed]
-    branches: [dv-stage]
+    branches: [dv-stage-ignore]
 
 env:
   PACKAGE_NAME: "dv-pipecat-ai"
