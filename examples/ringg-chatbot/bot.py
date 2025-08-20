@@ -260,20 +260,16 @@ async def run_bot(
         if noise_filter_config.get("filter_noise", False):
             noise_filter_method = noise_filter_config.get("method", "pyrnn_model")
             if noise_filter_method == "pyrnn_filter":
-                logger.info(
-                    "Using pyrnn_model for filtering of noise"
-                )
+                bot_logger.info("Using pyrnn_model for filtering of noise")
                 noise_filter_obj = PyRnnNoiseLocalFilter()
             else:
-                logger.info(
+                bot_logger.info(
                     "No other noise filter method supported other than pyrnn_model defaulting to that"
                 )
                 noise_filder_method = "pyrnn_model"
                 noise_filter_obj = PyRnnNoiseLocalFilter()
         else:
-            logger.info(
-                    "No noise filtering required"
-                )
+            bot_logger.info("No noise filtering required")
             noise_filter_obj = None
 
         if call_config.get("background_audio_config"):
