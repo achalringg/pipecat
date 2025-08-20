@@ -13,6 +13,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 
 import aiohttp
+from botocore import serialize
 import redis.asyncio as redis  # Added for Redis client type hinting
 
 # Third-Party Imports
@@ -86,6 +87,7 @@ from pipecat.transports.network.fastapi_websocket import (
     FastAPIWebsocketParams,
     FastAPIWebsocketTransport,
 )
+from pipecat.audio.filters.pyrnn_local_filter import PyRnnNoiseLocalFilter
 
 # Initialize Environment Variables
 load_dotenv(override=True)
@@ -253,6 +255,27 @@ async def run_bot(
         vad_input = call_config.get("vad_input")
         vocab = call_config.get("vocab", [])  # Get vocab list, default to empty if not present
         use_tts_cache = call_config.get("use_tts_cache", use_tts_cache)  # Get TTS cache flag
+
+        noise_filter_config = call_config.get("noise_filter_config", {"filter_noise": False})
+        if noise_filter_config.get("filter_noise", False):
+            noise_filter_method = noise_filter_config.get("method", "pyrnn_model")
+            if noise_filter_method == "pyrnn_filter":
+                logger.info(
+                    "Using pyrnn_model for filtering of noise"
+                )
+                noise_filter_obj = PyRnnNoiseLocalFilter()
+            else:
+                logger.info(
+                    "No other noise filter method supported other than pyrnn_model defaulting to that"
+                )
+                noise_filder_method = "pyrnn_model"
+                noise_filter_obj = PyRnnNoiseLocalFilter()
+        else:
+            logger.info(
+                    "No noise filtering required"
+                )
+            noise_filter_obj = None
+
         if call_config.get("background_audio_config"):
             background_audio_config = call_config.get("background_audio_config")
             background_mixer = background_audio_manager.create_mixer_from_audio_config(
@@ -328,6 +351,7 @@ async def run_bot(
     else:
         bot_logger.debug("Smart turn detection disabled")
 
+    serializer = get_telephony_serialiser(telephony_provider, stream_id, call_id)
     transport = FastAPIWebsocketTransport(
         websocket=websocket_client,
         params=FastAPIWebsocketParams(
@@ -337,10 +361,10 @@ async def run_bot(
             vad_analyzer=vad_analyzer,
             turn_analyzer=turn_analyzer,
             audio_in_passthrough=True,
-            serializer=get_telephony_serialiser(telephony_provider, stream_id, call_id),
+            serializer=serializer,
             audio_out_mixer=background_mixer,
             # audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
-            # audio_in_filter=NoisereduceFilter(),
+            audio_in_filter=noise_filter_obj,
         ),
     )
 
