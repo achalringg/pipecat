@@ -1,0 +1,28 @@
+{{- if .Values.keda.enabled }}
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "dv-pipecat.fullname" . }}-http-scaler
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "dv-pipecat.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scaler
+spec:
+  scaleTargetRef:
+    name: {{ include "dv-pipecat.fullname" . }}
+  
+  pollingInterval: {{ .Values.keda.pollingInterval | default 30 }}
+  minReplicaCount: {{ .Values.keda.minReplicaCount | default 10 }}
+  maxReplicaCount: {{ .Values.keda.maxReplicaCount | default 1000 }}
+  cooldownPeriod: {{ .Values.keda.cooldownPeriod | default 900 }}
+  
+  triggers:
+  - type: http
+    metadata:
+      # Use the secret injected by GitHub Actions
+      endpoint: "{{ .Values.CALLING_AGENT_BACKEND_URL }}/admin/scheduled-calls"
+      jsonPath: {{ .Values.keda.jsonPath | default "scheduled_calls" | quote }}
+      targetValue: {{ .Values.keda.targetValue | default "5" | quote }}
+      method: {{ .Values.keda.httpMethod | default "GET" | quote }}
+      X-ADMIN-API-KEY: {{ .Values.ADMIN_API_KEY }}
+{{- end }}

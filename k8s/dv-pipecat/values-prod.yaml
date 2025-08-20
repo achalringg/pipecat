@@ -63,3 +63,13 @@ terminationGracePeriodSeconds: 270 # 4.5 minutes
 #     value: "production"
 
 # Secrets are handled by GitHub Actions, not set here.
+
+# KEDA Configuration for production
+keda:
+  enabled: true
+  jsonPath: "scheduled_calls"
+  targetValue: "5"
+  minReplicaCount: 10
+  maxReplicaCount: 1000
+  pollingInterval: 30
+  cooldownPeriod: 900

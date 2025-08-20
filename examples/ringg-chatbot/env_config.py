@@ -70,6 +70,7 @@ if os.path.isdir(SECRETS_DIR):
         "LIVEKIT_API_KEY",
         "LIVEKIT_API_SECRET",
         "CALLING_BACKEND_API_KEY",
+        "ADMIN_API_KEY",
         "X_API_KEY",
         "WEAVIATE_HOST",
         "TWILIO_ACCOUNT_SID",
@@ -164,6 +165,7 @@ class Config(BaseSettings):
     LIVEKIT_API_KEY: str = "livekit_api_key"
     LIVEKIT_API_SECRET: str = "livekit_api_secret"
     CALLING_BACKEND_API_KEY: str = "calling_backend_api_key"
+    ADMIN_API_KEY: str = "admin_api_key"
     X_API_KEY: str = "x_api_key"
     WEAVIATE_HOST: str = "weaviate_host"
     TWILIO_ACCOUNT_SID: str = "twilio_account_sid"

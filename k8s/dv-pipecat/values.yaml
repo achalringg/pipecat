@@ -100,5 +100,24 @@ env:
 
 # Load environment variables from secrets
 envFrom:
-- secretRef:
-    name: '{{ include "dv-pipecat.fullname" . }}-app-secrets'
+  - secretRef:
+      name: '{{ include "dv-pipecat.fullname" . }}-app-secrets'
+
+# KEDA Configuration for HTTP-based scaling
+keda:
+  enabled: false
+  # JSON path to extract the scheduled calls value
+  jsonPath: "scheduled_calls"
+  # Target value for scaling (calls per pod)
+  targetValue: "5"
+  # HTTP method for API calls
+  httpMethod: "GET"
+  # Custom HTTP headers (optional)
+  httpHeaders: {}
+  # Scaling configuration
+  minReplicaCount: 10
+  maxReplicaCount: 1000
+  # How often to poll the API (seconds)
+  pollingInterval: 30
+  # Cooldown period before scaling down (seconds)
+  cooldownPeriod: 900

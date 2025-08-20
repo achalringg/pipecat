@@ -44,6 +44,7 @@ from utils.tts import (
     put_file_on_redis,
 )
 from utils.twilio_async_client import AsyncTwilioAPIError, cleanup_twilio_client, create_twilio_call
+from env_config import api_config
 
 # IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
 from pipecat.utils import logger_config
@@ -1676,6 +1677,64 @@ async def get_tts_file_api(text: str = Query(...)):
     except Exception as e:
         logger.error(f"Error retrieving TTS file from Redis: {e}")
         raise HTTPException(status_code=500, detail="Failed to retrieve TTS file from Redis.")
+
+
+@router.get("/status")
+async def get_pod_status():
+    """Get current pipecat deployment pod status and update calling agent backend."""
+
+    import subprocess
+    import json
+
+    # Get deployment status using kubectl
+    result = subprocess.run(
+        ["kubectl", "get", "deployment", "dv-pipecat", "-o", "json"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+    if result.returncode != 0:
+        logger.error(f"Failed to get deployment status: {result.stderr}")
+        raise HTTPException(status_code=500, detail="Failed to get deployment status")
+
+    deployment_data = json.loads(result.stdout)
+    ready_replicas = deployment_data.get("status", {}).get("readyReplicas", 0) or 0
+
+    # Calculate concurrency (assuming 5 calls per pod)
+    capacity_per_pod = 5
+    current_concurrency = ready_replicas * capacity_per_pod
+
+    # Send concurrency update to calling agent backend
+    try:
+        calling_agent_url = api_config.CALLING_BACKEND_URL
+        update_url = f"{calling_agent_url}/admin/update-global-concurrency"
+        update_payload = {"current_concurrency": current_concurrency}
+
+        # Send POST request to calling agent backend with authentication
+        headers = {"X-ADMIN-API-KEY": api_config.ADMIN_API_KEY}
+
+        async with create_http_client_session() as session:
+            async with session.post(update_url, json=update_payload, headers=headers) as response:
+                if response.status == 200:
+                    response_json = await response.json()
+                    logger.info(f"Successfully updated calling agent backend: {response_json}")
+                else:
+                    response_text = await response.text()
+                    logger.error(f"Failed to update calling agent backend: {response_text}")
+    except Exception as e:
+        logger.error(f"Error updating calling agent backend: {e}")
+        # Don't fail the endpoint if backend update fails
+
+    return {
+        "ready_pods": ready_replicas,
+        "current_concurrency": current_concurrency,
+        "capacity_per_pod": capacity_per_pod,
+        "deployment": "dv-pipecat",
+        "namespace": "default",
+        "timestamp": int(time.time()),
+        "backend_updated": True,
+    }
 
 
 @router.get("/healthcheck")
