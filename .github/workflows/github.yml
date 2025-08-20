@@ -113,16 +113,47 @@ jobs:
       run: |
         gcloud config set project $PROJECT_ID
         gcloud auth configure-docker $REGION-docker.pkg.dev --quiet
+    
+    - name: Set up QEMU for cross-platform builds
+      uses: docker/setup-qemu-action@v3
+    
+    - name: Set up Docker Buildx with cache support
+      uses: docker/setup-buildx-action@v3
+      with:
+        version: latest
+        driver-opts: |
+          network=host
+          image=moby/buildkit:latest
 
-    - name: Build multi-arch Docker image (amd64 + arm64)
+    - name: Build multi-arch Docker image with advanced caching
       run: |
         cd examples/ringg-chatbot
-        docker buildx create --use || true
+        
+        # Set platform and cache references
+        PLATFORM="linux/${{ (github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main') && 'arm64' || 'amd64' }}"
+        PLATFORM_CACHE_SUFFIX=$(echo $PLATFORM | tr '/' '-')
+        CACHE_REF="$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:cache-$PLATFORM_CACHE_SUFFIX"
+        
+        echo "🚀 Building Docker image with comprehensive caching strategy..."
+        echo "Platform: $PLATFORM"
+        echo "Cache Ref: $CACHE_REF"
+        echo "Image: $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA"
+        
+        # Build with platform-aware caching (prevents cache churn between architectures)
         docker buildx build \
-          --platform linux/${{ (github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main') && 'arm64' || 'amd64' }} \
-          -t $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA \
-          -f remote-Dockerfile \
-          --push .
+          --platform $PLATFORM \
+          --tag $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA \
+          --tag $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:latest \
+          --file remote-Dockerfile \
+          --push \
+          --cache-from type=gha \
+          --cache-from type=registry,ref=$CACHE_REF \
+          --cache-from type=registry,ref=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:latest \
+          --cache-to type=gha,mode=max \
+          --cache-to type=registry,ref=$CACHE_REF,mode=max \
+          --cache-to type=inline \
+          --progress=plain \
+          .
 
     # - name: Build Docker image
     #   run: |

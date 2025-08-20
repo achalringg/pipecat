@@ -1,8 +1,12 @@
-# Use the official Python image
-FROM python:3.12-bookworm
+# ==========================================
+# Stage 1: Base image with system dependencies
+# ==========================================
+FROM python:3.12-bookworm as base
 
-# Set the working directory
-RUN apt-get update && apt-get install -y \
+# Install system dependencies with apt cache mounts (performance optimization)
+RUN --mount=type=cache,target=/var/cache/apt \
+    --mount=type=cache,target=/var/lib/apt/lists \
+    apt-get update && apt-get install -y \
     git \
     git-lfs \
     ffmpeg \
@@ -14,33 +18,76 @@ RUN apt-get update && apt-get install -y \
     && git lfs install \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /app
+# ==========================================
+# Stage 2: Build pyrnnoise (cached compilation)
+# ==========================================
+FROM base as pyrnnoise-builder
 
-# Copy and install the local package with extras
-# COPY dist /app/dist
-# RUN pip install --no-cache-dir "$(find /app/dist -name 'pipecat_ai-*.whl' -type f -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2)[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,elevenlabs,noisereduce]"
+# Pin pyrnnoise to specific commit for reproducible builds
+ARG PYRNNOISE_COMMIT=d67c309c98a3c8bc7f11bb92a0fcf08fb2005c3d
 
-# install ffmpeg for audio
-# RUN apt-get update && apt-get install -y ffmpeg
-# Copy the requirements file and install dependencies
-#COPY examples/ringg-chatbot/requirements.txt /app/
-# RUN pip install --no-cache-dir -r /app/remote-requirements.txt
+# Install build dependencies with cache
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install numpy cython build
 
-COPY . /app/
-RUN pip install --no-cache-dir -r /app/remote-requirements.txt
-
-# Copy application files
-RUN pip install numpy cython && \
+# Clone and build pyrnnoise with cache mounts and commit pinning
+RUN --mount=type=cache,target=/tmp/git-cache \
+    --mount=type=cache,target=/tmp/build-cache \
     cd /tmp && \
     git clone --recursive https://github.com/pengzhendong/pyrnnoise.git pyrnnoise && \
     cd pyrnnoise && \
+    git checkout $PYRNNOISE_COMMIT && \
     git submodule update --init --recursive && \
-    cmake -B pyrnnoise/build -DCMAKE_BUILD_TYPE=Release && \
-    cmake --build pyrnnoise/build --target install && \
-    pip install . && \
-    cd / && rm -rf /tmp/pyrnnoise
-# COPY examples/ringg-chatbot/ /app/
+    cmake -B build -DCMAKE_BUILD_TYPE=Release && \
+    cmake --build build --target install
 
+# Build proper Python wheel (much more reliable than site-packages copying)
+RUN cd /tmp/pyrnnoise && \
+    python -m build -w -o /tmp/dist
+
+# ==========================================
+# Stage 3: Application dependencies
+# ==========================================
+FROM base as app-deps
+
+WORKDIR /app
+
+# Copy requirements first (for layer caching)
+COPY remote-requirements.txt /app/
+
+# Install Python dependencies with cache
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python -m venv /opt/app-venv && \
+    /opt/app-venv/bin/pip install --upgrade pip && \
+    /opt/app-venv/bin/pip install -r remote-requirements.txt
+
+# ==========================================
+# Stage 4: Final runtime image
+# ==========================================
+FROM python:3.12-slim-bookworm as runtime
+
+# Install minimal runtime dependencies with apt cache mounts
+RUN --mount=type=cache,target=/var/cache/apt \
+    --mount=type=cache,target=/var/lib/apt/lists \
+    apt-get update && apt-get install -y \
+    ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Copy app virtual environment and pyrnnoise wheel
+COPY --from=app-deps /opt/app-venv /opt/app-venv
+COPY --from=pyrnnoise-builder /tmp/dist/*.whl /tmp/
+
+# Install pyrnnoise wheel properly (much cleaner than site-packages hack)
+RUN /opt/app-venv/bin/pip install /tmp/*.whl && rm -f /tmp/*.whl
+
+# Copy application code
+COPY . /app/
+
+# Set PATH to use the virtual environment
+ENV PATH="/opt/app-venv/bin:$PATH"
+ENV VIRTUAL_ENV="/opt/app-venv"
 
 # Expose the necessary port
 EXPOSE 8765
