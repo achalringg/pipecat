@@ -236,31 +236,93 @@ def apply_arabic_dialect(text: str, dialect: str) -> str:
     return text
 
 
+# --- Najdi optimization: precompiled maps & regex (reduces passes + avoids per-call compiles) ---
+_NAJDI_TENS_MAP = {
+    "عشرون": "عشرين",
+    "ثلاثون": "ثلاثين",
+    "أربعون": "أربعين",
+    "خمسون": "خمسين",
+    "ستون": "ستين",
+    "سبعون": "سبعين",
+    "ثمانون": "ثمانين",
+    "تسعون": "تسعين",
+}
+_RE_NAJDI_TENS = re.compile(
+    r"(?<!\w)(?:" + "|".join(map(re.escape, _NAJDI_TENS_MAP.keys())) + r")(?!\w)"
+)
+
+_NAJDI_DUAL_NOUNS_MAP = {
+    "ريالان": "ريالين",
+    "درهمان": "درهمين",
+    "جنيهان": "جنيهين",
+    "ديناران": "دينارين",
+    "هللتان": "هللتين",
+    "قرشان": "قرشين",
+    "فلسان": "فلسين",
+}
+_RE_NAJDI_DUAL_NOUNS = re.compile(
+    r"(?<!\w)(?:" + "|".join(map(re.escape, _NAJDI_DUAL_NOUNS_MAP.keys())) + r")(?!\w)"
+)
+
+# Base numerals (standalone) → colloquial forms (ثمانيه، سته، …)
+_NAJDI_BASE_NUM_MAP = {
+    "اثنان": "اثنين",
+    "إثنان": "اثنين",
+    "اثنتان": "اثنتين",
+    "واحدة": "واحد",
+    "ثلاثة": "ثلاثه",
+    "أربعة": "أربعه",
+    "خمسة": "خمسه",
+    "ستة": "سته",
+    "سبعة": "سبعه",
+    "ثمانية": "ثمانيه",
+    "تسعة": "تسعه",
+    "عشرة": "عشره",
+}
+_RE_NAJDI_BASE_NUM = re.compile(
+    r"(?<!\w)(?:" + "|".join(map(re.escape, _NAJDI_BASE_NUM_MAP.keys())) + r")(?!\w)"
+)
+
+# "اثنا → اثني" normalization (hamza/no-hamza)
+_RE_NAJDI_ETHNA = re.compile(r"(?<!\w)[إا]?ثنا(?=\s)")
+# 12-forms: masculine and feminine
+_RE_NAJDI_TWELVE_MASC = re.compile(r"(?<!\w)(?:اثنا|اثني)\s+عشر(?!\w)")
+_RE_NAJDI_TWELVE_FEM = re.compile(r"(?<!\w)اثنت[اي]\s+عشرة(?!\w)")
+
+# Root forms before a following Arabic word (counting context): ثلاثه كتب → ثلاث كتب
+_NAJDI_BEFORE_NOUN_MAP = {
+    "ثلاثه": "ثلاث",
+    "أربعه": "أربع",
+    "خمسه": "خمس",
+    "سته": "ست",
+    "سبعه": "سبع",
+    "ثمانيه": "ثمان",
+    "تسعه": "تسع",
+    "عشره": "عشر",
+}
+_RE_NAJDI_BEFORE_NOUN = re.compile(
+    r"(?<!\w)(ثلاثه|أربعه|خمسه|سته|سبعه|ثمانيه|تسعه|عشره)\s+(?=[\u0600-\u06FF])"
+)
+
+
+def _sub_from_map(match: re.Match, mapping: dict) -> str:
+    return mapping[match.group(0)]
+
+
 def _najdiize_ar(text: str) -> str:
     """Convert MSA number text to Najdi pronunciation."""
-    # Tens → -ين
-    text = (
-        text.replace("عشرون", "عشرين")
-        .replace("ثلاثون", "ثلاثين")
-        .replace("أربعون", "أربعين")
-        .replace("خمسون", "خمسين")
-        .replace("ستون", "ستين")
-        .replace("سبعون", "سبعين")
-        .replace("ثمانون", "ثمانين")
-        .replace("تسعون", "تسعين")
-    )
-    # Duals → -ين
-    text = (
-        text.replace("ريالان", "ريالين")
-        .replace("درهمان", "درهمين")
-        .replace("جنيهان", "جنيهين")
-        .replace("ديناران", "دينارين")
-        .replace("هللتان", "هللتين")
-        .replace("قرشان", "قرشين")
-        .replace("فلسان", "فلسين")
-    )
+    # Tens & dual nouns: single-pass substitutions with precompiled patterns
+    text = _RE_NAJDI_TENS.sub(lambda m: _NAJDI_TENS_MAP[m.group(0)], text)
+    text = _RE_NAJDI_DUAL_NOUNS.sub(lambda m: _NAJDI_DUAL_NOUNS_MAP[m.group(0)], text)
+
+    # Scale-word duals → -ين (num2words uses nominative -ان)
+    # Using hamza-less Najdi spelling for ألف → الف
+    text = re.sub(r"(?<!\w)(?:ألف|الف)ان(?!\w)", "الفين", text)
+    text = re.sub(r"(?<!\w)(مليون|مليار|تريليون)ان(?!\w)", r"\1ين", text)
+
     # Optional colloquial hundreds
     text = text.replace("مائة", "مية").replace("مئتان", "ميتين")
+
     # Remove bookish tanwīn
     text = (
         text.replace("ريالاً", "ريال")
@@ -269,6 +331,18 @@ def _najdiize_ar(text: str) -> str:
         .replace("جنيهاً", "جنيه")
         .replace("اً", "")
     )
+    # Colloquialize base numerals (single pass)
+    text = _RE_NAJDI_BASE_NUM.sub(lambda m: _NAJDI_BASE_NUM_MAP[m.group(0)], text)
+
+    # Normalize اثنا → اثني (hamza/no-hamza) and compact "12" variants
+    text = _RE_NAJDI_ETHNA.sub("اثني", text)
+    text = _RE_NAJDI_TWELVE_MASC.sub("اثناعشر", text)
+    text = _RE_NAJDI_TWELVE_FEM.sub("اثناعشره", text)
+
+    # Use clipped roots before a following Arabic word (counting context)
+    # ثلاثه كتب → ثلاث كتب ، ثمانيه ريال → ثمان ريال
+    text = _RE_NAJDI_BEFORE_NOUN.sub(lambda m: _NAJDI_BEFORE_NOUN_MAP[m.group(1)] + " ", text)
+
     return " ".join(text.split())
 
 
@@ -939,27 +1013,35 @@ async def get_tts_file_from_redis(redis_client: redis.Redis, text: str, output_d
 
 # # Test direct my_num2words calls
 # print("\n=== Direct my_num2words Tests ===")
-# print("String '250.34':", format_tts_text("250.34", "ar", dialect="najdi"))
+# print("String '8 Najdi':", format_tts_text("8", "ar-SA", dialect="najdi"))
+# print("String '8 Non Najdi':", format_tts_text("8", "ar-SA"))
+# print("String '10.00 Najdi':", format_tts_text("10.00", "ar-SA", dialect="najdi"))
+# print(
+#     "String:",
+#     format_tts_text(" ريال 20.01 تدفع", "ar-SA", dialect="najdi"),
+# )
+
 # print("String '250.40':", format_tts_text("250.40", "ar", dialect="najdi"))
 # print("String '250.00':", format_tts_text("250.00", "ar", dialect="najdi"))
 # print(
 #     format_tts_text(
-#         "31-07-2025",
+#         "2026",
 #         "ar-SA",
 #         dialect="najdi",
 #     )
 # )
 # print(
 #     format_tts_text(
-#         "31-07-2025",
+#         "250.05",
 #         "ar-SA",
+#         dialect="najdi",
 #     )
 # )
-# print(format_tts_text("0,5,0,0,0", "en"))
-# print(format_tts_text("Rs. 2026.05 Rs. 2026.50", "en"))
+# # print(format_tts_text("0,5,0,0,0", "en"))
+# # print(format_tts_text("Rs. 2026.05 Rs. 2026.50", "en"))
 # print(
 #     format_tts_text(
-#         "ريال 250.05 ريال",
+#         "ريال 250.05 ريال تدفع",
 #         "ar-SA",
 #         dialect="najdi",
 #     )

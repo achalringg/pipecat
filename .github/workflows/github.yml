@@ -1,25 +1,31 @@
 name: Build and Deploy to Kubernetes
 
 on:
+  # Sequential trigger: Run after auto-release completes for dv-stage
+  workflow_run:
+    workflows: ["Smart Auto-Release on PR Merge"]
+    types: [completed]
+    branches: [dv-stage]
+  # Direct trigger for production (no auto-release needed)
   push:
     branches:
-      - dv-stage # Trigger only on pushes to this specific branch.
       - dv-main
 
 env:
   PROJECT_ID: desivocalprod01
   REGION: asia-south1
-  REPOSITORY: ${{ github.ref == 'refs/heads/dv-main' && 'ringg-registry-prod' || 'ringg-registry-stage' }}
+  REPOSITORY: ${{ (github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main') && 'ringg-registry-prod' || 'ringg-registry-stage' }}
   IMAGE_NAME: dv-pipecat
   # Determine cluster and secrets based on the target branch (dv-main for prod, others for stage)
-  CLUSTER: ${{ github.ref == 'refs/heads/dv-main' && 'desivocal-prod-us-e1-cluster' || 'desivocal-staging-cluster' }}
-  CLUSTER_ZONE: ${{ github.ref == 'refs/heads/dv-main' && 'us-east1' || 'asia-south1-a' }}
-  GITHUB_SHA: ${{ github.sha }}
+  TARGET_BRANCH: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+  CLUSTER: ${{ (github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main') && 'desivocal-prod-us-e1-cluster' || 'desivocal-staging-cluster' }}
+  CLUSTER_ZONE: ${{ (github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main') && 'us-east1' || 'asia-south1-a' }}
+  GITHUB_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
   # Assuming secrets are named like PROD_SECRETS_JSON / STAGE_SECRETS_JSON etc.
   # SECRETS_JSON should contain a JSON object like {"VAR1": "value1", "VAR2": "value2"}
-  SECRETS_JSON: ${{ github.ref == 'refs/heads/dv-main' && secrets.PROD_SECRETS_JSON || secrets.STAGE_SECRETS_JSON }}
+  SECRETS_JSON: ${{ (github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main') && secrets.PROD_SECRETS_JSON || secrets.STAGE_SECRETS_JSON }}
   # CREDS_JSON should contain the raw content of the creds.json file
-  CREDS_JSON: ${{ github.ref == 'refs/heads/dv-main' && secrets.PROD_CREDS_JSON || secrets.STAGE_CREDS_JSON }}
+  CREDS_JSON: ${{ (github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main') && secrets.PROD_CREDS_JSON || secrets.STAGE_CREDS_JSON }}
   # Helm release name
   HELM_RELEASE_NAME: dv-pipecat
 
@@ -31,41 +37,12 @@ jobs:
       id-token: write # Required for Workload Identity Federation
 
     steps:
-    - name: Wait for auto-release to complete
-      if: github.ref == 'refs/heads/dv-stage'
-      run: |
-        echo "⏳ Waiting for auto-release workflow to complete..."
-        
-        # Wait up to 10 minutes for the auto-release workflow
-        MAX_WAIT_TIME=600  # 10 minutes in seconds
-        WAIT_INTERVAL=30   # Check every 30 seconds
-        ELAPSED_TIME=0
-        
-        while [ $ELAPSED_TIME -lt $MAX_WAIT_TIME ]; do
-          # Check if any workflow runs are still in progress for this commit
-          RUNNING_WORKFLOWS=$(gh api /repos/${{ github.repository }}/actions/runs \
-            --jq '.workflow_runs[] | select(.head_sha == "${{ github.sha }}" and .name == "Smart Auto-Release on PR Merge" and .status == "in_progress") | .id' | wc -l)
-          
-          if [ "$RUNNING_WORKFLOWS" -eq 0 ]; then
-            echo "✅ Auto-release workflow completed for commit ${{ github.sha }}"
-            break
-          fi
-          
-          echo "🔄 Auto-release still running, waiting ${WAIT_INTERVAL}s... (${ELAPSED_TIME}s elapsed)"
-          sleep $WAIT_INTERVAL
-          ELAPSED_TIME=$((ELAPSED_TIME + WAIT_INTERVAL))
-        done
-        
-        if [ $ELAPSED_TIME -ge $MAX_WAIT_TIME ]; then
-          echo "⚠️  Timeout waiting for auto-release workflow, proceeding anyway..."
-        fi
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-    - name: Checkout code (fresh after auto-release)
+    - name: Checkout code
       uses: actions/checkout@v4
       with:
-        ref: dv-stage
+        # For workflow_run trigger, checkout the branch that triggered the auto-release
+        # For direct push (dv-main), use the pushed branch
+        ref: ${{ github.event.workflow_run.head_branch || github.ref_name }}
         fetch-depth: 1
 
     - name: Set up Python
@@ -85,6 +62,14 @@ jobs:
         # Get version from remote-requirements.txt
         PIPECAT_VERSION=$(grep "dv-pipecat-ai" examples/ringg-chatbot/remote-requirements.txt | sed -n 's/.*==\([^]]*\).*/\1/p')
         echo "📦 Required pipecat version: $PIPECAT_VERSION"
+        
+        # Show git commit info for debugging
+        echo "📋 Git status for version tracking:"
+        echo "   Current commit: $(git rev-parse HEAD)"
+        echo "   Current branch: $(git branch --show-current)"
+        echo "   Last commit message: $(git log -1 --pretty=format:'%s')"
+        echo "   Trigger: ${{ github.event_name }}"
+        echo "   Target branch: ${{ github.event.workflow_run.head_branch || github.ref_name }}"
         
         # Verify package is available on PyPI with retry logic
         MAX_ATTEMPTS=30
@@ -134,7 +119,7 @@ jobs:
         cd examples/ringg-chatbot
         docker buildx create --use || true
         docker buildx build \
-          --platform linux/${{ github.ref == 'refs/heads/dv-main' && 'arm64' || 'amd64' }} \
+          --platform linux/${{ (github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main') && 'arm64' || 'amd64' }} \
           -t $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA \
           -f remote-Dockerfile \
           --push .
@@ -205,7 +190,7 @@ jobs:
     # ---------- DEPLOY ----------
     # 1) Deploy stage
     - name: Deploy stage service
-      if: github.ref == 'refs/heads/dv-stage'
+      if: github.event.workflow_run.head_branch == 'dv-stage' || github.ref_name == 'dv-stage'
       run: |
         helm upgrade --install $HELM_RELEASE_NAME ./k8s/dv-pipecat \
           -f ./k8s/dv-pipecat/values-stage.yaml \
@@ -215,7 +200,7 @@ jobs:
 
     # 2) **ONLY** when branch is dv-main: deploy/update the CANARY release
     - name: Deploy canary service
-      if: github.ref == 'refs/heads/dv-main'
+      if: github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main'
       run: |
         echo "🚀 Deploying canary service..."
         helm upgrade --install ${HELM_RELEASE_NAME}-canary ./k8s/dv-pipecat \

@@ -34,10 +34,10 @@ resources:
   # Adjust based on production load testing/monitoring
   limits:
     cpu: 1 # 1 vCPU
-    memory: 3Gi # Slightly higher memory limit for prod
+    memory: 4Gi # Slightly higher memory limit for prod
   requests:
     cpu: 1 # 0.5 vCPU
-    memory: 2.5Gi
+    memory: 3.5Gi
 
 autoscaling:
   enabled: false # Enable HPA for production
