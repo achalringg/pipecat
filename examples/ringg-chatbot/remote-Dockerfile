@@ -35,8 +35,6 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # Install CPU-only PyTorch first to prevent CUDA version installation
 RUN pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
 
-# Copy application files
-RUN pip install numpy cython && \
 # Clone and build pyrnnoise with cache mounts and commit pinning
 RUN --mount=type=cache,target=/tmp/git-cache \
     --mount=type=cache,target=/tmp/build-cache \
