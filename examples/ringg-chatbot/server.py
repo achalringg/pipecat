@@ -9,6 +9,7 @@ import urllib.parse
 from contextlib import asynccontextmanager
 from typing import Optional
 from urllib.parse import parse_qs
+import subprocess
 
 import aioboto3
 import aiohttp
@@ -1683,27 +1684,39 @@ async def get_tts_file_api(text: str = Query(...)):
 async def get_pod_status():
     """Get current pipecat deployment pod status and update calling agent backend."""
 
-    import subprocess
-    import json
-
-    # Get deployment status using kubectl
-    result = subprocess.run(
-        ["kubectl", "get", "deployment", "dv-pipecat", "-o", "json"],
+    # Get actual pod status for this deployment
+    pod_result = subprocess.run(
+        ["kubectl", "get", "pods", "-l", "app.kubernetes.io/name=dv-pipecat", "-o", "json"],
         capture_output=True,
         text=True,
         timeout=10,
     )
 
-    if result.returncode != 0:
-        logger.error(f"Failed to get deployment status: {result.stderr}")
-        raise HTTPException(status_code=500, detail="Failed to get deployment status")
+    if pod_result.returncode != 0:
+        logger.error(f"Failed to get pod status: {pod_result.stderr}")
+        raise HTTPException(status_code=500, detail="Failed to get pod status")
 
-    deployment_data = json.loads(result.stdout)
-    ready_replicas = deployment_data.get("status", {}).get("readyReplicas", 0) or 0
+    pod_data = json.loads(pod_result.stdout)
 
-    # Calculate concurrency (assuming 5 calls per pod)
+    # Count running and ready pods
+    active_pods = 0
+    for pod in pod_data.get("items", []):
+        pod_status = pod.get("status", {})
+        phase = pod_status.get("phase")
+        ready = pod_status.get("conditions", [])
+
+        # Check if pod is Running and Ready
+        is_running = phase == "Running"
+        is_ready = any(
+            condition.get("type") == "Ready" and condition.get("status") == "True"
+            for condition in ready
+        )
+
+        if is_running and is_ready:
+            active_pods += 1
+
     capacity_per_pod = 5
-    current_concurrency = ready_replicas * capacity_per_pod
+    current_concurrency = active_pods * capacity_per_pod
 
     # Send concurrency update to calling agent backend
     try:
@@ -1727,13 +1740,7 @@ async def get_pod_status():
         # Don't fail the endpoint if backend update fails
 
     return {
-        "ready_pods": ready_replicas,
         "current_concurrency": current_concurrency,
-        "capacity_per_pod": capacity_per_pod,
-        "deployment": "dv-pipecat",
-        "namespace": "default",
-        "timestamp": int(time.time()),
-        "backend_updated": True,
     }
 
 
