@@ -1,32 +1,31 @@
 name: Build and Deploy to Kubernetes
 
 on:
-  # Single, unified trigger: merge commits and direct pushes
+  # Sequential trigger: Run after auto-release completes for dv-stage
+  workflow_run:
+    workflows: ["Smart Auto-Release on PR Merge"]
+    types: [completed]
+    branches: [dv-stage]
+  # Direct trigger for production (no auto-release needed)
   push:
     branches:
       - dv-main
-      - dv-stage
-
-concurrency:
-  # Deduplicate per branch; later pushes cancel earlier in-flight runs
-  group: deploy-${{ github.ref }}
-  cancel-in-progress: true
 
 env:
   PROJECT_ID: desivocalprod01
   REGION: asia-south1
-  REPOSITORY: ${{ github.ref_name == 'dv-main' && 'ringg-registry-prod' || 'ringg-registry-stage' }}
+  REPOSITORY: ${{ (github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main') && 'ringg-registry-prod' || 'ringg-registry-stage' }}
   IMAGE_NAME: dv-pipecat
-  # Determine cluster and secrets by target branch
-  TARGET_BRANCH: ${{ github.ref_name }}
-  CLUSTER: ${{ github.ref_name == 'dv-main' && 'desivocal-prod-us-e1-cluster' || 'desivocal-staging-cluster' }}
-  CLUSTER_ZONE: ${{ github.ref_name == 'dv-main' && 'us-east1' || 'asia-south1-a' }}
-  GITHUB_SHA: ${{ github.sha }}
+  # Determine cluster and secrets based on the target branch (dv-main for prod, others for stage)
+  TARGET_BRANCH: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+  CLUSTER: ${{ (github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main') && 'desivocal-prod-us-e1-cluster' || 'desivocal-staging-cluster' }}
+  CLUSTER_ZONE: ${{ (github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main') && 'us-east1' || 'asia-south1-a' }}
+  GITHUB_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
   # Assuming secrets are named like PROD_SECRETS_JSON / STAGE_SECRETS_JSON etc.
   # SECRETS_JSON should contain a JSON object like {"VAR1": "value1", "VAR2": "value2"}
-  SECRETS_JSON: ${{ github.ref_name == 'dv-main' && secrets.PROD_SECRETS_JSON || secrets.STAGE_SECRETS_JSON }}
+  SECRETS_JSON: ${{ (github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main') && secrets.PROD_SECRETS_JSON || secrets.STAGE_SECRETS_JSON }}
   # CREDS_JSON should contain the raw content of the creds.json file
-  CREDS_JSON: ${{ github.ref_name == 'dv-main' && secrets.PROD_CREDS_JSON || secrets.STAGE_CREDS_JSON }}
+  CREDS_JSON: ${{ (github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main') && secrets.PROD_CREDS_JSON || secrets.STAGE_CREDS_JSON }}
   # Helm release name
   HELM_RELEASE_NAME: dv-pipecat
 
@@ -34,163 +33,34 @@ jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       id-token: write # Required for Workload Identity Federation
 
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
       with:
-        ref: ${{ github.ref_name }}
-        fetch-depth: 0
+        # For workflow_run trigger, checkout the branch that triggered the auto-release
+        # For direct push (dv-main), use the pushed branch
+        ref: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+        fetch-depth: 1
 
     - name: Set up Python
       uses: actions/setup-python@v4
       with:
         python-version: '3.10'
 
-    - name: Install Python dependencies (build+publish & checks)
+    - name: Install Python dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install build twine requests packaging
-
-    # ---------- SMART RELEASE (inline) ----------
-    - name: Detect src/pipecat changes
-      id: check_changes
-      run: |
-        BASE="${{ github.event.before }}"
-        HEAD="${{ github.sha }}"
-        echo "Base: $BASE"
-        echo "Head: $HEAD"
-        if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-          BASE=$(git rev-parse HEAD^ || echo "")
-          echo "Adjusted Base: $BASE"
-        fi
-        if [ -n "$BASE" ] && git diff --name-only "$BASE" "$HEAD" | grep -q '^src/pipecat'; then
-          echo "HAS_PIPECAT_CHANGES=true" >> $GITHUB_OUTPUT
-          echo "✅ Found changes in src/pipecat"
-        else
-          echo "HAS_PIPECAT_CHANGES=false" >> $GITHUB_OUTPUT
-          echo "ℹ️  No src/pipecat changes detected"
-        fi
-
-    # -- VERSION CHECKS (only when src/pipecat changed on dv-stage) --
-    - name: Get dv-pipecat-ai version from remote-requirements (BASE vs HEAD)
-      if: steps.check_changes.outputs.HAS_PIPECAT_CHANGES == 'true' && github.ref_name == 'dv-stage'
-      id: req_versions
-      run: |
-        set -euo pipefail
-        FILE="examples/ringg-chatbot/remote-requirements.txt"
-        BASE="${{ github.event.before }}"
-        HEAD="${{ github.sha }}"
-        if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-          BASE=$(git rev-parse HEAD^ || echo "")
-        fi
-
-        get_ver_from_blob () {
-          local rev="$1"
-          local file="$2"
-          git show "${rev}:${file}" 2>/dev/null | grep "dv-pipecat-ai" | sed -n 's/.*==\([^]]*\).*/\1/p' || true
-        }
-
-        BASE_VERSION=""
-        if [ -n "$BASE" ]; then
-          BASE_VERSION="$(get_ver_from_blob "$BASE" "$FILE")"
-        fi
-        HEAD_VERSION="$(get_ver_from_blob "$HEAD" "$FILE")"
-        # Fallback for HEAD when file was just added/changed in working tree
-        if [ -z "$HEAD_VERSION" ] && [ -f "$FILE" ]; then
-          HEAD_VERSION=$(grep "dv-pipecat-ai" "$FILE" | sed -n 's/.*==\([^]]*\).*/\1/p' || true)
-        fi
-
-        echo "BASE_VERSION=$BASE_VERSION"
-        echo "HEAD_VERSION=$HEAD_VERSION"
-        echo "BASE_VERSION=$BASE_VERSION" >> $GITHUB_OUTPUT
-        echo "HEAD_VERSION=$HEAD_VERSION" >> $GITHUB_OUTPUT
-        if [ -z "$HEAD_VERSION" ]; then
-          echo "⚠️ HEAD requirements version not found; treating as unchanged."
-        fi
-
-    - name: Decide release action (compare BASE vs HEAD requirement versions)
-      if: steps.check_changes.outputs.HAS_PIPECAT_CHANGES == 'true' && github.ref_name == 'dv-stage'
-      id: decision
-      run: |
-        BASE_REQ="${{ steps.req_versions.outputs.BASE_VERSION }}"
-        HEAD_REQ="${{ steps.req_versions.outputs.HEAD_VERSION }}"
-        echo "🤔 Decision Logic (remote-requirements.txt):"
-        echo "   BASE dv-pipecat-ai: $BASE_REQ"
-        echo "   HEAD dv-pipecat-ai: $HEAD_REQ"
-        if [ "${HEAD_REQ:-}" = "${BASE_REQ:-}" ]; then
-          echo "SHOULD_RELEASE=true" >> $GITHUB_OUTPUT
-          echo "REASON=Requirement version unchanged; auto-bump needed" >> $GITHUB_OUTPUT
-          echo "✅ Decision: AUTO-RELEASE"
-        else
-          echo "SHOULD_RELEASE=false" >> $GITHUB_OUTPUT
-          echo "REASON=Developer already updated requirement version" >> $GITHUB_OUTPUT
-          echo "⏭️ Decision: SKIP release"
-        fi
-
-    - name: Build package (only when we decided to release)
-      if: steps.decision.outputs.SHOULD_RELEASE == 'true'
-      run: |
-        echo "🔨 Building package with setuptools_scm auto-versioning..."
-        python -m build
-        ls -la dist/
-
-    - name: Extract built version
-      if: steps.decision.outputs.SHOULD_RELEASE == 'true'
-      id: extract_version
-      run: |
-        echo "📦 Extracting version from built artifacts..."
-        WHEEL_FILE=$(ls dist/*.whl | head -1)
-        BUILT_VERSION=$(echo "$WHEEL_FILE" | sed -E 's/.*-([0-9]+\.[0-9]+\.[0-9]+(\.dev[0-9]+)?)-.*/\1/')
-        echo "BUILT_VERSION=$BUILT_VERSION" >> $GITHUB_OUTPUT
-        echo "🔍 Built version: $BUILT_VERSION"
-
-    - name: Publish to PyPI
-      if: steps.decision.outputs.SHOULD_RELEASE == 'true'
-      uses: pypa/gh-action-pypi-publish@release/v1
-      with:
-        password: ${{ secrets.PYPI_API_TOKEN }}
-        print-hash: true
-        verbose: true
-
-    - name: Update remote-requirements.txt and push ([skip ci])
-      if: steps.decision.outputs.SHOULD_RELEASE == 'true'
-      run: |
-        BUILT_VERSION="${{ steps.extract_version.outputs.BUILT_VERSION }}"
-        FILE="examples/ringg-chatbot/remote-requirements.txt"
-        echo "📝 Updating $FILE to dv-pipecat-ai==$BUILT_VERSION"
-        CURRENT_DEPS=$(grep "dv-pipecat-ai" "$FILE" | sed -n 's/.*\[\([^]]*\)\].*/\1/p')
-        sed -i.bak "s/dv-pipecat-ai\[.*\]==.*/dv-pipecat-ai[$CURRENT_DEPS]==$BUILT_VERSION/" "$FILE"
-        echo "📋 New line:"
-        grep "dv-pipecat-ai" "$FILE" || true
-        git config --local user.email "action@github.com"
-        git config --local user.name "GitHub Action"
-        git add "$FILE"
-        git commit -m "🤖 Auto-bump dv-pipecat-ai to $BUILT_VERSION [skip ci]"
-        git push origin HEAD:${{ github.ref_name }}
-
-    - name: Set PIPECAT_VERSION for deploy path
-      id: set_version
-      run: |
-        # Prefer freshly built version when we released in this run
-        if [ "${{ steps.decision.outputs.SHOULD_RELEASE }}" = "true" ] && [ "${{ steps.extract_version.outputs.BUILT_VERSION }}" != "" ]; then
-          echo "PIPECAT_VERSION=${{ steps.extract_version.outputs.BUILT_VERSION }}" >> $GITHUB_ENV
-        else
-          # If no build occurred, use the HEAD requirements version we read earlier;
-          # if that was unavailable, fall back to reading from the working tree.
-          V="${{ steps.req_versions.outputs.HEAD_VERSION }}"
-          if [ -z "$V" ]; then
-            V=$(grep "dv-pipecat-ai" examples/ringg-chatbot/remote-requirements.txt | sed -n 's/.*==\([^]]*\).*/\1/p' || true)
-          fi
-          [ -n "$V" ] || { echo "❌ Could not determine PIPECAT_VERSION"; exit 1; }
-          echo "PIPECAT_VERSION=$V" >> $GITHUB_ENV
-        fi
+        pip install requests packaging
 
     - name: Verify PyPI package availability
       run: |
         echo "🔍 Verifying PyPI package availability..."
+        
+        # Get version from remote-requirements.txt
+        PIPECAT_VERSION=$(grep "dv-pipecat-ai" examples/ringg-chatbot/remote-requirements.txt | sed -n 's/.*==\([^]]*\).*/\1/p')
         echo "📦 Required pipecat version: $PIPECAT_VERSION"
         
         # Show git commit info for debugging
@@ -199,7 +69,7 @@ jobs:
         echo "   Current branch: $(git branch --show-current)"
         echo "   Last commit message: $(git log -1 --pretty=format:'%s')"
         echo "   Trigger: ${{ github.event_name }}"
-        echo "   Target branch: ${{ github.ref_name }}"
+        echo "   Target branch: ${{ github.event.workflow_run.head_branch || github.ref_name }}"
         
         # Verify package is available on PyPI with retry logic
         MAX_ATTEMPTS=30
@@ -243,40 +113,13 @@ jobs:
       run: |
         gcloud config set project $PROJECT_ID
         gcloud auth configure-docker $REGION-docker.pkg.dev --quiet
-    
-    - name: Set up QEMU for cross-platform builds
-      uses: docker/setup-qemu-action@v3
-    
-    - name: Set up Docker Buildx with cache support
-      uses: docker/setup-buildx-action@v3
-      with:
-        version: latest
-        driver-opts: |
-          network=host
-          image=moby/buildkit:latest
 
-    - name: Build multi-arch Docker image with advanced caching
+    - name: Build multi-arch Docker image (amd64 + arm64)
       run: |
         cd examples/ringg-chatbot
-        
-        # Set platform and cache references
-        PLATFORM="linux/${{ github.ref_name == 'dv-main' && 'arm64' || 'amd64' }}"
-        ARCH="${PLATFORM#linux/}"
-        CACHE_REF="$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:cache-${{ github.ref_name }}-$ARCH"
-        
-        echo "🚀 Building Docker image with comprehensive caching strategy..."
-        echo "Platform: $PLATFORM"
-        echo "Cache Ref: $CACHE_REF"
-        echo "Image: $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA"
-        
+        docker buildx create --use || true
         docker buildx build \
-          --platform "$PLATFORM" \
-          --cache-from type=gha \
-          --cache-from type=registry,ref=$CACHE_REF \
-          --cache-from type=registry,ref=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:latest \
-          --cache-to type=gha,mode=max \
-          --cache-to type=registry,ref=$CACHE_REF,mode=max \
-          --cache-to type=inline \
+          --platform linux/${{ (github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main') && 'arm64' || 'amd64' }} \
           -t $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA \
           -f remote-Dockerfile \
           --push .
@@ -347,7 +190,7 @@ jobs:
     # ---------- DEPLOY ----------
     # 1) Deploy stage
     - name: Deploy stage service
-      if: github.ref_name == 'dv-stage'
+      if: github.event.workflow_run.head_branch == 'dv-stage' || github.ref_name == 'dv-stage'
       run: |
         helm upgrade --install $HELM_RELEASE_NAME ./k8s/dv-pipecat \
           -f ./k8s/dv-pipecat/values-stage.yaml \
@@ -357,7 +200,7 @@ jobs:
 
     # 2) **ONLY** when branch is dv-main: deploy/update the CANARY release
     - name: Deploy canary service
-      if: github.ref_name == 'dv-main'
+      if: github.event.workflow_run.head_branch == 'dv-main' || github.ref_name == 'dv-main'
       run: |
         echo "🚀 Deploying canary service..."
         helm upgrade --install ${HELM_RELEASE_NAME}-canary ./k8s/dv-pipecat \
