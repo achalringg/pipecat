@@ -261,13 +261,13 @@ async def run_bot(
             noise_filter_method = noise_filter_config.get("method", "pyrnn_model")
             if noise_filter_method == "pyrnn_filter":
                 bot_logger.info("Using pyrnn_model for filtering of noise")
-                noise_filter_obj = PyRnnNoiseLocalFilter()
+                noise_filter_obj = PyRnnNoiseLocalFilter(call_id = call_id or callback_call_id)
             else:
                 bot_logger.info(
                     "No other noise filter method supported other than pyrnn_model defaulting to that"
                 )
                 noise_filder_method = "pyrnn_model"
-                noise_filter_obj = PyRnnNoiseLocalFilter()
+                noise_filter_obj = PyRnnNoiseLocalFilter(call_id = call_id or callback_call_id)
         else:
             bot_logger.info("No noise filtering required")
             noise_filter_obj = None

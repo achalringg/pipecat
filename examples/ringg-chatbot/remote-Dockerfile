@@ -31,6 +31,12 @@ ARG PYRNNOISE_COMMIT=d67c309c98a3c8bc7f11bb92a0fcf08fb2005c3d
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install numpy cython build
 
+
+# Install CPU-only PyTorch first to prevent CUDA version installation
+RUN pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+
+# Copy application files
+RUN pip install numpy cython && \
 # Clone and build pyrnnoise with cache mounts and commit pinning
 RUN --mount=type=cache,target=/tmp/git-cache \
     --mount=type=cache,target=/tmp/build-cache \

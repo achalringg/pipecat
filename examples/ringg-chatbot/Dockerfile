@@ -37,6 +37,9 @@ RUN set -eux; \
 COPY examples/ringg-chatbot/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
+# Install CPU-only PyTorch first to prevent CUDA version installation
+RUN pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+
 # Build and install pyrnnoise from source with improved error handling
 RUN pip install numpy cython && \
     cd /tmp && \
