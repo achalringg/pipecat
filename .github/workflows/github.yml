@@ -173,6 +173,20 @@ jobs:
       run: |
         echo "🔍 Checking if KEDA is already installed..."
 
+        # Check for any leftover KEDA ClusterRoles and ClusterRoleBindings
+        if kubectl get clusterrole | grep keda >/dev/null 2>&1; then
+          echo "⚠️  Found leftover KEDA ClusterRoles, removing..."
+          kubectl get clusterrole | grep keda | awk '{print $1}' | xargs -r kubectl delete clusterrole --ignore-not-found=true
+        fi
+
+        if kubectl get clusterrolebinding | grep keda >/dev/null 2>&1; then
+          echo "⚠️  Found leftover KEDA ClusterRoleBindings, removing..."
+          kubectl get clusterrolebinding | grep keda | awk '{print $1}' | xargs -r kubectl delete clusterrolebinding --ignore-not-found=true
+        fi
+
+        # Wait a bit for cleanup to complete
+        sleep 15
+
         # Install KEDA if needed
         if ! kubectl get deployment -n keda keda-operator >/dev/null 2>&1; then
           echo "🚀 Installing KEDA with HTTP scaler enabled..."
