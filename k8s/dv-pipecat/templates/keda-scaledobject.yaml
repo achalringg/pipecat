@@ -16,12 +16,35 @@ spec:
   maxReplicaCount: {{ .Values.keda.maxReplicaCount | default 1000 }}
   cooldownPeriod: {{ .Values.keda.cooldownPeriod | default 900 }}
   
+  # Advanced scaling behavior to prevent fluctuations
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: {{ .Values.keda.scaleDownStabilizationWindow | default 300 }}
+          policies:
+          - type: Percent
+            value: {{ .Values.keda.scaleDownPercent | default 50 }}
+            periodSeconds: {{ .Values.keda.scaleDownPeriod | default 60 }}
+        scaleUp:
+          stabilizationWindowSeconds: {{ .Values.keda.scaleUpStabilizationWindow | default 60 }}
+          policies:
+          - type: Percent
+            value: {{ .Values.keda.scaleUpPercent | default 100 }}
+            periodSeconds: {{ .Values.keda.scaleUpPeriod | default 15 }}
+  
+  # Fallback behavior when scaling metrics are unavailable
+  fallback:
+    failureThreshold: {{ .Values.keda.failureThreshold | default 3 }}
+    replicas: {{ .Values.keda.fallbackReplicas | default 20 }}
+  
   triggers:
   - type: http
     metadata:
-      # Use the secret injected by GitHub Actions
-      endpoint: "{{ .Values.CALLING_AGENT_BACKEND_URL }}/admin/scheduled-calls"
-      jsonPath: {{ .Values.keda.jsonPath | default "scheduled_calls" | quote }}
+      # Use the secret injected by GitHub Actions TODO: For testing
+      # endpoint: "{{ .Values.CALLING_AGENT_BACKEND_URL }}/admin/global/predicted-concurrency"
+      endpoint: "https://67397cb486a3.ngrok-free.app/ca/api/v0/admin/global/predicted-concurrency"
+      jsonPath: {{ .Values.keda.jsonPath | default "concurrency" | quote }}
       targetValue: {{ .Values.keda.targetValue | default "5" | quote }}
       method: {{ .Values.keda.httpMethod | default "GET" | quote }}
       X-ADMIN-API-KEY: {{ .Values.ADMIN_API_KEY }}

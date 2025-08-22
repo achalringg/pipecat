@@ -73,3 +73,21 @@ keda:
   maxReplicaCount: 1000
   pollingInterval: 30
   cooldownPeriod: 900
+
+  # Production-optimized scaling behavior to prevent fluctuations
+  # Longer scale down stabilization to prevent rapid fluctuations
+  scaleDownStabilizationWindow: 600 # 10 minutes for production
+  # Conservative scale down - only 25% at a time
+  scaleDownPercent: 25
+  # Scale down every 2 minutes
+  scaleDownPeriod: 120
+  # Faster scale up for production responsiveness
+  scaleUpStabilizationWindow: 30
+  # Aggressive scale up - 100% at a time
+  scaleUpPercent: 100
+  # Scale up every 15 seconds
+  scaleUpPeriod: 15
+
+  # Production fallback behavior
+  failureThreshold: 5 # More tolerant of temporary failures
+  fallbackReplicas: 50 # Higher fallback replicas for production

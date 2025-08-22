@@ -1720,7 +1720,7 @@ async def get_pod_status():
 
     # Send concurrency update to calling agent backend
     try:
-        calling_agent_url = api_config.CALLING_BACKEND_URL
+        calling_agent_url = "https://67397cb486a3.ngrok-free.app/ca/api/v0"
         update_url = f"{calling_agent_url}/admin/update-global-concurrency"
         update_payload = {"current_concurrency": current_concurrency}
 
