@@ -173,22 +173,6 @@ jobs:
       run: |
         echo "🔍 Checking if KEDA is already installed..."
 
-        # Check if KEDA namespace exists
-        if kubectl get namespace keda >/dev/null 2>&1; then
-          echo "✅ KEDA namespace already exists"
-          
-          # Check if KEDA deployment is running
-          if kubectl get deployment -n keda keda-operator >/dev/null 2>&1; then
-            echo "✅ KEDA operator already running"
-          else
-            echo "⚠️  KEDA namespace exists but operator not running, reinstalling..."
-            kubectl delete namespace keda --ignore-not-found=true
-            sleep 10
-          fi
-        else
-          echo "📦 KEDA not found, installing..."
-        fi
-
         # Install KEDA if needed
         if ! kubectl get deployment -n keda keda-operator >/dev/null 2>&1; then
           echo "🚀 Installing KEDA with HTTP scaler enabled..."
