@@ -100,5 +100,44 @@ env:
 
 # Load environment variables from secrets
 envFrom:
-- secretRef:
-    name: '{{ include "dv-pipecat.fullname" . }}-app-secrets'
+  - secretRef:
+      name: '{{ include "dv-pipecat.fullname" . }}-app-secrets'
+
+# KEDA Configuration for HTTP-based scaling
+keda:
+  enabled: false
+  # JSON path to extract the scheduled calls value
+  jsonPath: "scheduled_calls"
+  # Target value for scaling (calls per pod)
+  targetValue: "5"
+  # HTTP method for API calls
+  httpMethod: "GET"
+  # Custom HTTP headers (optional)
+  httpHeaders: {}
+  # Scaling configuration
+  minReplicaCount: 10
+  maxReplicaCount: 1000
+  # How often to poll the API (seconds)
+  pollingInterval: 30
+  # Cooldown period before scaling down (seconds)
+  cooldownPeriod: 900
+
+  # Advanced scaling behavior to prevent fluctuations
+  # Scale down stabilization window (seconds) - prevents rapid scale down
+  scaleDownStabilizationWindow: 300
+  # Scale down percentage per period
+  scaleDownPercent: 50
+  # Scale down period (seconds)
+  scaleDownPeriod: 60
+  # Scale up stabilization window (seconds) - allows faster scale up
+  scaleUpStabilizationWindow: 60
+  # Scale up percentage per period
+  scaleUpPercent: 100
+  # Scale up period (seconds)
+  scaleUpPeriod: 15
+
+  # Fallback behavior when scaling metrics are unavailable
+  # Number of failures before fallback
+  failureThreshold: 3
+  # Number of replicas to maintain during fallback
+  fallbackReplicas: 20
