@@ -1753,7 +1753,7 @@ async def get_tts_file_api(text: str = Query(...)):
 
 @router.get("/status")
 async def get_pod_status():
-    """Get current pipecat deployment pod status and update calling agent backend."""
+    """Get current pipecat deployment pod status and update calling agent backend. Temp comment"""
 
     # Get actual pod status for this deployment
     pod_result = subprocess.run(
