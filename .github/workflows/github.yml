@@ -287,7 +287,7 @@ jobs:
 
         # Verify HTTP Add-on components are running
         echo "🔍 Verifying KEDA HTTP Add-on components..."
-        kubectl get deployment -n keda keda-add-ons-http-operator || {
+        kubectl get deployment -n keda keda-add-ons-http-controller-manager || {
           echo "❌ KEDA HTTP Add-on operator not found"
           exit 1
         }
