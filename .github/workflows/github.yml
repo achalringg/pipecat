@@ -26,15 +26,7 @@ env:
 jobs:
   build-and-deploy:
     strategy:
-      matrix:
-        include:
-          - branch: refs/heads/dv-stage
-            platform: linux/amd64
-            runner: ubuntu-24.04
-          - branch: refs/heads/dv-main
-            platform: linux/arm64
-            runner: ubuntu-24.04-arm64
-    if: ${{ github.ref == matrix.branch }}
+      matrix: ${{ fromJSON(github.ref == 'refs/heads/dv-main' && '[{"platform":"linux/arm64","runner":"ubuntu-24.04-arm64"}]' || '[{"platform":"linux/amd64","runner":"ubuntu-24.04"}]') }}
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
