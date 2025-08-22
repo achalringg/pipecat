@@ -198,9 +198,11 @@ jobs:
           helm repo update
           
           # Install KEDA
-          helm install keda kedacore/keda --namespace keda --create-namespace --wait --timeout=5m \
-            --set operator.enableHttpScaler=true
-          
+          helm install keda kedacore/keda --namespace default --wait --timeout=5m \
+            --set operator.enableHttpScaler=true \
+            --set operator.enableMetricsServer=true \
+            --set operator.enableWebhooks=true \
+            
           echo "✅ KEDA installation completed"
         fi
 
