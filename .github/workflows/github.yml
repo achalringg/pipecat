@@ -196,6 +196,24 @@ jobs:
           kubectl get role -n kube-system | grep keda | awk '{print $1}' | xargs -r kubectl delete role -n kube-system --ignore-not-found=true
         fi
 
+        # Check for any leftover APIServices (this was causing the current error)
+        if kubectl get apiservice | grep keda >/dev/null 2>&1; then
+          echo "⚠️  Found leftover KEDA APIServices, removing..."
+          kubectl get apiservice | grep keda | awk '{print $1}' | xargs -r kubectl delete apiservice --ignore-not-found=true
+        fi
+
+        # Check for any leftover MutatingWebhookConfigurations
+        if kubectl get mutatingwebhookconfiguration | grep keda >/dev/null 2>&1; then
+          echo "⚠️  Found leftover KEDA MutatingWebhookConfigurations, removing..."
+          kubectl get mutatingwebhookconfiguration | grep keda | awk '{print $1}' | xargs -r kubectl delete mutatingwebhookconfiguration --ignore-not-found=true
+        fi
+
+        # Check for any leftover ValidatingWebhookConfigurations
+        if kubectl get validatingwebhookconfiguration | grep keda >/dev/null 2>&1; then
+          echo "⚠️  Found leftover KEDA ValidatingWebhookConfigurations, removing..."
+          kubectl get validatingwebhookconfiguration | grep keda | awk '{print $1}' | xargs -r kubectl delete validatingwebhookconfiguration --ignore-not-found=true
+        fi
+
         # Wait a bit for cleanup to complete
         sleep 15
 
