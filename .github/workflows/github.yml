@@ -184,6 +184,18 @@ jobs:
           kubectl get clusterrolebinding | grep keda | awk '{print $1}' | xargs -r kubectl delete clusterrolebinding --ignore-not-found=true
         fi
 
+          # Check for any leftover RoleBindings in kube-system namespace
+        if kubectl get rolebinding -n kube-system | grep keda >/dev/null 2>&1; then
+          echo "⚠️  Found leftover KEDA RoleBindings in kube-system, removing..."
+          kubectl get rolebinding -n kube-system | grep keda | awk '{print $1}' | xargs -r kubectl delete rolebinding -n kube-system --ignore-not-found=true
+        fi
+        
+        # Check for any leftover Roles in kube-system namespace
+        if kubectl get role -n kube-system | grep keda >/dev/null 2>&1; then
+          echo "⚠️  Found leftover KEDA Roles in kube-system, removing..."
+          kubectl get role -n kube-system | grep keda | awk '{print $1}' | xargs -r kubectl delete role -n kube-system --ignore-not-found=true
+        fi
+
         # Wait a bit for cleanup to complete
         sleep 15
 
