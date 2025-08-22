@@ -40,13 +40,16 @@ spec:
   
   triggers:
   - type: http
+    # Link to the TriggerAuthentication object for secure API key handling
+    authenticationRef:
+      name: {{ include "dv-pipecat.fullname" . }}-http-auth
     metadata:
-      # Use the secret injected by GitHub Actions TODO: For testing
-      # url: "{{ .Values.CALLING_AGENT_BACKEND_URL }}/admin/global/predicted-concurrency"
-      url: "https://67397cb486a3.ngrok-free.app/ca/api/v0/admin/global/predicted-concurrency"
-      valueLocation: {{ .Values.keda.jsonPath | default "concurrency" | quote }}
+      # The URL of your API
+      endpoint: "https://67397cb486a3.ngrok-free.app/ca/api/v0/admin/global/predicted-concurrency"
+      # The JMESPath to find the number in the JSON response
+      # Assumes your API returns something like: {"scheduled_calls": 100}
+      jsonPath: {{ .Values.keda.jsonPath | default "concurrency" | quote }}
+      # This is the divisor. KEDA calculates: desired_pods = (api_value / targetValue)
       targetValue: {{ .Values.keda.targetValue | default "5" | quote }}
       method: {{ .Values.keda.httpMethod | default "GET" | quote }}
-      # Headers must be in the format: header=value
-      headers: "X-ADMIN-API-KEY={{ .Values.ADMIN_API_KEY }}"
 {{- end }}
