@@ -5,6 +5,7 @@ on:
     branches:
       - dv-stage # Trigger only on pushes to this specific branch.
       - dv-main
+      - test/deployment_cache
 
 env:
   PROJECT_ID: desivocalprod01
@@ -145,7 +146,8 @@ jobs:
         tags: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.IMAGE_NAME }}:${{ env.GITHUB_SHA }}
         cache-from: type=gha,scope=${{ matrix.platform }}
         cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
-        provenance: false
+        # no-cache: 'true'  # Add this temporarily
+        provenance: 'false'
 
     # - name: Build Docker image
     #   run: |
