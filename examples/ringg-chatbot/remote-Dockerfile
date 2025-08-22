@@ -2,6 +2,18 @@
 FROM python:3.12-bookworm
 
 # Set the working directory
+RUN apt-get update && apt-get install -y \
+    git \
+    git-lfs \
+    ffmpeg \
+    cmake \
+    build-essential \
+    wget \
+    curl \
+    ca-certificates \
+    && git lfs install \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 # Copy and install the local package with extras
@@ -9,13 +21,26 @@ WORKDIR /app
 # RUN pip install --no-cache-dir "$(find /app/dist -name 'pipecat_ai-*.whl' -type f -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2)[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,elevenlabs,noisereduce]"
 
 # install ffmpeg for audio
-RUN apt-get update && apt-get install -y ffmpeg
+# RUN apt-get update && apt-get install -y ffmpeg
 # Copy the requirements file and install dependencies
-# COPY examples/ringg-chatbot/requirements.txt /app/
+#COPY examples/ringg-chatbot/requirements.txt /app/
+# RUN pip install --no-cache-dir -r /app/remote-requirements.txt
+
 COPY . /app/
 RUN pip install --no-cache-dir -r /app/remote-requirements.txt
 
+RUN pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+
 # Copy application files
+RUN pip install numpy cython && \
+    cd /tmp && \
+    git clone --recursive https://github.com/pengzhendong/pyrnnoise.git pyrnnoise && \
+    cd pyrnnoise && \
+    git submodule update --init --recursive && \
+    cmake -B pyrnnoise/build -DCMAKE_BUILD_TYPE=Release && \
+    cmake --build pyrnnoise/build --target install && \
+    pip install . && \
+    cd / && rm -rf /tmp/pyrnnoise
 # COPY examples/ringg-chatbot/ /app/
 
 

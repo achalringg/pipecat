@@ -1,10 +1,15 @@
 FROM python:3.12-bullseye
 
-# Install system dependencies including git-lfs for model download
+# Install system dependencies including git-lfs for model download and build tools for pyrnnoise
 RUN apt-get update && apt-get install -y \
     git \
     git-lfs \
     ffmpeg \
+    cmake \
+    build-essential \
+    wget \
+    curl \
+    ca-certificates \
     && git lfs install \
     && rm -rf /var/lib/apt/lists/*
 
@@ -31,6 +36,20 @@ RUN set -eux; \
 # install example requirements
 COPY examples/ringg-chatbot/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
+
+# Install CPU-only PyTorch first to prevent CUDA version installation
+RUN pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+
+# Build and install pyrnnoise from source with improved error handling
+RUN pip install numpy cython && \
+    cd /tmp && \
+    git clone --recursive https://github.com/pengzhendong/pyrnnoise.git pyrnnoise && \
+    cd pyrnnoise && \
+    git submodule update --init --recursive && \
+    cmake -B pyrnnoise/build -DCMAKE_BUILD_TYPE=Release && \
+    cmake --build pyrnnoise/build --target install && \
+    pip install . && \
+    cd / && rm -rf /tmp/pyrnnoise
 
 # copy your app
 COPY examples/ringg-chatbot/ /app/
