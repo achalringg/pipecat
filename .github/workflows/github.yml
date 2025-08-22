@@ -214,9 +214,27 @@ jobs:
           kubectl get validatingwebhookconfiguration | grep keda | awk '{print $1}' | xargs -r kubectl delete validatingwebhookconfiguration --ignore-not-found=true
         fi
 
-        # Wait a bit for cleanup to complete
-        sleep 15
+        # Check for any leftover CRDs that might have conflicting metadata
+        if kubectl get crd | grep keda >/dev/null 2>&1; then
+          echo "⚠️  Found leftover KEDA CRDs, removing..."
+          kubectl get crd | grep keda | awk '{print $1}' | xargs -r kubectl delete crd --ignore-not-found=true
+        fi
 
+        # Check for any leftover resources in kube-system namespace that might have conflicting metadata
+        if kubectl get rolebinding -n kube-system | grep keda >/dev/null 2>&1; then
+          echo "⚠️  Found leftover KEDA RoleBindings in kube-system, removing..."
+          kubectl get rolebinding -n kube-system | grep keda | awk '{print $1}' | xargs -r kubectl delete rolebinding -n kube-system --ignore-not-found=true
+        fi
+
+        if kubectl get role -n kube-system | grep keda >/dev/null 2>&1; then
+          echo "⚠️  Found leftover KEDA Roles in kube-system, removing..."
+          kubectl get role -n kube-system | grep keda | awk '{print $1}' | xargs -r kubectl delete role -n kube-system --ignore-not-found=true
+        fi
+
+        # Wait a bit for cleanup to complete
+        echo "⏳ Waiting for cleanup to complete..."
+        sleep 30
+        
         # Install KEDA if needed
         if ! kubectl get deployment -n keda keda-operator >/dev/null 2>&1; then
           echo "🚀 Installing KEDA core..."
