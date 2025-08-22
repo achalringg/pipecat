@@ -219,19 +219,36 @@ jobs:
 
         # Install KEDA if needed
         if ! kubectl get deployment -n keda keda-operator >/dev/null 2>&1; then
-          echo "🚀 Installing KEDA with HTTP scaler enabled..."
+          echo "🚀 Installing KEDA core..."
           
           # Add KEDA Helm repository
           helm repo add kedacore https://kedacore.github.io/charts
           helm repo update
           
-          # Install KEDA
-          helm install keda kedacore/keda --namespace default --wait --timeout=5m \
-            --set operator.enableHttpScaler=true \
-            --set operator.enableMetricsServer=true \
-            --set operator.enableWebhooks=true \
+          # Install KEDA core (required before HTTP add-on)
+          helm install keda kedacore/keda --namespace keda --create-namespace --wait --timeout=5m
             
-          echo "✅ KEDA installation completed"
+          echo "✅ KEDA core installation completed"
+        else
+          echo "✅ KEDA core already installed"
+        fi
+        
+        # Install KEDA HTTP Add-on if needed (required for HTTP trigger type)
+        if ! kubectl get deployment -n keda keda-add-ons-http-operator >/dev/null 2>&1; then
+          echo "🚀 Installing KEDA HTTP Add-on for HTTP trigger support..."
+          
+          # Install KEDA HTTP Add-on in keda namespace
+          helm install keda-add-ons-http kedacore/keda-add-ons-http \
+            --namespace keda \
+            --wait --timeout=5m
+          
+          echo "✅ KEDA HTTP Add-on installation completed"
+          
+          # Wait for HTTP add-on to be fully ready
+          echo "⏳ Waiting for HTTP add-on components to be ready..."
+          kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=keda-add-ons-http -n keda --timeout=120s || true
+        else
+          echo "✅ KEDA HTTP Add-on already installed"
         fi
 
         # Verify KEDA CRDs are available
@@ -245,7 +262,22 @@ jobs:
           }
         }
 
-        echo "✅ KEDA is ready for use with HTTP scaler"
+        # Verify HTTP Add-on components are running
+        echo "🔍 Verifying KEDA HTTP Add-on components..."
+        kubectl get deployment -n keda keda-add-ons-http-operator || {
+          echo "❌ KEDA HTTP Add-on operator not found"
+          exit 1
+        }
+        kubectl get deployment -n keda keda-add-ons-http-interceptor || {
+          echo "❌ KEDA HTTP Add-on interceptor not found"
+          exit 1
+        }
+        kubectl get deployment -n keda keda-add-ons-http-external-scaler || {
+          echo "❌ KEDA HTTP Add-on external scaler not found"
+          exit 1
+        }
+        
+        echo "✅ KEDA with HTTP trigger support is ready"
 
     - name: Install jq (for parsing JSON secrets)
       run: sudo apt-get update && sudo apt-get install -y jq

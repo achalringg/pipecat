@@ -42,10 +42,11 @@ spec:
   - type: http
     metadata:
       # Use the secret injected by GitHub Actions TODO: For testing
-      # endpoint: "{{ .Values.CALLING_AGENT_BACKEND_URL }}/admin/global/predicted-concurrency"
-      endpoint: "https://67397cb486a3.ngrok-free.app/ca/api/v0/admin/global/predicted-concurrency"
-      jsonPath: {{ .Values.keda.jsonPath | default "concurrency" | quote }}
+      # url: "{{ .Values.CALLING_AGENT_BACKEND_URL }}/admin/global/predicted-concurrency"
+      url: "https://67397cb486a3.ngrok-free.app/ca/api/v0/admin/global/predicted-concurrency"
+      valueLocation: {{ .Values.keda.jsonPath | default "concurrency" | quote }}
       targetValue: {{ .Values.keda.targetValue | default "5" | quote }}
       method: {{ .Values.keda.httpMethod | default "GET" | quote }}
-      X-ADMIN-API-KEY: {{ .Values.ADMIN_API_KEY }}
+      # Headers must be in the format: header=value
+      headers: "X-ADMIN-API-KEY={{ .Values.ADMIN_API_KEY }}"
 {{- end }}
