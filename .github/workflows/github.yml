@@ -25,7 +25,17 @@ env:
 
 jobs:
   build-and-deploy:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - branch: refs/heads/dv-stage
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - branch: refs/heads/dv-main
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm64
+    if: ${{ github.ref == matrix.branch }}
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       id-token: write # Required for Workload Identity Federation
@@ -65,8 +75,8 @@ jobs:
     - name: Checkout code (fresh after auto-release)
       uses: actions/checkout@v4
       with:
-        ref: dv-stage
-        fetch-depth: 1
+        ref: ${{ github.ref }}
+        fetch-depth: 0
 
     - name: Set up Python
       uses: actions/setup-python@v4
@@ -129,15 +139,20 @@ jobs:
         gcloud config set project $PROJECT_ID
         gcloud auth configure-docker $REGION-docker.pkg.dev --quiet
 
-    - name: Build multi-arch Docker image (amd64 + arm64)
-      run: |
-        cd examples/ringg-chatbot
-        docker buildx create --use || true
-        docker buildx build \
-          --platform linux/${{ github.ref == 'refs/heads/dv-main' && 'arm64' || 'amd64' }} \
-          -t $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA \
-          -f remote-Dockerfile \
-          --push .
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Build & push image (with GHA cache only)
+      uses: docker/build-push-action@v6
+      with:
+        context: ./examples/ringg-chatbot
+        file: ./examples/ringg-chatbot/remote-Dockerfile
+        platforms: ${{ matrix.platform }}
+        push: true
+        tags: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.IMAGE_NAME }}:${{ env.GITHUB_SHA }}
+        cache-from: type=gha,scope=${{ matrix.platform }}
+        cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
+        provenance: false
 
     # - name: Build Docker image
     #   run: |

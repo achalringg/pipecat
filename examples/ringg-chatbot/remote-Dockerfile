@@ -1,51 +1,63 @@
-# Use the official Python image
-FROM python:3.12-bookworm
+# syntax=docker/dockerfile:1.7
+ARG PYTHON_VERSION=3.12
 
-# Set the working directory
-RUN apt-get update && apt-get install -y \
-    git \
-    git-lfs \
-    ffmpeg \
-    cmake \
-    build-essential \
-    wget \
-    curl \
-    ca-certificates \
-    && git lfs install \
+# ---- Builder: compile & create wheels (fast rebuilds) ----
+FROM python:${PYTHON_VERSION}-bookworm AS builder
+
+RUN --mount=type=cache,target=/var/cache/apt \
+    --mount=type=cache,target=/var/lib/apt \
+    apt-get update && apt-get install -y --no-install-recommends \
+      git git-lfs cmake build-essential ffmpeg curl ca-certificates \
+    && git lfs install && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+
+# Copy only requirements first to maximize cache hits
+COPY remote-requirements.txt /src/remote-requirements.txt
+
+# Build wheels for Python deps
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip wheel --no-cache-dir -r /src/remote-requirements.txt -w /wheels
+
+# Torch CPU wheels (if not already in remote-requirements.txt)
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip wheel torch torchvision torchaudio \
+      --index-url https://download.pytorch.org/whl/cpu -w /wheels
+
+# Build pyrnnoise as a wheel to keep final image clean
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install numpy cython && \
+    git clone --recursive https://github.com/pengzhendong/pyrnnoise.git /tmp/pyrnnoise && \
+    cd /tmp/pyrnnoise && git submodule update --init --recursive && \
+    cmake -B build -DCMAKE_BUILD_TYPE=Release && \
+    cmake --build build --target install && \
+    pip wheel . -w /wheels && \
+    rm -rf /tmp/pyrnnoise
+
+# ---- Final: runtime only ----
+FROM python:${PYTHON_VERSION}-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+# Runtime libs only
+RUN --mount=type=cache,target=/var/cache/apt \
+    --mount=type=cache,target=/var/lib/apt \
+    apt-get update && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Copy and install the local package with extras
-# COPY dist /app/dist
-# RUN pip install --no-cache-dir "$(find /app/dist -name 'pipecat_ai-*.whl' -type f -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2)[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,elevenlabs,noisereduce]"
+# Install from wheelhouse (no compiling)
+COPY --from=builder /wheels /wheels
+COPY remote-requirements.txt /tmp/remote-requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --no-cache-dir --no-index --find-links=/wheels -r /tmp/remote-requirements.txt && \
+    pip install --no-cache-dir --no-index --find-links=/wheels pyrnnoise && \
+    pip install --no-cache-dir --no-index --find-links=/wheels torch torchvision torchaudio
 
-# install ffmpeg for audio
-# RUN apt-get update && apt-get install -y ffmpeg
-# Copy the requirements file and install dependencies
-#COPY examples/ringg-chatbot/requirements.txt /app/
-# RUN pip install --no-cache-dir -r /app/remote-requirements.txt
-
+# Now copy application code (keeps deps cached)
 COPY . /app/
-RUN pip install --no-cache-dir -r /app/remote-requirements.txt
 
-RUN pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
-
-# Copy application files
-RUN pip install numpy cython && \
-    cd /tmp && \
-    git clone --recursive https://github.com/pengzhendong/pyrnnoise.git pyrnnoise && \
-    cd pyrnnoise && \
-    git submodule update --init --recursive && \
-    cmake -B pyrnnoise/build -DCMAKE_BUILD_TYPE=Release && \
-    cmake --build pyrnnoise/build --target install && \
-    pip install . && \
-    cd / && rm -rf /tmp/pyrnnoise
-# COPY examples/ringg-chatbot/ /app/
-
-
-# Expose the necessary port
 EXPOSE 8765
-
-# Set the default command to run the server
 CMD ["python", "server.py"]
