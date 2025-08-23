@@ -107,7 +107,7 @@ envFrom:
 keda:
   enabled: false
   # JSON path to extract the scheduled calls value
-  jsonPath: "scheduled_calls"
+  jsonPath: "concurrency"
   # Target value for scaling (calls per pod)
   targetValue: "5"
   # HTTP method for API calls

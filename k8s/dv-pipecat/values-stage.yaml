@@ -61,7 +61,7 @@ terminationGracePeriodSeconds: 270 # 4.5 minutes
 # KEDA Configuration for staging
 keda:
   enabled: true
-  jsonPath: "scheduled_calls"
+  jsonPath: "concurrency"
   targetValue: "5"
   minReplicaCount: 5
   maxReplicaCount: 100
