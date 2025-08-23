@@ -69,14 +69,14 @@ keda:
   enabled: true
   jsonPath: "concurrency"
   targetValue: "5"
-  minReplicaCount: 10
-  maxReplicaCount: 1000
-  pollingInterval: 30
-  cooldownPeriod: 900
+  minReplicaCount: 4
+  maxReplicaCount: 200
+  pollingInterval: 60
+  cooldownPeriod: 60
 
   # Production-optimized scaling behavior to prevent fluctuations
   # Longer scale down stabilization to prevent rapid fluctuations
-  scaleDownStabilizationWindow: 600 # 10 minutes for production
+  scaleDownStabilizationWindow: 900 # 15 minutes for production
   # Conservative scale down - only 25% at a time
   scaleDownPercent: 25
   # Scale down every 2 minutes
