@@ -66,10 +66,10 @@ keda:
   minReplicaCount: 5
   maxReplicaCount: 100
   pollingInterval: 30
-  cooldownPeriod: 600
+  cooldownPeriod: 30
   # Staging-optimized scaling behavior to prevent fluctuations
-  # Longer scale down stabilization to prevent rapid fluctuations
-  scaleDownStabilizationWindow: 600 # 10 minutes for staging
+  # Scale down stabilization set to 30 seconds for faster response
+  scaleDownStabilizationWindow: 30 # 30 seconds for staging
   # Conservative scale down - only 25% at a time
   scaleDownPercent: 25
   # Scale down every 2 minutes
