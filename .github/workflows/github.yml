@@ -249,10 +249,10 @@ jobs:
     # 1) Deploy stage
     - name: Deploy stage service
       STAGE_ADMIN_API_KEY=$(echo "$SECRETS_JSON" | jq -r '.ADMIN_API_KEY // empty')
-        if [ -z "$STAGE_ADMIN_API_KEY" ]; then
-          echo "❌ ADMIN_API_KEY not found in SECRETS_JSON"
-          exit 1
-        fi
+      if [ -z "$STAGE_ADMIN_API_KEY" ]; then
+        echo "❌ ADMIN_API_KEY not found in SECRETS_JSON"
+        exit 1
+      fi
       if: github.ref == 'refs/heads/dv-stage'
       run: |
         helm upgrade --install $HELM_RELEASE_NAME ./k8s/dv-pipecat \
@@ -265,10 +265,10 @@ jobs:
     # 2) **ONLY** when branch is dv-main: deploy/update the CANARY release
     - name: Deploy canary service
       PROD_ADMIN_API_KEY=$(echo "$SECRETS_JSON" | jq -r '.ADMIN_API_KEY // empty')
-        if [ -z "$PROD_ADMIN_API_KEY" ]; then
-          echo "❌ ADMIN_API_KEY not found in SECRETS_JSON"
-          exit 1
-        fi
+      if [ -z "$PROD_ADMIN_API_KEY" ]; then
+        echo "❌ ADMIN_API_KEY not found in SECRETS_JSON"
+        exit 1
+      fi
       if: github.ref == 'refs/heads/dv-main'
       run: |
         echo "🚀 Deploying canary service..."
