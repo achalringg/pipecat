@@ -1761,19 +1761,34 @@ async def get_tts_file_api(text: str = Query(...)):
 async def get_pod_status():
     """Get current pipecat deployment pod status and update calling agent backend. Temp comment"""
 
-    # Get actual pod status for this deployment
-    pod_result = subprocess.run(
-        ["kubectl", "get", "pods", "-l", "app.kubernetes.io/name=dv-pipecat", "-o", "json"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
+    # Get actual pod status for this deployment using async subprocess
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "kubectl",
+            "get",
+            "pods",
+            "-l",
+            "app.kubernetes.io/name=dv-pipecat",
+            "-o",
+            "json",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
 
-    if pod_result.returncode != 0:
-        logger.error(f"Failed to get pod status: {pod_result.stderr}")
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10.0)
+
+        if proc.returncode != 0:
+            logger.error(f"Failed to get pod status: {stderr.decode()}")
+            raise HTTPException(status_code=500, detail="Failed to get pod status")
+
+        pod_data = json.loads(stdout.decode())
+
+    except asyncio.TimeoutError:
+        logger.error("Timeout getting pod status")
+        raise HTTPException(status_code=500, detail="Timeout getting pod status")
+    except Exception as e:
+        logger.error(f"Error getting pod status: {e}")
         raise HTTPException(status_code=500, detail="Failed to get pod status")
-
-    pod_data = json.loads(pod_result.stdout)
 
     # Count running and ready pods
     active_pods = 0
