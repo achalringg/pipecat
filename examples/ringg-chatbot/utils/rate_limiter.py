@@ -391,6 +391,11 @@ class RetryWithExponentialBackoff:
 
             except retryable_exceptions as e:
                 last_exception = e
+                
+                # Check if this specific exception should be retried
+                if hasattr(e, 'is_retryable') and not e.is_retryable:
+                    logger.warning(f"Non-retryable exception encountered: {e}")
+                    raise
 
                 if attempt == self.max_attempts - 1:
                     # Last attempt failed, re-raise

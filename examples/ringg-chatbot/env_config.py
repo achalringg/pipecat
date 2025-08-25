@@ -79,6 +79,7 @@ if os.path.isdir(SECRETS_DIR):
         "CONVOX_API_KEY",
         "CONVOX_API_SECRET",
         "SPEECHMATICS_API_KEY",
+        "HAMSA_API_KEY",
         # "ANALYZER_POOL_SIZE",
         # "ENABLE_SMART_TURN",
         # "LOCAL_SMART_TURN_MODEL_PATH",
@@ -141,11 +142,15 @@ class Config(BaseSettings):
     TWILIO_CIRCUIT_BREAKER_FAILURE_THRESHOLD: int = 10  # Failures before opening circuit
     TWILIO_CIRCUIT_BREAKER_RECOVERY_TIMEOUT: float = 30.0  # Recovery timeout (seconds)
 
-    # Retry Configuration
-    API_RETRY_MAX_ATTEMPTS: int = 3  # Maximum retry attempts
-    API_RETRY_INITIAL_DELAY: float = 1.0  # Initial retry delay (seconds)
-    API_RETRY_MAX_DELAY: float = 60.0  # Maximum retry delay (seconds)
-    API_RETRY_EXPONENTIAL_BASE: float = 2.0  # Exponential backoff base
+    # Telephony Retry Configuration - Reduced to prevent duplicate calls
+    TELEPHONY_RETRY_MAX_ATTEMPTS: int = 1  # Maximum retry attempts (reduced to prevent duplicate calls)
+    TELEPHONY_RETRY_INITIAL_DELAY: float = 1.0  # Initial retry delay (seconds)
+    TELEPHONY_RETRY_MAX_DELAY: float = 60.0  # Maximum retry delay (seconds)
+    TELEPHONY_RETRY_EXPONENTIAL_BASE: float = 2.0  # Exponential backoff base
+
+    # Telephony-specific timeout settings
+    PLIVO_API_TIMEOUT: float = 120.0  # Plivo API timeout (longer for call initiation)
+    TWILIO_API_TIMEOUT: float = 45.0  # Twilio API timeout (longer for call initiation)
 
     CARTESIA_API_KEY: str = "cartesia_api_key"
     AWS_ACCESS_KEY_ID: str = "aws_access_key_id"
@@ -173,6 +178,7 @@ class Config(BaseSettings):
     CONVOX_API_URL: str = "convox_api_url"
     CONVOX_API_KEY: str = "convox_api_key"
     SPEECHMATICS_API_KEY: str = "speechmatics_api_key"
+    HAMSA_API_KEY: str = "hamsa_api_key"  # Hamsa API key for Arabic STT
     FAL_API_KEY: str = "fal_api_key"  # FAL API key for Smart Turn service
 
     # # Analyzer Pool Configuration for Turn Detection
