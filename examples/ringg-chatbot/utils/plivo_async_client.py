@@ -12,16 +12,17 @@ from typing import Any, Dict, Optional
 
 import aiohttp
 from loguru import logger
-from utils.http_client import get_default_connector, get_default_timeout
+from utils.http_client import get_default_connector, get_default_timeout, get_plivo_timeout, get_plivo_connector
 
 
 class AsyncPlivoAPIError(Exception):
     """Exception raised for Plivo API errors."""
 
-    def __init__(self, status_code: int, message: str, error_code: Optional[str] = None):
+    def __init__(self, status_code: int, message: str, error_code: Optional[str] = None, is_retryable: bool = True):
         self.status_code = status_code
         self.message = message
         self.error_code = error_code
+        self.is_retryable = is_retryable
         super().__init__(f"Plivo API Error {status_code}: {message}")
 
 
@@ -108,13 +109,31 @@ class AsyncPlivoCallsAPI:
                     return {"raw_response": response_text, "status": "success"}
 
         except aiohttp.ClientError as e:
-            logger.error(f"HTTP client error in Plivo API call: {e}")
-            raise AsyncPlivoAPIError(
-                status_code=0, message=f"Connection error: {str(e)}", error_code="CONNECTION_ERROR"
-            )
+            error_str = str(e).lower()
+            # Check if this is a timeout during response reading (likely successful call)
+            if "timeout" in error_str and "reading" in error_str:
+                logger.warning(f"Socket timeout during response reading - call may have succeeded: {e}")
+                # Non-retryable timeout as call likely succeeded on Plivo's end
+                raise AsyncPlivoAPIError(
+                    status_code=0, 
+                    message=f"Timeout reading response (call may have succeeded): {str(e)}", 
+                    error_code="RESPONSE_TIMEOUT",
+                    is_retryable=False
+                )
+            else:
+                logger.error(f"HTTP client error in Plivo API call: {e}")
+                raise AsyncPlivoAPIError(
+                    status_code=0, message=f"Connection error: {str(e)}", error_code="CONNECTION_ERROR"
+                )
         except asyncio.TimeoutError:
-            logger.error("Timeout error in Plivo API call")
-            raise AsyncPlivoAPIError(status_code=0, message="Request timeout", error_code="TIMEOUT")
+            logger.warning("Request timeout - call may have succeeded on Plivo's end")
+            # Non-retryable timeout as call likely succeeded on Plivo's end
+            raise AsyncPlivoAPIError(
+                status_code=0, 
+                message="Request timeout (call may have succeeded)", 
+                error_code="TIMEOUT",
+                is_retryable=False
+            )
 
 
 class AsyncPlivoClient:
@@ -139,8 +158,8 @@ class AsyncPlivoClient:
         if self._session is None:
             # Create session with optimized settings for Plivo API
             self._session = aiohttp.ClientSession(
-                timeout=get_default_timeout(),
-                connector=get_default_connector(),
+                timeout=get_plivo_timeout(),
+                connector=get_plivo_connector(),
                 raise_for_status=False,  # We'll handle status codes ourselves
             )
 
@@ -177,8 +196,8 @@ async def get_shared_plivo_session() -> aiohttp.ClientSession:
     async with _session_lock:
         if _global_plivo_session is None or _global_plivo_session.closed:
             _global_plivo_session = aiohttp.ClientSession(
-                timeout=get_default_timeout(),
-                connector=get_default_connector(),
+                timeout=get_plivo_timeout(),
+                connector=get_plivo_connector(),
                 raise_for_status=False,  # We'll handle status codes ourselves
             )
 

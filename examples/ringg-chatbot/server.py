@@ -9,6 +9,7 @@ import urllib.parse
 from contextlib import asynccontextmanager
 from typing import Optional
 from urllib.parse import parse_qs
+import subprocess
 
 import aioboto3
 import aiohttp
@@ -44,6 +45,7 @@ from utils.tts import (
     put_file_on_redis,
 )
 from utils.twilio_async_client import AsyncTwilioAPIError, cleanup_twilio_client, create_twilio_call
+from env_config import api_config
 
 # IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
 from pipecat.utils import logger_config
@@ -475,10 +477,10 @@ async def make_call(request: Request):
 
         # Initialize retry mechanism with configured parameters
         retry_handler = RetryWithExponentialBackoff(
-            max_attempts=api_config.API_RETRY_MAX_ATTEMPTS,
-            initial_delay=api_config.API_RETRY_INITIAL_DELAY,
-            max_delay=api_config.API_RETRY_MAX_DELAY,
-            exponential_base=api_config.API_RETRY_EXPONENTIAL_BASE,
+            max_attempts=api_config.TELEPHONY_RETRY_MAX_ATTEMPTS,
+            initial_delay=api_config.TELEPHONY_RETRY_INITIAL_DELAY,
+            max_delay=api_config.TELEPHONY_RETRY_MAX_DELAY,
+            exponential_base=api_config.TELEPHONY_RETRY_EXPONENTIAL_BASE,
         )
 
         # Async Plivo call with rate limiting, circuit breaker, and retry logic
@@ -495,9 +497,10 @@ async def make_call(request: Request):
             )
 
         # Execute with rate limiting and circuit breaker protection
+        # Only retry non-timeout exceptions to prevent duplicate calls
         plivo_response = await retry_handler.execute(
             lambda: with_plivo_rate_limiting_and_circuit_breaker(make_plivo_call()),
-            retryable_exceptions=(AsyncPlivoAPIError, aiohttp.ClientError, asyncio.TimeoutError),
+            retryable_exceptions=(AsyncPlivoAPIError,),
         )
 
         logger.info(
@@ -513,8 +516,13 @@ async def make_call(request: Request):
         raise HTTPException(status_code=503, detail="Telephony service temporarily unavailable")
     except AsyncPlivoAPIError as e:
         logger.error(f"Plivo API error in make_call: {e}", call_id=call_id)
-        # Map Plivo API errors to appropriate HTTP status codes
-        if e.status_code >= 500:
+        # Handle timeout errors specially to indicate potential success
+        if hasattr(e, 'error_code') and e.error_code in ["TIMEOUT", "RESPONSE_TIMEOUT"]:
+            logger.warning(f"Call may have succeeded despite timeout error", call_id=call_id)
+            # Return 202 (Accepted) to indicate the request was processed but outcome is uncertain
+            raise HTTPException(status_code=202, detail="Call initiated - outcome uncertain due to timeout")
+        # Map other Plivo API errors to appropriate HTTP status codes
+        elif e.status_code >= 500:
             raise HTTPException(status_code=503, detail="Telephony service error")
         elif e.status_code == 429:
             raise HTTPException(status_code=429, detail="Rate limit exceeded, please retry later")
@@ -553,10 +561,10 @@ async def make_call_via_twilio(request: Request):
 
         # Initialize retry mechanism with configured parameters
         retry_handler = RetryWithExponentialBackoff(
-            max_attempts=api_config.API_RETRY_MAX_ATTEMPTS,
-            initial_delay=api_config.API_RETRY_INITIAL_DELAY,
-            max_delay=api_config.API_RETRY_MAX_DELAY,
-            exponential_base=api_config.API_RETRY_EXPONENTIAL_BASE,
+            max_attempts=api_config.TELEPHONY_RETRY_MAX_ATTEMPTS,
+            initial_delay=api_config.TELEPHONY_RETRY_INITIAL_DELAY,
+            max_delay=api_config.TELEPHONY_RETRY_MAX_DELAY,
+            exponential_base=api_config.TELEPHONY_RETRY_EXPONENTIAL_BASE,
         )
 
         # Async Twilio call with rate limiting, circuit breaker, and retry logic
@@ -1747,6 +1755,70 @@ async def get_tts_file_api(text: str = Query(...)):
     except Exception as e:
         logger.error(f"Error retrieving TTS file from Redis: {e}")
         raise HTTPException(status_code=500, detail="Failed to retrieve TTS file from Redis.")
+
+
+@router.get("/status")
+async def get_pod_status():
+    """Get current pipecat deployment pod status and update calling agent backend. Temp comment"""
+
+    # Get actual pod status for this deployment
+    pod_result = subprocess.run(
+        ["kubectl", "get", "pods", "-l", "app.kubernetes.io/name=dv-pipecat", "-o", "json"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+    if pod_result.returncode != 0:
+        logger.error(f"Failed to get pod status: {pod_result.stderr}")
+        raise HTTPException(status_code=500, detail="Failed to get pod status")
+
+    pod_data = json.loads(pod_result.stdout)
+
+    # Count running and ready pods
+    active_pods = 0
+    for pod in pod_data.get("items", []):
+        pod_status = pod.get("status", {})
+        phase = pod_status.get("phase")
+        ready = pod_status.get("conditions", [])
+
+        # Check if pod is Running and Ready
+        is_running = phase == "Running"
+        is_ready = any(
+            condition.get("type") == "Ready" and condition.get("status") == "True"
+            for condition in ready
+        )
+
+        if is_running and is_ready:
+            active_pods += 1
+
+    capacity_per_pod = 5
+    current_concurrency = active_pods * capacity_per_pod
+
+    # Send concurrency update to calling agent backend
+    try:
+        calling_agent_url = api_config.CALLING_BACKEND_URL
+        update_url = f"{calling_agent_url}/admin/update-global-concurrency"
+        update_payload = {"current_concurrency": current_concurrency}
+
+        # Send POST request to calling agent backend with authentication
+        headers = {"X-ADMIN-API-KEY": api_config.ADMIN_API_KEY}
+
+        async with create_http_client_session() as session:
+            async with session.post(update_url, json=update_payload, headers=headers) as response:
+                if response.status == 200:
+                    response_json = await response.json()
+                    logger.info(f"Successfully updated calling agent backend: {response_json}")
+                else:
+                    response_text = await response.text()
+                    logger.error(f"Failed to update calling agent backend: {response_text}")
+    except Exception as e:
+        logger.error(f"Error updating calling agent backend: {e}")
+        # Don't fail the endpoint if backend update fails
+
+    return {
+        "current_concurrency": current_concurrency,
+    }
 
 
 @router.get("/healthcheck")

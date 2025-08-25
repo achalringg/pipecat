@@ -57,3 +57,30 @@ terminationGracePeriodSeconds: 270 # 4.5 minutes
 #     value: "staging"
 
 # Secrets are handled by GitHub Actions, not set here.
+
+# KEDA Configuration for staging
+keda:
+  enabled: true
+  jsonPath: "concurrency"
+  targetValue: "5"
+  minReplicaCount: 1
+  maxReplicaCount: 30
+  pollingInterval: 30
+  cooldownPeriod: 30
+  # Staging-optimized scaling behavior to prevent fluctuations
+  # Scale down stabilization set to 30 seconds for faster response
+  scaleDownStabilizationWindow: 900 # 15 minutes for staging
+  # Conservative scale down - only 25% at a time
+  scaleDownPercent: 25
+  # Scale down every 2 minutes
+  scaleDownPeriod: 120
+  # Faster scale up for staging responsiveness
+  scaleUpStabilizationWindow: 30
+  # Aggressive scale up - 100% at a time
+  scaleUpPercent: 100
+  # Scale up every 15 seconds
+  scaleUpPeriod: 15
+
+  # Staging fallback behavior
+  failureThreshold: 5 # More tolerant of temporary failures
+  fallbackReplicas: 30 # Higher fallback replicas for staging

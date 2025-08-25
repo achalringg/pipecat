@@ -619,13 +619,17 @@ class PipelineTask(BasePipelineTask):
                 await self.queue_frame(StopFrame())
             elif isinstance(frame, ErrorFrame):
                 if frame.fatal:
-                    logger.error(f"A fatal error occurred: {frame}", call_id=self._conversation_id)
+                    logger.error(
+                        "A fatal error occurred: {}", str(frame), call_id=self._conversation_id
+                    )
                     # Cancel all tasks downstream.
                     await self.queue_frame(CancelFrame())
                     # Tell the task we should stop.
                     await self.queue_frame(StopTaskFrame())
                 else:
-                    logger.warning(f"Something went wrong: {frame}", call_id=self._conversation_id)
+                    logger.warning(
+                        "Something went wrong: {}", str(frame), call_id=self._conversation_id
+                    )
             self._up_queue.task_done()
 
     async def _process_down_queue(self):
