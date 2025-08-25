@@ -112,6 +112,5 @@ def get_plivo_connector() -> aiohttp.TCPConnector:
         ttl_dns_cache=api_config.HTTP_CLIENT_DNS_CACHE_TTL,
         use_dns_cache=True,
         keepalive_timeout=60,  # Longer keepalive for telephony APIs
-        enable_cleanup_closed=True,
-        force_close=True,  # Force connection closure to avoid stale connections
+        enable_cleanup_closed=True
     )
