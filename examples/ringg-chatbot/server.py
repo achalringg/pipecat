@@ -477,10 +477,10 @@ async def make_call(request: Request):
 
         # Initialize retry mechanism with configured parameters
         retry_handler = RetryWithExponentialBackoff(
-            max_attempts=api_config.API_RETRY_MAX_ATTEMPTS,
-            initial_delay=api_config.API_RETRY_INITIAL_DELAY,
-            max_delay=api_config.API_RETRY_MAX_DELAY,
-            exponential_base=api_config.API_RETRY_EXPONENTIAL_BASE,
+            max_attempts=api_config.TELEPHONY_RETRY_MAX_ATTEMPTS,
+            initial_delay=api_config.TELEPHONY_RETRY_INITIAL_DELAY,
+            max_delay=api_config.TELEPHONY_RETRY_MAX_DELAY,
+            exponential_base=api_config.TELEPHONY_RETRY_EXPONENTIAL_BASE,
         )
 
         # Async Plivo call with rate limiting, circuit breaker, and retry logic
@@ -497,9 +497,10 @@ async def make_call(request: Request):
             )
 
         # Execute with rate limiting and circuit breaker protection
+        # Only retry non-timeout exceptions to prevent duplicate calls
         plivo_response = await retry_handler.execute(
             lambda: with_plivo_rate_limiting_and_circuit_breaker(make_plivo_call()),
-            retryable_exceptions=(AsyncPlivoAPIError, aiohttp.ClientError, asyncio.TimeoutError),
+            retryable_exceptions=(AsyncPlivoAPIError,),
         )
 
         logger.info(
@@ -515,8 +516,13 @@ async def make_call(request: Request):
         raise HTTPException(status_code=503, detail="Telephony service temporarily unavailable")
     except AsyncPlivoAPIError as e:
         logger.error(f"Plivo API error in make_call: {e}", call_id=call_id)
-        # Map Plivo API errors to appropriate HTTP status codes
-        if e.status_code >= 500:
+        # Handle timeout errors specially to indicate potential success
+        if hasattr(e, 'error_code') and e.error_code in ["TIMEOUT", "RESPONSE_TIMEOUT"]:
+            logger.warning(f"Call may have succeeded despite timeout error", call_id=call_id)
+            # Return 202 (Accepted) to indicate the request was processed but outcome is uncertain
+            raise HTTPException(status_code=202, detail="Call initiated - outcome uncertain due to timeout")
+        # Map other Plivo API errors to appropriate HTTP status codes
+        elif e.status_code >= 500:
             raise HTTPException(status_code=503, detail="Telephony service error")
         elif e.status_code == 429:
             raise HTTPException(status_code=429, detail="Rate limit exceeded, please retry later")
@@ -555,10 +561,10 @@ async def make_call_via_twilio(request: Request):
 
         # Initialize retry mechanism with configured parameters
         retry_handler = RetryWithExponentialBackoff(
-            max_attempts=api_config.API_RETRY_MAX_ATTEMPTS,
-            initial_delay=api_config.API_RETRY_INITIAL_DELAY,
-            max_delay=api_config.API_RETRY_MAX_DELAY,
-            exponential_base=api_config.API_RETRY_EXPONENTIAL_BASE,
+            max_attempts=api_config.TELEPHONY_RETRY_MAX_ATTEMPTS,
+            initial_delay=api_config.TELEPHONY_RETRY_INITIAL_DELAY,
+            max_delay=api_config.TELEPHONY_RETRY_MAX_DELAY,
+            exponential_base=api_config.TELEPHONY_RETRY_EXPONENTIAL_BASE,
         )
 
         # Async Twilio call with rate limiting, circuit breaker, and retry logic
