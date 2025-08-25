@@ -83,4 +83,4 @@ keda:
 
   # Staging fallback behavior
   failureThreshold: 5 # More tolerant of temporary failures
-  fallbackReplicas: 30 # Higher fallback replicas for staging
+  fallbackReplicas: 1 # Higher fallback replicas for staging
