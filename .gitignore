@@ -60,3 +60,6 @@ logs/*
 
 # Repomix
 repomix*
+
+# uv
+.python-version

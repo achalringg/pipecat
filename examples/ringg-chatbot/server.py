@@ -517,10 +517,12 @@ async def make_call(request: Request):
     except AsyncPlivoAPIError as e:
         logger.error(f"Plivo API error in make_call: {e}", call_id=call_id)
         # Handle timeout errors specially to indicate potential success
-        if hasattr(e, 'error_code') and e.error_code in ["TIMEOUT", "RESPONSE_TIMEOUT"]:
+        if hasattr(e, "error_code") and e.error_code in ["TIMEOUT", "RESPONSE_TIMEOUT"]:
             logger.warning(f"Call may have succeeded despite timeout error", call_id=call_id)
             # Return 202 (Accepted) to indicate the request was processed but outcome is uncertain
-            raise HTTPException(status_code=202, detail="Call initiated - outcome uncertain due to timeout")
+            raise HTTPException(
+                status_code=202, detail="Call initiated - outcome uncertain due to timeout"
+            )
         # Map other Plivo API errors to appropriate HTTP status codes
         elif e.status_code >= 500:
             raise HTTPException(status_code=503, detail="Telephony service error")

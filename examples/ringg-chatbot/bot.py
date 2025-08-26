@@ -261,13 +261,13 @@ async def run_bot(
             noise_filter_method = noise_filter_config.get("method", "pyrnn_filter")
             if noise_filter_method == "pyrnn_filter":
                 bot_logger.info("Using pyrnn_filter for filtering of noise")
-                noise_filter_obj = PyRnnNoiseLocalFilter(call_id = call_id or callback_call_id)
+                noise_filter_obj = PyRnnNoiseLocalFilter(call_id=call_id or callback_call_id)
             else:
                 bot_logger.info(
                     "No other noise filter method supported other than pyrnn_filter defaulting to that"
                 )
                 noise_filder_method = "pyrnn_filter"
-                noise_filter_obj = PyRnnNoiseLocalFilter(call_id = call_id or callback_call_id)
+                noise_filter_obj = PyRnnNoiseLocalFilter(call_id=call_id or callback_call_id)
         else:
             bot_logger.info("No noise filtering required")
             noise_filter_obj = None
@@ -353,7 +353,7 @@ async def run_bot(
         params=FastAPIWebsocketParams(
             audio_out_enabled=True,
             add_wav_header=False,
-            vad_enabled=True,
+            audio_in_enabled=True,
             vad_analyzer=vad_analyzer,
             turn_analyzer=turn_analyzer,
             audio_in_passthrough=True,
@@ -775,6 +775,7 @@ async def run_bot(
         # Pass the transport object to the cache function
 
         await say_with_cache(
+            task,
             tts,
             redis_client,
             use_tts_cache,

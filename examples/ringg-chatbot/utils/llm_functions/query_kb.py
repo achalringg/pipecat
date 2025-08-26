@@ -3,6 +3,8 @@ import time
 
 from weaviate.classes.query import Filter
 
+from pipecat.frames.frames import TTSSpeakFrame
+
 
 async def query_knowledge_base(
     function_name,
@@ -21,7 +23,7 @@ async def query_knowledge_base(
     if random.random() < 0.6:
         if len(pre_query_phrases) > 0:
             phrase = random.choice(pre_query_phrases)
-            await tts.say(phrase)
+            await tts.queue_frame(TTSSpeakFrame(phrase))
 
     logger.info(f"Querying knowledge base for question {tool_call_id}: {arguments['question']}")
     question = arguments["question"]

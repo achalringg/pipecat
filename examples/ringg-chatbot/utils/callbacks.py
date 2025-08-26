@@ -21,7 +21,7 @@ async def warning_callback(
 ):
     function_call_monitor.append("warning_callback_called")
     logger.debug("Idle warning: asking the user if they are present.")
-    # await tts.say("I couldn't catch that. Are you still there?")
+    # await tts.queueframe("I couldn't catch that. Are you still there?")
     role = "user" if llm_provider.startswith("google") else "system"
     if idle_processor.last_speaker == "user":
         message = {
