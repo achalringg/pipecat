@@ -801,6 +801,7 @@ def initialize_tts_service(
                 voice_id=voice,
                 params=input_params,
                 text_formatter=text_formatter,
+                voice_config=kwargs.get("voice_config", {}),
             )
         else:
             input_params = GoogleHttpTTSService.InputParams(
