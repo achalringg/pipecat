@@ -1830,14 +1830,14 @@ async def get_pod_status():
     # Send concurrency update to calling agent backend
     try:
         calling_agent_url = api_config.CALLING_BACKEND_URL
-        update_url = f"{calling_agent_url}/admin/update-global-concurrency"
+        update_url = f"{calling_agent_url}/admin/global/concurrency"
         update_payload = {"current_concurrency": current_concurrency}
 
         # Send POST request to calling agent backend with authentication
         headers = {"X-ADMIN-API-KEY": api_config.ADMIN_API_KEY}
 
         async with create_http_client_session() as session:
-            async with session.post(update_url, json=update_payload, headers=headers) as response:
+            async with session.patch(update_url, json=update_payload, headers=headers) as response:
                 if response.status == 200:
                     response_json = await response.json()
                     logger.info(f"Successfully updated calling agent backend: {response_json}")
