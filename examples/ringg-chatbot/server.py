@@ -1850,11 +1850,15 @@ async def get_pod_status():
 
 # WebRTC endpoints - only available in development/local
 if api_config.ENVIRONMENT in ["development", "local"]:
+
     @router.post("/api/offer")
     async def webrtc_offer(request: dict):
         """WebRTC offer endpoint following foundational SmallWebRTC pattern"""
         try:
-            from pipecat.transports.network.webrtc_connection import IceServer, SmallWebRTCConnection
+            from pipecat.transports.network.webrtc_connection import (
+                IceServer,
+                SmallWebRTCConnection,
+            )
             import uuid
 
             # Create WebRTC connection
@@ -1868,8 +1872,10 @@ if api_config.ENVIRONMENT in ["development", "local"]:
             # Default WebRTC call config
             call_config = {
                 "telephony_provider": "smallwebrtc",
-                "llm_provider": "google",
-                "llm_model": "gemini-2.5-flash-lite",
+                # "llm_provider": "google",
+                # "llm_model": "gemini-2.5-flash-lite",
+                "llm_provider": "groq",
+                "llm_model": "moonshotai/kimi-k2-instruct",
                 "stt_provider": "deepgram",
                 "stt_model": "nova-2",
                 "tts_provider": "google",
@@ -1889,7 +1895,9 @@ if api_config.ENVIRONMENT in ["development", "local"]:
             await set_call_config(call_id, call_config)
 
             # Start bot in background
-            asyncio.create_task(run_bot_webrtc(webrtc_connection, call_id, call_config, redis_client))
+            asyncio.create_task(
+                run_bot_webrtc(webrtc_connection, call_id, call_config, redis_client)
+            )
 
             logger.info(f"WebRTC connection established for call_id: {call_id}")
             return webrtc_connection.get_answer()
@@ -1902,7 +1910,6 @@ if api_config.ENVIRONMENT in ["development", "local"]:
         except Exception as e:
             logger.error(f"WebRTC offer error: {e}")
             raise HTTPException(status_code=500, detail=str(e))
-
 
     @router.get("/webrtc")
     async def webrtc_test_page():
