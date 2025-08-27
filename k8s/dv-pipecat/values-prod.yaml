@@ -66,7 +66,7 @@ terminationGracePeriodSeconds: 270 # 4.5 minutes
 
 # KEDA Configuration for production
 keda:
-  enabled: false
+  enabled: true
   jsonPath: "concurrency"
   targetValue: "5"
   minReplicaCount: 4

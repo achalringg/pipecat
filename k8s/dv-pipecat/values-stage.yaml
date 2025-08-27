@@ -64,7 +64,7 @@ keda:
   jsonPath: "concurrency"
   targetValue: "5"
   minReplicaCount: 1
-  maxReplicaCount: 30
+  maxReplicaCount: 2
   pollingInterval: 30
   cooldownPeriod: 30
   # Staging-optimized scaling behavior to prevent fluctuations
