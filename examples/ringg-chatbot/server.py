@@ -45,6 +45,7 @@ from utils.tts import (
     put_file_on_redis,
 )
 from utils.twilio_async_client import AsyncTwilioAPIError, cleanup_twilio_client, create_twilio_call
+from kubernetes import client, config
 
 # IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
 from pipecat.utils import logger_config
@@ -1770,56 +1771,61 @@ async def get_tts_file_api(text: str = Query(...)):
 
 @router.get("/status")
 async def get_pod_status():
-    """Get current pipecat deployment pod status and update calling agent backend. Temp comment"""
+    """Get current pipecat deployment pod status and update calling agent backend using Kubernetes Python client."""
 
-    # Get actual pod status for this deployment using async subprocess
     try:
-        proc = await asyncio.create_subprocess_exec(
-            "kubectl",
-            "get",
-            "pods",
-            "-l",
-            "app.kubernetes.io/name=dv-pipecat",
-            "-o",
-            "json",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
+        # Load in-cluster config (when running inside Kubernetes)
+        try:
+            config.load_incluster_config()
+            logger.info("Using in-cluster Kubernetes configuration")
+        except config.ConfigException:
+            # Fallback to default config (for local development)
+            config.load_kube_config()
+            logger.info("Using local Kubernetes configuration")
 
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10.0)
+        # Create API client
+        v1 = client.CoreV1Api()
+        namespace = "default"
 
-        if proc.returncode != 0:
-            logger.error(f"Failed to get pod status: {stderr.decode()}")
-            raise HTTPException(status_code=500, detail="Failed to get pod status")
+        # Get pods with label selector
+        label_selector = "app.kubernetes.io/name=dv-pipecat"
 
-        pod_data = json.loads(stdout.decode())
+        try:
+            # Get pods
+            pods_response = v1.list_namespaced_pod(
+                namespace=namespace, label_selector=label_selector
+            )
 
-    except asyncio.TimeoutError:
-        logger.error("Timeout getting pod status")
-        raise HTTPException(status_code=500, detail="Timeout getting pod status")
+            # Count running and ready pods
+            active_pods = 0
+            total_pods = len(pods_response.items)
+
+            for pod in pods_response.items:
+                pod_status = pod.status
+                phase = pod_status.phase
+                conditions = pod_status.conditions or []
+
+                # Check if pod is Running and Ready
+                is_running = phase == "Running"
+                is_ready = any(
+                    condition.type == "Ready" and condition.status == "True"
+                    for condition in conditions
+                )
+
+                if is_running and is_ready:
+                    active_pods += 1
+
+            logger.info(f"Found {total_pods} total pods, {active_pods} running and ready")
+
+            capacity_per_pod = 5
+            current_concurrency = active_pods * capacity_per_pod
+
+        except client.ApiException as e:
+            logger.error(f"Kubernetes API error: {e}")
+            raise HTTPException(status_code=500, detail=f"Failed to get pod status: {e}")
     except Exception as e:
         logger.error(f"Error getting pod status: {e}")
         raise HTTPException(status_code=500, detail="Failed to get pod status")
-
-    # Count running and ready pods
-    active_pods = 0
-    for pod in pod_data.get("items", []):
-        pod_status = pod.get("status", {})
-        phase = pod_status.get("phase")
-        ready = pod_status.get("conditions", [])
-
-        # Check if pod is Running and Ready
-        is_running = phase == "Running"
-        is_ready = any(
-            condition.get("type") == "Ready" and condition.get("status") == "True"
-            for condition in ready
-        )
-
-        if is_running and is_ready:
-            active_pods += 1
-
-    capacity_per_pod = 5
-    current_concurrency = active_pods * capacity_per_pod
 
     # Send concurrency update to calling agent backend
     try:
@@ -1842,9 +1848,7 @@ async def get_pod_status():
         logger.error(f"Error updating calling agent backend: {e}")
         # Don't fail the endpoint if backend update fails
 
-    return {
-        "current_concurrency": current_concurrency,
-    }
+    return {"current_concurrency": current_concurrency}
 
 
 # WebRTC endpoints - only available in development/local
