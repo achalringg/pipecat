@@ -22,6 +22,8 @@ On the root folder. run the following commands:
     - [Using Python](#using-python)
     - [Using Docker](#using-docker)
   - [Usage](#usage)
+- [Make sure ENVIRONMENT=development in your .env](#make-sure-environmentdevelopment-in-your-env)
+- [Visit: http://localhost:8765/client/](#visit-httplocalhost8765client)
 
 ## Features
 
@@ -115,3 +117,11 @@ rm -rf dist/
 python -m build
 twine upload dist/*
 But before that make sure you have access to the pypi dv account.
+
+
+  To test locally on your browser:
+  # Make sure ENVIRONMENT=development in your .env
+  python server.py
+  # Visit: http://localhost:8765/client/
+  To test a different call config, change the config dictionary inside  the /api/offer endpoint
+  @router.post("/api/offer")
