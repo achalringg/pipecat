@@ -1837,9 +1837,7 @@ async def get_pod_status():
         logger.error(f"Error updating calling agent backend: {e}")
         # Don't fail the endpoint if backend update fails
 
-    return {
-        "current_concurrency": current_concurrency,
-    }
+    return {"current_concurrency": current_concurrency}
 
 
 # WebRTC endpoints - only available in development/local
