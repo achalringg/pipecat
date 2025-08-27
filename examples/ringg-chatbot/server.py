@@ -46,6 +46,7 @@ from utils.tts import (
 )
 from utils.twilio_async_client import AsyncTwilioAPIError, cleanup_twilio_client, create_twilio_call
 from env_config import api_config
+from kubernetes import client, config
 
 # IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
 from pipecat.utils import logger_config
@@ -1759,56 +1760,61 @@ async def get_tts_file_api(text: str = Query(...)):
 
 @router.get("/status")
 async def get_pod_status():
-    """Get current pipecat deployment pod status and update calling agent backend. Temp comment"""
+    """Get current pipecat deployment pod status and update calling agent backend using Kubernetes Python client."""
 
-    # Get actual pod status for this deployment using async subprocess
     try:
-        proc = await asyncio.create_subprocess_exec(
-            "kubectl",
-            "get",
-            "pods",
-            "-l",
-            "app.kubernetes.io/name=dv-pipecat",
-            "-o",
-            "json",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
+        # Load in-cluster config (when running inside Kubernetes)
+        try:
+            config.load_incluster_config()
+            logger.info("Using in-cluster Kubernetes configuration")
+        except config.ConfigException:
+            # Fallback to default config (for local development)
+            config.load_kube_config()
+            logger.info("Using local Kubernetes configuration")
 
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10.0)
+        # Create API client
+        v1 = client.CoreV1Api()
+        namespace = "default"
 
-        if proc.returncode != 0:
-            logger.error(f"Failed to get pod status: {stderr.decode()}")
-            raise HTTPException(status_code=500, detail="Failed to get pod status")
+        # Get pods with label selector
+        label_selector = "app.kubernetes.io/name=dv-pipecat"
 
-        pod_data = json.loads(stdout.decode())
+        try:
+            # Get pods
+            pods_response = v1.list_namespaced_pod(
+                namespace=namespace, label_selector=label_selector
+            )
 
-    except asyncio.TimeoutError:
-        logger.error("Timeout getting pod status")
-        raise HTTPException(status_code=500, detail="Timeout getting pod status")
+            # Count running and ready pods
+            active_pods = 0
+            total_pods = len(pods_response.items)
+
+            for pod in pods_response.items:
+                pod_status = pod.status
+                phase = pod_status.phase
+                conditions = pod_status.conditions or []
+
+                # Check if pod is Running and Ready
+                is_running = phase == "Running"
+                is_ready = any(
+                    condition.type == "Ready" and condition.status == "True"
+                    for condition in conditions
+                )
+
+                if is_running and is_ready:
+                    active_pods += 1
+
+            logger.info(f"Found {total_pods} total pods, {active_pods} running and ready")
+
+            capacity_per_pod = 5
+            current_concurrency = active_pods * capacity_per_pod
+
+        except client.ApiException as e:
+            logger.error(f"Kubernetes API error: {e}")
+            raise HTTPException(status_code=500, detail=f"Failed to get pod status: {e}")
     except Exception as e:
         logger.error(f"Error getting pod status: {e}")
         raise HTTPException(status_code=500, detail="Failed to get pod status")
-
-    # Count running and ready pods
-    active_pods = 0
-    for pod in pod_data.get("items", []):
-        pod_status = pod.get("status", {})
-        phase = pod_status.get("phase")
-        ready = pod_status.get("conditions", [])
-
-        # Check if pod is Running and Ready
-        is_running = phase == "Running"
-        is_ready = any(
-            condition.get("type") == "Ready" and condition.get("status") == "True"
-            for condition in ready
-        )
-
-        if is_running and is_ready:
-            active_pods += 1
-
-    capacity_per_pod = 5
-    current_concurrency = active_pods * capacity_per_pod
 
     # Send concurrency update to calling agent backend
     try:
@@ -1834,6 +1840,91 @@ async def get_pod_status():
     return {
         "current_concurrency": current_concurrency,
     }
+
+
+# WebRTC endpoints - only available in development/local
+if api_config.ENVIRONMENT in ["development", "local"]:
+
+    @router.post("/api/offer")
+    async def webrtc_offer(request: dict):
+        """WebRTC offer endpoint following foundational SmallWebRTC pattern"""
+        try:
+            from pipecat.transports.network.webrtc_connection import (
+                IceServer,
+                SmallWebRTCConnection,
+            )
+            import uuid
+
+            # Create WebRTC connection
+            ice_servers = [IceServer(urls="stun:stun.l.google.com:19302")]
+            webrtc_connection = SmallWebRTCConnection(ice_servers)
+            await webrtc_connection.initialize(sdp=request["sdp"], type=request["type"])
+
+            # Generate call ID
+            call_id = f"webrtc_{uuid.uuid4().hex[:8]}"
+
+            # Default WebRTC call config
+            call_config = {
+                "telephony_provider": "smallwebrtc",
+                # "llm_provider": "google",
+                # "llm_model": "gemini-2.5-flash-lite",
+                "llm_provider": "groq",
+                "llm_model": "moonshotai/kimi-k2-instruct",
+                "stt_provider": "deepgram",
+                "stt_model": "nova-2",
+                "tts_provider": "google",
+                "voice": "Chirp3-HD-Charon",
+                "language": "en-US",
+                "intro_message": "Hey whats your name?",
+                "prompt": "You are Monica from Cred and can speak in Hindi and English based on the response language used by the user. Just converse with the user in the language of the user. If the conversation reaches a natureal conclusion only then use the function end_call to hang up.. Note: If the user asks you to wait 'stay_on_line(30, 'Okay I'll wait')' to notify user that you're waiting and to wait for  30s. Also, if in case you dont need to say/reply anything to the user just send empty string('').",
+                "mute_during_intro": True,
+                "language": "hi-IN",
+                "advanced_vad": True,
+                "idle_timeout_warning": 5,
+                "idle_timeout_end": 20,
+                "record": False,
+            }
+
+            # Store call config
+            await set_call_config(call_id, call_config)
+
+            # Start bot in background
+            asyncio.create_task(
+                run_bot_webrtc(webrtc_connection, call_id, call_config, redis_client)
+            )
+
+            logger.info(f"WebRTC connection established for call_id: {call_id}")
+            return webrtc_connection.get_answer()
+
+        except ImportError:
+            raise HTTPException(
+                status_code=500,
+                detail="SmallWebRTC not available. Install with: pip install 'pipecat-ai[smallwebrtc]'",
+            )
+        except Exception as e:
+            logger.error(f"WebRTC offer error: {e}")
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @router.get("/webrtc")
+    async def webrtc_test_page():
+        """Simple WebRTC test page based on foundational example"""
+        try:
+            from pipecat_ai_small_webrtc_prebuilt.frontend import SmallWebRTCPrebuiltUI
+
+            # If the prebuilt UI is available, redirect to it
+            return RedirectResponse(url="/client/")
+        except ImportError:
+            # Fallback to simple test page
+            html = """<!DOCTYPE html>
+<html><head><title>WebRTC Test - Ringg Chatbot</title></head>
+<body>
+<h1>WebRTC Test</h1>
+<p>Install SmallWebRTC prebuilt UI for full testing:</p>
+<code>pip install pipecat-ai-small-webrtc-prebuilt</code>
+<p>Then visit <a href="/client/">/client/</a></p>
+<p>Or use the foundational example at <code>examples/foundational/04-transports-small-webrtc.py</code></p>
+</body></html>"""
+            return HTMLResponse(html)
 
 
 @router.get("/healthcheck")
