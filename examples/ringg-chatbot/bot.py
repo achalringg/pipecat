@@ -89,8 +89,6 @@ from pipecat.transports.network.fastapi_websocket import (
     FastAPIWebsocketParams,
     FastAPIWebsocketTransport,
 )
-from pipecat.transports.network.small_webrtc import SmallWebRTCTransport
-from pipecat.transports.network.webrtc_connection import SmallWebRTCConnection
 
 # Initialize Environment Variables
 load_dotenv(override=True)
@@ -869,12 +867,20 @@ async def run_bot(
 
 
 async def run_bot_webrtc(
-    webrtc_connection: SmallWebRTCConnection,
+    webrtc_connection,  # Remove type hint to avoid import issues
     call_id: str,
     call_config: dict = None,
     redis_client: redis.Redis = None,
 ):
     """WebRTC wrapper for run_bot - minimal code duplication"""
+
+    # Import SmallWebRTC conditionally to avoid breaking production
+    try:
+        from pipecat.transports.network.small_webrtc import SmallWebRTCTransport
+    except ImportError:
+        raise ImportError(
+            "SmallWebRTC not available. Install with: pip install 'pipecat-ai[smallwebrtc]'"
+        )
 
     # Create SmallWebRTC transport
     transport = SmallWebRTCTransport(

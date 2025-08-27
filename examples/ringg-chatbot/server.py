@@ -3,13 +3,13 @@ import asyncio
 import json
 import os
 import re  # Import re for regex matching
+import subprocess
 import time  # Import time for sleep
 import traceback
 import urllib.parse
 from contextlib import asynccontextmanager
 from typing import Optional
 from urllib.parse import parse_qs
-import subprocess
 
 import aioboto3
 import aiohttp
@@ -45,7 +45,6 @@ from utils.tts import (
     put_file_on_redis,
 )
 from utils.twilio_async_client import AsyncTwilioAPIError, cleanup_twilio_client, create_twilio_call
-from env_config import api_config
 
 # IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
 from pipecat.utils import logger_config
