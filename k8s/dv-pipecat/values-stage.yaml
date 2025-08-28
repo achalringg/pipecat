@@ -61,8 +61,8 @@ terminationGracePeriodSeconds: 270 # 4.5 minutes
 # KEDA Configuration for staging
 keda:
   enabled: true
-  jsonPath: "concurrency"
-  targetValue: "5"
+  jsonPath: "predicted_pods"
+  targetValue: "1"
   minReplicaCount: 1
   maxReplicaCount: 2
   pollingInterval: 30
