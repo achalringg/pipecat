@@ -44,11 +44,12 @@ spec:
       name: {{ include "dv-pipecat.fullname" . }}-http-auth
     metadata:
       # The URL of your API
-      url: "https://67397cb486a3.ngrok-free.app/ca/api/v0/admin/global/predicted-concurrency"
+      # url: "https://67397cb486a3.ngrok-free.app/ca/api/v0/admin/global/predicted-pods"
+      url: {{ .Values.CALLING_BACKEND_URL }}/admin/global/predicted-pods
       # The JMESPath to find the number in the JSON response  
-      valueLocation: {{ .Values.keda.jsonPath | default "concurrency" | quote }}
+      valueLocation: {{ .Values.keda.jsonPath | default "predicted_pods" | quote }}
       # This is the divisor. KEDA calculates: desired_pods = (api_value / targetValue)
-      targetValue: {{ .Values.keda.targetValue | default "5" | quote }}
+      targetValue: {{ .Values.keda.targetValue | default "1" | quote }}
       # Authentication configuration
       authMode: "apiKey"
       method: "header"
