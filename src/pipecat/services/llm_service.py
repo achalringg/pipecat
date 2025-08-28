@@ -254,9 +254,11 @@ class LLMService(AIService):
             await self._handle_interruptions(frame)
 
     async def _handle_interruptions(self, _: StartInterruptionFrame):
+        # logger.info("In LLM Handling interruptions")
         for function_name, entry in self._functions.items():
             if entry.cancel_on_interruption:
                 await self._cancel_function_call(function_name)
+        # logger.info("in LLM Interruptions handled")
 
     def register_function(
         self,

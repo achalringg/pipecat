@@ -7,7 +7,7 @@ from pipecat.frames.frames import (
     CancelFrame,
     EndFrame,
     Frame,
-    LLMMessagesFrame,
+    LLMMessagesAppendFrame,
     StartUserIdleProcessorFrame,
     StopUserIdleProcessorFrame,
     TranscriptionFrame,
@@ -57,13 +57,13 @@ class StayOnLineProcessor(FrameProcessor):
             self.logger.info(f"Hold timeout of {timeout} seconds reached.")
             if self._context:
                 role = "user" if self._llm_provider.startswith("google") else "system"
-                self._context.add_message(
+                new_messages = [
                     {
                         "role": role,
                         "content": f"The {timeout}s wait period just ended. ",
                     }
-                )
-                await self.push_frame(LLMMessagesFrame(self._context.messages))
+                ]
+                await self.push_frame(LLMMessagesAppendFrame(messages=new_messages, run_llm=True))
             await self._end_hold()
         except asyncio.CancelledError:
             self.logger.debug("Hold timeout task cancelled.")

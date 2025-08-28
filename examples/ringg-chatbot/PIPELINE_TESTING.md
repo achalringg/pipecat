@@ -85,8 +85,8 @@ PIPECAT PIPELINE TEST - Frame Sequence Simulation
 14:32:15.469 | INFO     | → Transcription: 'Hello, I need help with my account' (final)
 14:32:15.472 | INFO     | [FrameLogger] Frame #5 at 336.1ms: BotInterruptionFrame - Direction: UPSTREAM
 14:32:15.473 | INFO     | → Bot Interruption Frame detected! (flows upstream)
-14:32:15.474 | INFO     | [FrameLogger] Frame #6 at 337.8ms: OpenAILLMContextFrame - Direction: DOWNSTREAM
-14:32:15.475 | INFO     | → LLM Context Frame: 2 messages
+14:32:15.474 | INFO     | [FrameLogger] Frame #6 at 337.8ms: LLMMessagesAppendFrame - Direction: DOWNSTREAM
+14:32:15.475 | INFO     | → LLM Messages Append Frame: 2 messages (run_llm=True)
 14:32:15.476 | INFO     |     [0] system: You are a helpful customer service assistant for a telecommunications company...
 14:32:15.477 | INFO     |     [1] user: Hello, I need help with my account
 14:32:15.478 | INFO     | [FrameLogger] Frame #7 at 340.2ms: StartInterruptionFrame - Direction: DOWNSTREAM

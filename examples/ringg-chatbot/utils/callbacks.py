@@ -3,7 +3,7 @@ from typing import Any, Optional, Union
 from utils.llm_functions.end_call_handler import end_call
 
 from pipecat.frames.frames import (  # noqa: D100
-    LLMMessagesFrame,
+    LLMMessagesAppendFrame,
 )
 from pipecat.processors.two_stage_user_idle_processor import (
     TwoStageUserIdleProcessor,
@@ -47,8 +47,8 @@ async def warning_callback(
     #     #     )
     #     # )
     # else:
-    context.add_message(message)
-    await user_idle.push_frame(LLMMessagesFrame(context.messages))
+    # context.add_message(message)
+    await user_idle.push_frame(LLMMessagesAppendFrame([message], run_llm=True))
 
 
 async def end_callback(

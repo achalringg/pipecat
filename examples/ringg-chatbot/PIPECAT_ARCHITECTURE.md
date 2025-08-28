@@ -29,7 +29,7 @@ Frame (Base)
 │   ├── TextFrame      # Basic text content
 │   ├── AudioRawFrame  # Audio data
 │   ├── ImageRawFrame  # Image data
-│   └── LLMMessagesFrame  # LLM context
+│   └── LLMMessagesAppendFrame  # LLM context updates
 └── ControlFrame      # Queued control flow
     ├── EndFrame       # Graceful shutdown
     └── LLMFullResponseStartFrame/EndFrame
@@ -43,7 +43,7 @@ Frame (Base)
 - `InputAudioRawFrame` (user audio has priority)
 
 **DataFrames and ControlFrames** are **queued** for ordered processing:
-- `TextFrame`, `AudioRawFrame`, `LLMMessagesFrame`
+- `TextFrame`, `AudioRawFrame`, `LLMMessagesAppendFrame`
 - `EndFrame`, `LLLFullResponseStartFrame`
 
 ### Frame Metadata System
@@ -79,10 +79,10 @@ InterimTranscriptionFrame  # STT transcription (partial)
 
 **LLM Context Frames:**
 ```python
-LLMMessagesFrame       # Trigger LLM completion
-LLMMessagesAppendFrame # Add to current context
-LLMMessagesUpdateFrame # Replace context messages
+LLMMessagesAppendFrame # Add messages and optionally trigger LLM (run_llm=True)
+LLMMessagesUpdateFrame # Replace context messages and optionally trigger LLM
 LLMSetToolsFrame       # Set function calling tools
+OpenAILLMContextFrame  # OpenAI-specific context management
 ```
 
 ## Pipeline Architecture
@@ -235,7 +235,7 @@ class TTSService(AIService):
 **Frame Processing Integration:**
 ```python
 # Services receive specific frame types
-LLMService:          LLMMessagesFrame → LLMTextFrame
+LLMService:          LLMMessagesAppendFrame → LLMTextFrame
 STTService:          AudioRawFrame → TranscriptionFrame  
 TTSService:          TextFrame → TTSAudioRawFrame
 VisionService:       VisionImageRawFrame → TextFrame
@@ -343,7 +343,7 @@ AudioBufferProcessor     # Audio buffering and timing
 
 **Context Flow:**
 ```
-TranscriptionFrame → UserContextAggregator → LLMMessagesFrame
+TranscriptionFrame → UserContextAggregator → LLMMessagesAppendFrame
 LLMTextFrame → AssistantContextAggregator → Updated Context
 ```
 
@@ -365,7 +365,7 @@ pipeline = Pipeline([
 
 # 2. Frame Flow
 InputAudioRawFrame → STTService → TranscriptionFrame 
-    → LLMUserContextAggregator → LLMMessagesFrame
+    → LLMUserContextAggregator → LLMMessagesAppendFrame
     → LLMService → LLMTextFrame
     → LLMAssistantContextAggregator → Context Update
     → TTSService → TTSAudioRawFrame → Transport
@@ -378,10 +378,10 @@ InputAudioRawFrame → STTService → TranscriptionFrame
 llm_service.register_function("weather_lookup", weather_handler)
 
 # 2. Processing Flow
-LLMMessagesFrame → LLMService → FunctionCallsStartedFrame
+LLMMessagesAppendFrame → LLMService → FunctionCallsStartedFrame
     → FunctionCallInProgressFrame → [Function Execution]
     → FunctionCallResultFrame → [Context Update]
-    → LLMMessagesFrame → [Continue LLM Processing]
+    → LLMMessagesAppendFrame → [Continue LLM Processing]
 ```
 
 ### Interruption Handling Flow

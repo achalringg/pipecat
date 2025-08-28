@@ -541,7 +541,8 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
                     self.logger.debug(
                         "Triggering interruption - pushing BotInterruptionFrame and aggregation"
                     )
-                    await self.push_frame(BotInterruptionFrame(), FrameDirection.UPSTREAM)
+                    # await self.push_frame(BotInterruptionFrame(), FrameDirection.UPSTREAM)
+                    await self.push_frame(StartInterruptionFrame(), FrameDirection.DOWNSTREAM)
                     self.logger.debug("Pushed BotInterruptionFrame")
                 # No interruption config - normal behavior (always push aggregation)
                 await self._process_aggregation()

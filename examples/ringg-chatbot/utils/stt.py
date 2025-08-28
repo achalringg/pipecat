@@ -147,6 +147,7 @@ def initialize_stt_service(
 
         stt = GladiaSTTService(
             api_key=api_config.GLADIA_API_KEY,
+            region="us-west",
             params=params,  # Pass the configured params object
             audio_passthrough=record_locally,
             vocab=vocab,  # Pass vocab via kwargs
