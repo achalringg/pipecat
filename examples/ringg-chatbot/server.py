@@ -46,6 +46,7 @@ from utils.tts import (
 )
 from utils.twilio_async_client import AsyncTwilioAPIError, cleanup_twilio_client, create_twilio_call
 from env_config import api_config
+from kubernetes_asyncio import client as async_client, config as async_config
 
 # IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
 from pipecat.utils import logger_config
@@ -64,17 +65,26 @@ redis_client = None
 is_shutting_down = False
 DOCKER_KILL_TIMEOUT = 240
 
+# Global async Kubernetes client
+k8s_client = None
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Initialize connection
-    global redis_pool, redis_client, is_shutting_down
+    global redis_pool, redis_client, is_shutting_down, k8s_client
 
     # Initialize connections
     # Set decode_responses=False to handle binary data like cached MP3s correctly
     redis_pool = redis.ConnectionPool.from_url(REDIS_URL, decode_responses=False)
     redis_client = redis.Redis.from_pool(redis_pool)
     logger.info("Redis connection pool initialized (decode_responses=False)")
+
+    # Initialize async Kubernetes client
+    if api_config.ENVIRONMENT in ["production", "staging"]:
+        async_config.load_incluster_config()
+        k8s_client = async_client.CoreV1Api()
+        logger.info("Using in-cluster Kubernetes configuration and initialized k8s client")
 
     # Initialize Smart Turn analyzer pool for zero-latency turn detection
     # try:
@@ -119,6 +129,11 @@ async def lifespan(app: FastAPI):
     # Clean up HTTP client sessions
     await cleanup_plivo_session()
     await cleanup_twilio_client()
+
+    # Clean up Kubernetes client
+    if k8s_client:
+        await k8s_client.api_client.close()
+        logger.info("Kubernetes client closed")
 
     logger.info("Graceful shutdown completed")
     # Wait for active websocket connections to finish (with timeout)
@@ -517,10 +532,12 @@ async def make_call(request: Request):
     except AsyncPlivoAPIError as e:
         logger.error(f"Plivo API error in make_call: {e}", call_id=call_id)
         # Handle timeout errors specially to indicate potential success
-        if hasattr(e, 'error_code') and e.error_code in ["TIMEOUT", "RESPONSE_TIMEOUT"]:
+        if hasattr(e, "error_code") and e.error_code in ["TIMEOUT", "RESPONSE_TIMEOUT"]:
             logger.warning(f"Call may have succeeded despite timeout error", call_id=call_id)
             # Return 202 (Accepted) to indicate the request was processed but outcome is uncertain
-            raise HTTPException(status_code=202, detail="Call initiated - outcome uncertain due to timeout")
+            raise HTTPException(
+                status_code=202, detail="Call initiated - outcome uncertain due to timeout"
+            )
         # Map other Plivo API errors to appropriate HTTP status codes
         elif e.status_code >= 500:
             raise HTTPException(status_code=503, detail="Telephony service error")
@@ -1322,9 +1339,13 @@ async def exotel_hangup_callback(
         elif request.query_params.get("Direction") == "incoming":
             url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound/status"
             logger.info(f"Request query for exotel inbound: {dict(request_query)}")
-            call_status = request_query.get("Stream[Status]")
-            recording_url = request_query.get("Stream[RecordingUrl]")
-            duration = request_query.get("Stream[Duration]")
+            call_status = request_query.get("Stream[Status]") or request_query.get("DialCallStatus")
+            recording_url = request_query.get("Stream[RecordingUrl]") or request_query.get(
+                "RecordingUrl"
+            )
+            duration = request_query.get("Stream[Duration]") or request_query.get(
+                "DialCallDuration"
+            )
             call_sid = request_query.get("CallSid")
 
             async with create_http_client_session() as session:
@@ -1759,68 +1780,63 @@ async def get_tts_file_api(text: str = Query(...)):
 
 @router.get("/status")
 async def get_pod_status():
-    """Get current pipecat deployment pod status and update calling agent backend. Temp comment"""
+    """Get current pipecat deployment pod status and update calling agent backend using async Kubernetes client."""
 
-    # Get actual pod status for this deployment using async subprocess
+    global k8s_client
+
+    # Check if Kubernetes client is available
+    if k8s_client is None:
+        logger.error("Kubernetes client not initialized")
+        raise HTTPException(status_code=500, detail="Kubernetes client not available")
+
     try:
-        proc = await asyncio.create_subprocess_exec(
-            "kubectl",
-            "get",
-            "pods",
-            "-l",
-            "app.kubernetes.io/name=dv-pipecat",
-            "-o",
-            "json",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
+        namespace = "default"
+        label_selector = "app.kubernetes.io/name=dv-pipecat"
 
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10.0)
+        try:
+            # Use async Kubernetes client
+            pods_response = await k8s_client.list_namespaced_pod(
+                namespace=namespace, label_selector=label_selector
+            )
 
-        if proc.returncode != 0:
-            logger.error(f"Failed to get pod status: {stderr.decode()}")
-            raise HTTPException(status_code=500, detail="Failed to get pod status")
+            # Count running and ready pods
+            active_pods = 0
+            total_pods = len(pods_response.items)
 
-        pod_data = json.loads(stdout.decode())
+            for pod in pods_response.items:
+                pod_status = pod.status
+                phase = pod_status.phase
+                conditions = pod_status.conditions or []
 
-    except asyncio.TimeoutError:
-        logger.error("Timeout getting pod status")
-        raise HTTPException(status_code=500, detail="Timeout getting pod status")
+                # Check if pod is Running and Ready
+                is_running = phase == "Running"
+                is_ready = any(
+                    condition.type == "Ready" and condition.status == "True"
+                    for condition in conditions
+                )
+
+                if is_running and is_ready:
+                    active_pods += 1
+
+            logger.info(f"Found {total_pods} total pods, {active_pods} running and ready")
+        except async_client.ApiException as e:
+            logger.error(f"Kubernetes API error: {e}")
+            raise HTTPException(status_code=500, detail=f"Failed to get pod status: {e}")
     except Exception as e:
         logger.error(f"Error getting pod status: {e}")
         raise HTTPException(status_code=500, detail="Failed to get pod status")
 
-    # Count running and ready pods
-    active_pods = 0
-    for pod in pod_data.get("items", []):
-        pod_status = pod.get("status", {})
-        phase = pod_status.get("phase")
-        ready = pod_status.get("conditions", [])
-
-        # Check if pod is Running and Ready
-        is_running = phase == "Running"
-        is_ready = any(
-            condition.get("type") == "Ready" and condition.get("status") == "True"
-            for condition in ready
-        )
-
-        if is_running and is_ready:
-            active_pods += 1
-
-    capacity_per_pod = 5
-    current_concurrency = active_pods * capacity_per_pod
-
     # Send concurrency update to calling agent backend
     try:
         calling_agent_url = api_config.CALLING_BACKEND_URL
-        update_url = f"{calling_agent_url}/admin/update-global-concurrency"
-        update_payload = {"current_concurrency": current_concurrency}
+        update_url = f"{calling_agent_url}/admin/global/pods"
+        update_payload = {"pods": active_pods}
 
         # Send POST request to calling agent backend with authentication
         headers = {"X-ADMIN-API-KEY": api_config.ADMIN_API_KEY}
 
         async with create_http_client_session() as session:
-            async with session.post(update_url, json=update_payload, headers=headers) as response:
+            async with session.patch(update_url, json=update_payload, headers=headers) as response:
                 if response.status == 200:
                     response_json = await response.json()
                     logger.info(f"Successfully updated calling agent backend: {response_json}")
@@ -1831,9 +1847,7 @@ async def get_pod_status():
         logger.error(f"Error updating calling agent backend: {e}")
         # Don't fail the endpoint if backend update fails
 
-    return {
-        "current_concurrency": current_concurrency,
-    }
+    return {"pods": active_pods}
 
 
 @router.get("/healthcheck")

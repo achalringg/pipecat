@@ -23,6 +23,8 @@ pydub==0.25.1
 jsonpath-ng==1.7.0
 groq
 twilio==9.6.3
+# Kubernetes Python client
+kubernetes_asyncio==29.0.0
 # PyTorch CPU-only for pyrnnoise
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch

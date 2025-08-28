@@ -22,7 +22,29 @@ serviceAccount:
   annotations: {}
   # The name of the service account to use.
   # If not set and create is true, a name is generated using the fullname template
-  name: ""
+  name: "default"
+
+# RBAC Configuration
+rbac:
+  # Specifies whether RBAC resources should be created
+  create: true
+  # ClusterRole configuration
+  clusterRole:
+    # Rules for the ClusterRole
+    rules:
+      - apiGroups: [""]
+        resources: ["pods"]
+        verbs: ["get", "list"]
+      - apiGroups: ["apps"]
+        resources: ["deployments"]
+        verbs: ["get", "list"]
+      - apiGroups: [""]
+        resources: ["namespaces"]
+        verbs: ["get"]
+  # ClusterRoleBinding configuration
+  clusterRoleBinding:
+    # Whether to create a ClusterRoleBinding
+    create: true
 
 podAnnotations: {}
 podLabels: {}
@@ -107,9 +129,9 @@ envFrom:
 keda:
   enabled: false
   # JSON path to extract the scheduled calls value
-  jsonPath: "concurrency"
+  jsonPath: "predicted_pods"
   # Target value for scaling (calls per pod)
-  targetValue: "5"
+  targetValue: "1"
   # HTTP method for API calls
   httpMethod: "GET"
   # Custom HTTP headers (optional)
