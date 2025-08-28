@@ -81,7 +81,7 @@ async def lifespan(app: FastAPI):
     logger.info("Redis connection pool initialized (decode_responses=False)")
 
     # Initialize async Kubernetes client
-    if api_config.ENVIRONMENT == "production" or api_config.ENVIRONMENT == "staging":
+    if api_config.ENVIRONMENT in ["production", "staging"]:
         async_config.load_incluster_config()
         k8s_client = async_client.CoreV1Api()
         logger.info("Using in-cluster Kubernetes configuration and initialized k8s client")
