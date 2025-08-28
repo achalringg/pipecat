@@ -6,8 +6,12 @@ from pipecat.frames.frames import STTUpdateSettingsFrame, TTSUpdateSettingsFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.google.tts import language_to_google_tts_language
 from pipecat.services.tts_service import TTSService
+from pipecat.services.google.tts import GoogleTTSService
+from pipecat.services.azure import AzureTTSService
 from pipecat.transcriptions.language import Language
 from google.cloud import texttospeech_v1
+
+from typing import Union
 
 # Define language mapping
 LANGUAGE_MAP = {
@@ -41,7 +45,7 @@ async def switch_language_handler(
     tool_call_id: str,
     args: dict,
     llm: FrameProcessor,
-    tts: TTSService,
+    tts: Union[TTSService, GoogleTTSService],
     tts_provider: str,
     context,
     result_callback: callable,
@@ -74,7 +78,7 @@ async def switch_language_handler(
             bot_logger.info(f"Pushed TTSUpdateSettingsFrame for {language_name} downstream")
             success_message = f"Switched language to {language_name}."
         if tts_provider == "google":
-            if "chirp" in voice.lower():
+            if "chirp" in voice.lower() and isinstance(tts, GoogleTTSService):
                 if tts._voice_config.get("is_clone", False):
                     tts._voice = texttospeech_v1.VoiceSelectionParams(
                         language_code=str(language_to_google_tts_language(language_enum)).lower(),
