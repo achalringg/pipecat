@@ -20,7 +20,8 @@ from num_to_words.utils.constants import SUPPORTED_LANGUAGES as NUM2WORDS_SUPPOR
 from pydub import AudioSegment
 
 from pipecat.audio.resamplers.soxr_resampler import SOXRAudioResampler
-from pipecat.frames.frames import TTSAudioRawFrame
+from pipecat.frames.frames import TTSAudioRawFrame, TTSSpeakFrame
+from pipecat.pipeline.task import PipelineTask
 from pipecat.services.azure.tts import AzureTTSService
 from pipecat.services.cartesia.tts import CartesiaHttpTTSService, CartesiaTTSService
 from pipecat.services.deepgram.tts import DeepgramTTSService
@@ -800,6 +801,7 @@ def initialize_tts_service(
                 voice_id=voice,
                 params=input_params,
                 text_formatter=text_formatter,
+                voice_config=kwargs.get("voice_config", {}),
             )
         else:
             input_params = GoogleHttpTTSService.InputParams(
@@ -852,6 +854,7 @@ def initialize_tts_service(
 
 
 async def say_with_cache(
+    task: PipelineTask,
     tts_service,
     redis_client: redis.Redis,
     use_cache: bool,
@@ -903,7 +906,7 @@ async def say_with_cache(
 
     logger.info("Using live TTS service (via pipeline).")
     if tts_service is not None:
-        await tts_service.say(text)
+        await task.queue_frame(TTSSpeakFrame(text))
     return False
 
 

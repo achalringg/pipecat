@@ -32,3 +32,4 @@ torchvision
 torchaudio
 # Audio noise reduction
 pyrnnoise
+pipecat-ai-small-webrtc-prebuilt

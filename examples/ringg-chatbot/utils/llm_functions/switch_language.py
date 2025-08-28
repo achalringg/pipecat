@@ -6,7 +6,12 @@ from pipecat.frames.frames import STTUpdateSettingsFrame, TTSUpdateSettingsFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.google.tts import language_to_google_tts_language
 from pipecat.services.tts_service import TTSService
+from pipecat.services.google.tts import GoogleTTSService
+from pipecat.services.azure import AzureTTSService
 from pipecat.transcriptions.language import Language
+from google.cloud import texttospeech_v1
+
+from typing import Union
 
 # Define language mapping
 LANGUAGE_MAP = {
@@ -40,7 +45,7 @@ async def switch_language_handler(
     tool_call_id: str,
     args: dict,
     llm: FrameProcessor,
-    tts: TTSService,
+    tts: Union[TTSService, GoogleTTSService],
     tts_provider: str,
     context,
     result_callback: callable,
@@ -71,27 +76,46 @@ async def switch_language_handler(
             tts_update_frame = TTSUpdateSettingsFrame(settings={"language": language_enum})
             await llm.push_frame(tts_update_frame, FrameDirection.DOWNSTREAM)
             bot_logger.info(f"Pushed TTSUpdateSettingsFrame for {language_name} downstream")
+            success_message = f"Switched language to {language_name}."
         if tts_provider == "google":
-            if "chirp" in voice.lower():
-                current_language = tts._settings["language"]
-                voice = voice.lower().replace(current_language.lower() + "-", "")
-                voice = f"{str(language_to_google_tts_language(language_enum)).lower()}-{str(voice).lower()}"
+            if "chirp" in voice.lower() and isinstance(tts, GoogleTTSService):
+                if tts._voice_config.get("is_clone", False):
+                    tts._voice = texttospeech_v1.VoiceSelectionParams(
+                        language_code=str(language_to_google_tts_language(language_enum)).lower(),
+                        voice_clone=tts._voice_clone_params,
+                    )
+                    success_message = f"Switched language to {language_name}."
+                else:
+                    current_language = tts._settings["language"]
+                    voice = voice.lower().replace(current_language.lower() + "-", "")
+                    voice = f"{str(language_to_google_tts_language(language_enum)).lower()}-{str(voice).lower()}"
+                    bot_logger.info(
+                        f"chirp voice changing from currnet_voice {current_language}, voice: {voice}, language: {language_enum}"
+                    )
+                    # print(
+                    #     f"chirp voice changing from currnet_voice {current_language}, voice: {voice}, language: {language_enum}"
+                    # )
+                    tts_update_frame = TTSUpdateSettingsFrame(
+                        settings={"language": language_enum, "voice": voice}
+                    )
+
+                    await llm.push_frame(tts_update_frame, FrameDirection.DOWNSTREAM)
+                    # print(f"Pushed TTSUpdateSettingsFrame for {language_name} downstream")
+                    bot_logger.info(f"Pushed TTSUpdateSettingsFrame for {language_name} downstream")
+                    success_message = f"Switched language to {language_name}."
+            else:
                 bot_logger.info(
-                    f"chirp voice changing from currnet_voice {current_language}, voice: {voice}, language: {language_enum}"
+                    f"Switching language not supported for this TTS provider {tts_provider} and voice {voice}- not chirp"
                 )
-                # print(
-                #     f"chirp voice changing from currnet_voice {current_language}, voice: {voice}, language: {language_enum}"
-                # )
-            tts_update_frame = TTSUpdateSettingsFrame(
-                settings={"language": language_enum, "voice": voice}
+                success_message = f"Switching language not supported for this TTS provider {tts_provider} and voice {voice}- not chirp"
+        else:
+            bot_logger.info(
+                f"Switching language not supported for this TTS provider {tts_provider}"
+            )
+            success_message = (
+                f"Switching language not supported for this TTS provider {tts_provider}"
             )
 
-            await llm.push_frame(tts_update_frame, FrameDirection.DOWNSTREAM)
-            # print(f"Pushed TTSUpdateSettingsFrame for {language_name} downstream")
-            bot_logger.info(f"Pushed TTSUpdateSettingsFrame for {language_name} downstream")
-
-        success_message = f"Switched language to {language_name}."
-        bot_logger.info(success_message)
         await result_callback({"status": success_message})
 
     except Exception as e:
