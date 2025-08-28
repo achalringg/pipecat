@@ -15,6 +15,7 @@ env:
   HELM_RELEASE_NAME: dv-pipecat
   CLUSTER: desivocal-prod-us-e1-cluster
   CLUSTER_ZONE: us-east1
+  SECRETS_JSON: ${{ secrets.PROD_SECRETS_JSON }}
 
 jobs:
   promote:
@@ -24,6 +25,9 @@ jobs:
       id-token: write # Required for Workload Identity Federation
     steps:
     - uses: actions/checkout@v4
+
+    - name: Install jq
+      run: sudo apt-get update && sudo apt-get install -y jq
 
     - uses: google-github-actions/auth@v2
       with:
@@ -51,8 +55,21 @@ jobs:
     # 1  roll stable Deployment to desired image
     - name: Upgrade stable release
       run: |
+        PROD_ADMIN_API_KEY=$(echo "$SECRETS_JSON" | jq -r '.ADMIN_API_KEY // empty')
+        if [ -z "$PROD_ADMIN_API_KEY" ]; then
+          echo "❌ ADMIN_API_KEY not found in SECRETS_JSON"
+          exit 1
+        fi
+        PROD_CALLING_BACKEND_URL=$(echo "$SECRETS_JSON" | jq -r '.CALLING_BACKEND_URL // empty')
+        if [ -z "$PROD_CALLING_BACKEND_URL" ]; then
+          echo "❌ CALLING_BACKEND_URL not found in SECRETS_JSON"
+          exit 1
+        fi
+        echo "🚀 Promoting to stable production..."
         helm upgrade $HELM_RELEASE_NAME ./k8s/dv-pipecat \
           -f ./k8s/dv-pipecat/values-prod.yaml \
           --set image.repository=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME \
           --set image.tag=${{ steps.tag.outputs.TAG }} \
+          --set ADMIN_API_KEY="${PROD_ADMIN_API_KEY}" \
+          --set CALLING_BACKEND_URL="${PROD_CALLING_BACKEND_URL}" \
           --namespace default
