@@ -7,3 +7,7 @@ env:
 
 service:
   create: false # So that canary will not create new service
+
+# Disable KEDA for canary - we only want production to be scaled
+keda:
+  enabled: false
