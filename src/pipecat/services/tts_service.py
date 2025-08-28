@@ -114,9 +114,6 @@ class TTSService(AIService):
         self._transport_destination: Optional[str] = transport_destination
 
         self._tracing_enabled: bool = False
-        self._voice_config: Dict[str, Any] = {}
-        self._voice = None
-        self._voice_clone_params = None
 
 
         if text_filter:
