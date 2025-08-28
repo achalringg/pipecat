@@ -45,7 +45,8 @@ from utils.tts import (
     put_file_on_redis,
 )
 from utils.twilio_async_client import AsyncTwilioAPIError, cleanup_twilio_client, create_twilio_call
-from kubernetes import client, config
+from env_config import api_config
+from kubernetes_asyncio import client as async_client, config as async_config
 
 # IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
 from pipecat.utils import logger_config
@@ -64,17 +65,26 @@ redis_client = None
 is_shutting_down = False
 DOCKER_KILL_TIMEOUT = 240
 
+# Global async Kubernetes client
+k8s_client = None
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Initialize connection
-    global redis_pool, redis_client, is_shutting_down
+    global redis_pool, redis_client, is_shutting_down, k8s_client
 
     # Initialize connections
     # Set decode_responses=False to handle binary data like cached MP3s correctly
     redis_pool = redis.ConnectionPool.from_url(REDIS_URL, decode_responses=False)
     redis_client = redis.Redis.from_pool(redis_pool)
     logger.info("Redis connection pool initialized (decode_responses=False)")
+
+    # Initialize async Kubernetes client
+    if api_config.ENVIRONMENT == "production" or api_config.ENVIRONMENT == "staging":
+        async_config.load_incluster_config()
+        k8s_client = async_client.CoreV1Api()
+        logger.info("Using in-cluster Kubernetes configuration and initialized k8s client")
 
     # Initialize Smart Turn analyzer pool for zero-latency turn detection
     # try:
@@ -119,6 +129,11 @@ async def lifespan(app: FastAPI):
     # Clean up HTTP client sessions
     await cleanup_plivo_session()
     await cleanup_twilio_client()
+
+    # Clean up Kubernetes client
+    if k8s_client:
+        await k8s_client.api_client.close()
+        logger.info("Kubernetes client closed")
 
     logger.info("Graceful shutdown completed")
     # Wait for active websocket connections to finish (with timeout)
@@ -1334,9 +1349,13 @@ async def exotel_hangup_callback(
         elif request.query_params.get("Direction") == "incoming":
             url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound/status"
             logger.info(f"Request query for exotel inbound: {dict(request_query)}")
-            call_status = request_query.get("Stream[Status]")
-            recording_url = request_query.get("Stream[RecordingUrl]")
-            duration = request_query.get("Stream[Duration]")
+            call_status = request_query.get("Stream[Status]") or request_query.get("DialCallStatus")
+            recording_url = request_query.get("Stream[RecordingUrl]") or request_query.get(
+                "RecordingUrl"
+            )
+            duration = request_query.get("Stream[Duration]") or request_query.get(
+                "DialCallDuration"
+            )
             call_sid = request_query.get("CallSid")
 
             async with create_http_client_session() as session:
@@ -1771,28 +1790,22 @@ async def get_tts_file_api(text: str = Query(...)):
 
 @router.get("/status")
 async def get_pod_status():
-    """Get current pipecat deployment pod status and update calling agent backend using Kubernetes Python client."""
+    """Get current pipecat deployment pod status and update calling agent backend using async Kubernetes client."""
+
+    global k8s_client
+
+    # Check if Kubernetes client is available
+    if k8s_client is None:
+        logger.error("Kubernetes client not initialized")
+        raise HTTPException(status_code=500, detail="Kubernetes client not available")
 
     try:
-        # Load in-cluster config (when running inside Kubernetes)
-        try:
-            config.load_incluster_config()
-            logger.info("Using in-cluster Kubernetes configuration")
-        except config.ConfigException:
-            # Fallback to default config (for local development)
-            config.load_kube_config()
-            logger.info("Using local Kubernetes configuration")
-
-        # Create API client
-        v1 = client.CoreV1Api()
         namespace = "default"
-
-        # Get pods with label selector
         label_selector = "app.kubernetes.io/name=dv-pipecat"
 
         try:
-            # Get pods
-            pods_response = v1.list_namespaced_pod(
+            # Use async Kubernetes client
+            pods_response = await k8s_client.list_namespaced_pod(
                 namespace=namespace, label_selector=label_selector
             )
 
@@ -1816,11 +1829,7 @@ async def get_pod_status():
                     active_pods += 1
 
             logger.info(f"Found {total_pods} total pods, {active_pods} running and ready")
-
-            capacity_per_pod = 5
-            current_concurrency = active_pods * capacity_per_pod
-
-        except client.ApiException as e:
+        except async_client.ApiException as e:
             logger.error(f"Kubernetes API error: {e}")
             raise HTTPException(status_code=500, detail=f"Failed to get pod status: {e}")
     except Exception as e:
@@ -1830,8 +1839,8 @@ async def get_pod_status():
     # Send concurrency update to calling agent backend
     try:
         calling_agent_url = api_config.CALLING_BACKEND_URL
-        update_url = f"{calling_agent_url}/admin/global/concurrency"
-        update_payload = {"current_concurrency": current_concurrency}
+        update_url = f"{calling_agent_url}/admin/global/pods"
+        update_payload = {"pods": active_pods}
 
         # Send POST request to calling agent backend with authentication
         headers = {"X-ADMIN-API-KEY": api_config.ADMIN_API_KEY}
@@ -1848,7 +1857,7 @@ async def get_pod_status():
         logger.error(f"Error updating calling agent backend: {e}")
         # Don't fail the endpoint if backend update fails
 
-    return {"current_concurrency": current_concurrency}
+    return {"pods": active_pods}
 
 
 # WebRTC endpoints - only available in development/local

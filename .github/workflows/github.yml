@@ -251,11 +251,17 @@ jobs:
           echo "❌ ADMIN_API_KEY not found in SECRETS_JSON"
           exit 1
         fi
+        STAGE_CALLING_BACKEND_URL=$(echo "$SECRETS_JSON" | jq -r '.CALLING_BACKEND_URL // empty')
+        if [ -z "$STAGE_CALLING_BACKEND_URL" ]; then
+          echo "❌ CALLING_BACKEND_URL not found in SECRETS_JSON"
+          exit 1
+        fi
         helm upgrade --install $HELM_RELEASE_NAME ./k8s/dv-pipecat \
           -f ./k8s/dv-pipecat/values-stage.yaml \
           --set image.repository=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME \
           --set image.tag=$GITHUB_SHA \
           --set ADMIN_API_KEY="${STAGE_ADMIN_API_KEY}" \
+          --set CALLING_BACKEND_URL="${STAGE_CALLING_BACKEND_URL}" \
           --namespace default
 
     # 2) **ONLY** when branch is dv-main: deploy/update the CANARY release
@@ -267,6 +273,11 @@ jobs:
           echo "❌ ADMIN_API_KEY not found in SECRETS_JSON"
           exit 1
         fi
+        PROD_CALLING_BACKEND_URL=$(echo "$SECRETS_JSON" | jq -r '.CALLING_BACKEND_URL // empty')
+        if [ -z "$PROD_CALLING_BACKEND_URL" ]; then
+          echo "❌ CALLING_BACKEND_URL not found in SECRETS_JSON"
+          exit 1
+        fi
         echo "🚀 Deploying canary service..."
         helm upgrade --install ${HELM_RELEASE_NAME}-canary ./k8s/dv-pipecat \
           -f ./k8s/dv-pipecat/values-prod.yaml \
@@ -274,6 +285,7 @@ jobs:
           --set image.repository=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME \
           --set image.tag=$GITHUB_SHA \
           --set ADMIN_API_KEY="${PROD_ADMIN_API_KEY}" \
+          --set CALLING_BACKEND_URL="${PROD_CALLING_BACKEND_URL}" \
           --namespace default
 
     # - name: Deployment validation
