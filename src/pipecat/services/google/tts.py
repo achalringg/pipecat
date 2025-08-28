@@ -428,12 +428,26 @@ class GoogleTTSService(TTSService):
 
         params = params or GoogleTTSService.InputParams()
 
+        self._voice = None
+        self._voice_config = kwargs.get("voice_config", dict())
+
         self._settings = {
             "language": self.language_to_service_language(params.language)
             if params.language
             else "en-US",
             "rate": params.rate,
         }
+        self._voice_clone_params = None
+        if self._voice_config.get("is_clone", False):
+            voice_cloning_key = self._voice_config.get("voice_cloning_key")
+            if not voice_cloning_key:
+                raise ValueError("voice_cloning_key is required for voice cloning google TTS")
+            self._voice_clone_params = texttospeech_v1.VoiceCloneParams(
+                voice_cloning_key=voice_cloning_key
+            )
+            self._voice = texttospeech_v1.VoiceSelectionParams(
+                language_code=self._settings["language"], voice_clone=self._voice_clone_params
+            )
         self.set_voice(voice_id)
         self._client: texttospeech_v1.TextToSpeechAsyncClient = self._create_client(
             credentials, credentials_path
@@ -480,9 +494,12 @@ class GoogleTTSService(TTSService):
         try:
             await self.start_ttfb_metrics()
 
-            voice = texttospeech_v1.VoiceSelectionParams(
-                language_code=self._settings["language"], name=self._voice_id
-            )
+            if not self._voice:
+                voice = texttospeech_v1.VoiceSelectionParams(
+                    language_code=self._settings["language"], name=self._voice_id
+                )
+            else:
+                voice = self._voice
 
             streaming_config = texttospeech_v1.StreamingSynthesizeConfig(
                 voice=voice,
