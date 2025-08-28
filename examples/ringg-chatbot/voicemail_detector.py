@@ -29,7 +29,14 @@ class VoicemailDetector(FrameProcessor):
         self.is_muted = False
         self._first_speech_handled = False
         self.voicemail_detected = False
-        self.voicemail_phrases = ["leave a message", "after the tone", "voicemail", "voice mail"]
+        self.voicemail_phrases = [
+            "leave a message",
+            "after the tone",
+            "voicemail",
+            "voice mail",
+            "record your message",
+            "trying to reach",
+        ]
         self.vad_params_bot_silent = vad_params_bot_silent
         self.function_call_monitor = function_call_monitor
 
