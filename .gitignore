@@ -6,7 +6,7 @@ venv
 .venv
 /.idea
 #*#
-data/
+# data/
 # Distribution / packaging
 .Python
 build/
