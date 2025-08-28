@@ -68,6 +68,20 @@ def get_default_timeout() -> aiohttp.ClientTimeout:
     )
 
 
+def get_plivo_timeout() -> aiohttp.ClientTimeout:
+    """
+    Get Plivo-specific timeout configuration with longer timeouts for call initiation.
+
+    Returns:
+        Configured ClientTimeout instance optimized for Plivo API calls
+    """
+    return aiohttp.ClientTimeout(
+        total=api_config.PLIVO_API_TIMEOUT,
+        connect=api_config.HTTP_CLIENT_TIMEOUT_CONNECT,
+        sock_read=api_config.PLIVO_API_TIMEOUT - 5.0,  # Slightly less than total
+    )
+
+
 def get_default_connector() -> aiohttp.TCPConnector:
     """
     Get the default TCPConnector configuration.
@@ -82,4 +96,21 @@ def get_default_connector() -> aiohttp.TCPConnector:
         use_dns_cache=True,
         keepalive_timeout=api_config.HTTP_CLIENT_KEEPALIVE_TIMEOUT,
         enable_cleanup_closed=True,
+    )
+
+
+def get_plivo_connector() -> aiohttp.TCPConnector:
+    """
+    Get Plivo-specific connector configuration with optimized settings for telephony.
+
+    Returns:
+        Configured TCPConnector instance optimized for Plivo API calls
+    """
+    return aiohttp.TCPConnector(
+        limit=20,  # Reduced pool for better timeout handling
+        limit_per_host=5,  # Conservative per-host limit
+        ttl_dns_cache=api_config.HTTP_CLIENT_DNS_CACHE_TTL,
+        use_dns_cache=True,
+        keepalive_timeout=60,  # Longer keepalive for telephony APIs
+        enable_cleanup_closed=True
     )

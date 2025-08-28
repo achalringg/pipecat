@@ -5,6 +5,7 @@ on:
     branches:
       - dv-stage # Trigger only on pushes to this specific branch.
       - dv-main
+      - test/deployment_cache
 
 env:
   PROJECT_ID: desivocalprod01
@@ -65,8 +66,8 @@ jobs:
     - name: Checkout code (fresh after auto-release)
       uses: actions/checkout@v4
       with:
-        ref: dv-stage
-        fetch-depth: 1
+        ref: ${{ github.ref }}
+        fetch-depth: 0
 
     - name: Set up Python
       uses: actions/setup-python@v4
@@ -129,15 +130,20 @@ jobs:
         gcloud config set project $PROJECT_ID
         gcloud auth configure-docker $REGION-docker.pkg.dev --quiet
 
-    - name: Build multi-arch Docker image (amd64 + arm64)
-      run: |
-        cd examples/ringg-chatbot
-        docker buildx create --use || true
-        docker buildx build \
-          --platform linux/${{ github.ref == 'refs/heads/dv-main' && 'arm64' || 'amd64' }} \
-          -t $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA \
-          -f remote-Dockerfile \
-          --push .
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Build & push image (with GHA cache)
+      uses: docker/build-push-action@v6
+      with:
+        context: ./examples/ringg-chatbot
+        file: ./examples/ringg-chatbot/remote-Dockerfile
+        platforms: linux/${{ github.ref == 'refs/heads/dv-main' && 'arm64' || 'amd64' }}
+        push: true
+        tags: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.IMAGE_NAME }}:${{ env.GITHUB_SHA }}
+        cache-from: type=gha,scope=${{ github.ref == 'refs/heads/dv-main' && 'arm64' || 'amd64' }}
+        cache-to: type=gha,mode=max,scope=${{ github.ref == 'refs/heads/dv-main' && 'arm64' || 'amd64' }}
+        provenance: 'false'
 
     # - name: Build Docker image
     #   run: |
@@ -158,6 +164,39 @@ jobs:
       with:
         cluster_name: ${{ env.CLUSTER }}
         location: ${{ env.CLUSTER_ZONE }}
+
+    - name: Install KEDA (if not already installed)
+      run: |
+        echo "🔍 Checking if KEDA is already installed..."
+        
+        # Install KEDA if needed
+        if ! kubectl get deployment -n keda keda-operator >/dev/null 2>&1; then
+          echo "🚀 Installing KEDA core..."
+          
+          # Add KEDA Helm repository
+          helm repo add kedacore https://kedacore.github.io/charts
+          helm repo update
+          
+          # Install KEDA core (required before HTTP add-on)
+          helm install keda kedacore/keda --namespace keda --create-namespace --wait --timeout=5m
+            
+          echo "✅ KEDA core installation completed"
+        else
+          echo "✅ KEDA core already installed"
+        fi
+        
+        # Verify KEDA CRDs are available
+        echo "🔍 Verifying KEDA CRDs..."
+        kubectl get crd | grep keda || {
+          echo "❌ KEDA CRDs not found, waiting for them to be ready..."
+          sleep 30
+          kubectl get crd | grep keda || {
+            echo "❌ KEDA CRDs still not available after waiting"
+            exit 1
+          }
+        }
+        
+        echo "✅ KEDA is ready"
 
     - name: Install jq (for parsing JSON secrets)
       run: sudo apt-get update && sudo apt-get install -y jq
@@ -207,22 +246,34 @@ jobs:
     - name: Deploy stage service
       if: github.ref == 'refs/heads/dv-stage'
       run: |
+        STAGE_ADMIN_API_KEY=$(echo "$SECRETS_JSON" | jq -r '.ADMIN_API_KEY // empty')
+        if [ -z "$STAGE_ADMIN_API_KEY" ]; then
+          echo "❌ ADMIN_API_KEY not found in SECRETS_JSON"
+          exit 1
+        fi
         helm upgrade --install $HELM_RELEASE_NAME ./k8s/dv-pipecat \
           -f ./k8s/dv-pipecat/values-stage.yaml \
           --set image.repository=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME \
           --set image.tag=$GITHUB_SHA \
+          --set ADMIN_API_KEY="${STAGE_ADMIN_API_KEY}" \
           --namespace default
 
     # 2) **ONLY** when branch is dv-main: deploy/update the CANARY release
     - name: Deploy canary service
       if: github.ref == 'refs/heads/dv-main'
       run: |
+        PROD_ADMIN_API_KEY=$(echo "$SECRETS_JSON" | jq -r '.ADMIN_API_KEY // empty')
+        if [ -z "$PROD_ADMIN_API_KEY" ]; then
+          echo "❌ ADMIN_API_KEY not found in SECRETS_JSON"
+          exit 1
+        fi
         echo "🚀 Deploying canary service..."
         helm upgrade --install ${HELM_RELEASE_NAME}-canary ./k8s/dv-pipecat \
           -f ./k8s/dv-pipecat/values-prod.yaml \
           -f ./k8s/dv-pipecat/values-canary.yaml \
           --set image.repository=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME \
           --set image.tag=$GITHUB_SHA \
+          --set ADMIN_API_KEY="${PROD_ADMIN_API_KEY}" \
           --namespace default
 
     # - name: Deployment validation

@@ -9,6 +9,7 @@ import urllib.parse
 from contextlib import asynccontextmanager
 from typing import Optional
 from urllib.parse import parse_qs
+import subprocess
 
 import aioboto3
 import aiohttp
@@ -44,6 +45,7 @@ from utils.tts import (
     put_file_on_redis,
 )
 from utils.twilio_async_client import AsyncTwilioAPIError, cleanup_twilio_client, create_twilio_call
+from env_config import api_config
 
 # IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
 from pipecat.utils import logger_config
@@ -217,6 +219,8 @@ async def delete_call_config(call_id: str):
 
 @router.post("/inbound_plivo_hangup")
 async def inbound_plivo_hangup_callback(request: Request):
+    start_time = time.time()  # Track API start time
+    call_sid = None
     try:
         request_body = await request.body()
         body_str = request_body.decode("utf-8")
@@ -233,7 +237,7 @@ async def inbound_plivo_hangup_callback(request: Request):
         await delete_call_config(call_sid)
         transcript = get_transcript_url(call_sid)
         logger.info(
-            f"Status update payload: url {url}; callback_call_id {call_sid}, {call_status}",
+            f"Plivo inbound hangup - call_sid={call_sid}, call_status={call_status}, call_sub_status={call_sub_status}, url={url}",
             call_id=call_sid,
         )
         async with create_http_client_session() as session:
@@ -255,29 +259,45 @@ async def inbound_plivo_hangup_callback(request: Request):
                     response_text = await response.text()
                     res_message = f"{response_text}"
                 res_message = res_message.replace("{", "").replace("}", "")
+
+                # Log API completion time
+                completion_time = time.time() - start_time
                 logger.info(
-                    f"Hangup callback Response status: {response.status}, Response body {res_message}",
+                    f"Plivo inbound hangup completed - call_sid={call_sid}, completion_time={completion_time:.3f}s, response_status={response.status}, response={res_message}",
                     call_id=call_sid,
                 )
     except HTTPException as e:
+        # Log API completion time even for failures
+        completion_time = time.time() - start_time
         logger.error(
-            f"HTTPException occurred in inbound_plivo_hangup_callback: {e}", call_id=call_sid
+            f"Plivo inbound hangup HTTPException - call_sid={call_sid}, completion_time={completion_time:.3f}s, error={e}",
+            call_id=call_sid,
         )
         raise e  # Re-raise the HTTPException to send the same status code and message
     except Exception as e:
-        logger.error(f"Exception occurred in inbound_plivo_hangup_callback: {e}", call_id=call_sid)
+        # Log API completion time even for failures
+        completion_time = time.time() - start_time
+        logger.error(
+            f"Plivo inbound hangup failed - call_sid={call_sid}, completion_time={completion_time:.3f}s, error={e}",
+            call_id=call_sid,
+        )
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
 @router.get("/plivo/capture_extention")
 @router.post("/plivo/capture_extention")
 async def capture_extention(request: Request):
+    start_time = time.time()  # Track API start time
     global ngrok_url
     # request_body = await request.body()
 
     query_params = dict(request.query_params)
+    call_sid = query_params.get("CallUUID")  # Extract call SID from query params
 
-    logger.info(f"capture_extention query_params: {query_params}")
+    logger.info(
+        f"Plivo capture extension - call_sid={call_sid}, query_params={query_params}",
+        call_id=call_sid,
+    )
     # Build URL with all query parameters
     url_string = f"{ngrok_url}/pc/v1/inbound_call"
 
@@ -295,11 +315,21 @@ async def capture_extention(request: Request):
         </GetDigits>
     </Response>
     """
+
+    # Log API completion time
+    completion_time = time.time() - start_time
+    logger.info(
+        f"Plivo capture extension completed - call_sid={call_sid}, completion_time={completion_time:.3f}s",
+        call_id=call_sid,
+    )
+
     return HTMLResponse(response_str, media_type="application/xml")
 
 
 @router.post("/inbound_call")
 async def make_plivo_inbound_call(request: Request):
+    start_time = time.time()  # Track API start time
+    call_sid = None
     try:
         request_body = await request.body()
         body_str = request_body.decode("utf-8")
@@ -387,6 +417,13 @@ async def make_plivo_inbound_call(request: Request):
                 record_session=record_session,
             )
 
+        # Log API completion time
+        completion_time = time.time() - start_time
+        logger.info(
+            f"Plivo inbound call completed - call_sid={call_sid}, completion_time={completion_time:.3f}s",
+            call_id=call_sid,
+        )
+
         # get_call_config_url.format(callback_call_id)
         return HTMLResponse(formated_xml, media_type="application/xml")
 
@@ -395,6 +432,12 @@ async def make_plivo_inbound_call(request: Request):
         logger.exception(traceback.format_exc(), call_id=call_sid)
         raise e  # Re-raise the HTTPException to send the same status code and message
     except Exception as e:
+        # Log API completion time even for failures
+        completion_time = time.time() - start_time
+        logger.error(
+            f"Plivo inbound call failed - call_sid={call_sid}, completion_time={completion_time:.3f}s, error={e}",
+            call_id=call_sid,
+        )
         logger.exception(f"Exception occurred in make_inbound_call", call_id=call_sid)
         logger.exception(traceback.format_exc(), call_id=call_sid)
         raise HTTPException(status_code=500, detail="Internal Server Error")
@@ -434,10 +477,10 @@ async def make_call(request: Request):
 
         # Initialize retry mechanism with configured parameters
         retry_handler = RetryWithExponentialBackoff(
-            max_attempts=api_config.API_RETRY_MAX_ATTEMPTS,
-            initial_delay=api_config.API_RETRY_INITIAL_DELAY,
-            max_delay=api_config.API_RETRY_MAX_DELAY,
-            exponential_base=api_config.API_RETRY_EXPONENTIAL_BASE,
+            max_attempts=api_config.TELEPHONY_RETRY_MAX_ATTEMPTS,
+            initial_delay=api_config.TELEPHONY_RETRY_INITIAL_DELAY,
+            max_delay=api_config.TELEPHONY_RETRY_MAX_DELAY,
+            exponential_base=api_config.TELEPHONY_RETRY_EXPONENTIAL_BASE,
         )
 
         # Async Plivo call with rate limiting, circuit breaker, and retry logic
@@ -454,9 +497,10 @@ async def make_call(request: Request):
             )
 
         # Execute with rate limiting and circuit breaker protection
+        # Only retry non-timeout exceptions to prevent duplicate calls
         plivo_response = await retry_handler.execute(
             lambda: with_plivo_rate_limiting_and_circuit_breaker(make_plivo_call()),
-            retryable_exceptions=(AsyncPlivoAPIError, aiohttp.ClientError, asyncio.TimeoutError),
+            retryable_exceptions=(AsyncPlivoAPIError,),
         )
 
         logger.info(
@@ -472,8 +516,13 @@ async def make_call(request: Request):
         raise HTTPException(status_code=503, detail="Telephony service temporarily unavailable")
     except AsyncPlivoAPIError as e:
         logger.error(f"Plivo API error in make_call: {e}", call_id=call_id)
-        # Map Plivo API errors to appropriate HTTP status codes
-        if e.status_code >= 500:
+        # Handle timeout errors specially to indicate potential success
+        if hasattr(e, 'error_code') and e.error_code in ["TIMEOUT", "RESPONSE_TIMEOUT"]:
+            logger.warning(f"Call may have succeeded despite timeout error", call_id=call_id)
+            # Return 202 (Accepted) to indicate the request was processed but outcome is uncertain
+            raise HTTPException(status_code=202, detail="Call initiated - outcome uncertain due to timeout")
+        # Map other Plivo API errors to appropriate HTTP status codes
+        elif e.status_code >= 500:
             raise HTTPException(status_code=503, detail="Telephony service error")
         elif e.status_code == 429:
             raise HTTPException(status_code=429, detail="Rate limit exceeded, please retry later")
@@ -512,10 +561,10 @@ async def make_call_via_twilio(request: Request):
 
         # Initialize retry mechanism with configured parameters
         retry_handler = RetryWithExponentialBackoff(
-            max_attempts=api_config.API_RETRY_MAX_ATTEMPTS,
-            initial_delay=api_config.API_RETRY_INITIAL_DELAY,
-            max_delay=api_config.API_RETRY_MAX_DELAY,
-            exponential_base=api_config.API_RETRY_EXPONENTIAL_BASE,
+            max_attempts=api_config.TELEPHONY_RETRY_MAX_ATTEMPTS,
+            initial_delay=api_config.TELEPHONY_RETRY_INITIAL_DELAY,
+            max_delay=api_config.TELEPHONY_RETRY_MAX_DELAY,
+            exponential_base=api_config.TELEPHONY_RETRY_EXPONENTIAL_BASE,
         )
 
         # Async Twilio call with rate limiting, circuit breaker, and retry logic
@@ -1132,12 +1181,14 @@ async def exotel_websocket_endpoint(
 
 @router.get("/exotel/inbound")
 async def exotel_inbound_call(request: Request):
+    start_time = time.time()  # Track API start time
     # example get request from exotel
     """ "GET /exotel/inbound?client=exotel_practo&language=hi-IN&CallSid=4da7816ddc3ce46766600c37b576197a&
     CallFrom=07905057363&CallTo=08047359269&Direction=incoming&Created=Thu%2C+10+Jul+2025+17%3A23%3A17&
     DialWhomNumber=&HangupLatencyStartTimeExocc=&HangupLatencyStartTime=&digits=%22%22&From=07905057363&
     To=08047359269&CurrentTime=2025-07-10+17%3A23%3A23 HTTP/1.1"
     """
+    call_sid = None
     try:
         request_query = request.query_params
         call_sid = request_query.get("CallSid")
@@ -1152,6 +1203,10 @@ async def exotel_inbound_call(request: Request):
         url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound"
         url = url + f"?client={client}&language={language}&digits={digits}"
 
+        logger.info(
+            f"Exotel inbound call - call_sid={call_sid}, call_from={call_from}, call_to={call_to}, client={client}, language={language}, digits={digits}, url={url}"
+        )
+
         async with create_http_client_session() as session:
             async with session.post(
                 url,
@@ -1160,17 +1215,10 @@ async def exotel_inbound_call(request: Request):
                 try:
                     response.raise_for_status()
                     call_details = await response.json()
-                    logger.info(
-                        "Ringing callback Response status: {}, Response body: {}",
-                        response.status,
-                        call_details,
-                        call_id=call_sid,
-                    )
                 except aiohttp.ClientResponseError as cre:
                     if 400 <= cre.status < 500:
                         logger.warning(
-                            f"Returning Exotel Hangup XML due to 4xx from backend: {cre.status}",
-                            call_id=call_sid,
+                            f"Returning Exotel Hangup XML due to 4xx from backend: {cre.status}"
                         )
                         return None
                     else:
@@ -1188,7 +1236,7 @@ async def exotel_inbound_call(request: Request):
 
             wss_ngrok_url += f"?{encoded_call_sid}"
 
-            logger.info(f"Encoded wss_ngrok_url: {wss_ngrok_url}", call_id=call_sid)
+            logger.info(f"Encoded wss_ngrok_url: {wss_ngrok_url}")
 
             # Get record setting from call_config
             # record_locally = call_details.get("call_config", {}).get("record", False)
@@ -1196,10 +1244,21 @@ async def exotel_inbound_call(request: Request):
             # If recording locally, disable Plivo's recording
             # record_session = "false" if record_locally else "true"
 
+            # Log API completion time
+            completion_time = time.time() - start_time
+            logger.info(
+                f"Exotel inbound call completed - call_sid={call_sid}, completion_time={completion_time:.3f}s"
+            )
+
             # get_call_config_url.format(callback_call_id)
             return {"url": wss_ngrok_url}
     except Exception as e:
+        # Log API completion time even for failures
+        completion_time = time.time() - start_time
         traceback_str = traceback.format_exc()
+        logger.error(
+            f"Exotel inbound call failed - call_sid={call_sid}, completion_time={completion_time:.3f}s, error={e}"
+        )
         logger.exception(f"Error in exotel_inbound_call: {e} \n with traceback: {traceback_str}")
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
@@ -1209,6 +1268,7 @@ async def exotel_inbound_call(request: Request):
 async def exotel_hangup_callback(
     request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
 ):
+    start_time = time.time()  # Track API start time
     """CallSid - an alpha-numeric unique identifier
     Status - one of: completed, failed, busy, no-answer
     RecordingUrl - link to the call recording (if it exists)
@@ -1218,7 +1278,8 @@ async def exotel_hangup_callback(
     # add any post call hangup processing
     request_form = await request.form()
     request_query = request.query_params
-    logger.info(f"Exotel callback request body for call_id: {callback_call_id} is {request_form}")
+    call_sid = request_form.get("CallSid")  # Extract call SID from form data
+
     logger.info(
         f"Query params: {request.query_params} \n {update_call_status_url} \n {callback_call_id}"
     )
@@ -1251,8 +1312,11 @@ async def exotel_hangup_callback(
                         response_text = await response.text()
                         res_message = f"{response_text}"
                     res_message = res_message.replace("{", "").replace("}", "")
+
+                    # Log API completion time for first callback path
+                    completion_time = time.time() - start_time
                     logger.info(
-                        f"Hangup callback Response status: {response.status}, Response body {res_message} for {callback_call_id}"
+                        f"Exotel hangup callback completed - call_sid={call_sid}, completion_time={completion_time:.3f}s, response_status={response.status}, response={res_message}, callback_call_id={callback_call_id}",
                     )
 
         elif request.query_params.get("Direction") == "incoming":
@@ -1285,11 +1349,19 @@ async def exotel_hangup_callback(
                         response_text = await response.text()
                         res_message = f"{response_text}"
                     res_message = res_message.replace("{", "").replace("}", "")
+
+                    # Log API completion time for incoming status callback
+                    completion_time = time.time() - start_time
                     logger.info(
-                        f"Hangup callback Response status: {response.status}, Response body {res_message} for {callback_call_id}"
+                        f"Exotel inbound status callback completed - call_sid={call_sid}, completion_time={completion_time:.3f}s, response_status={response.status}, response={res_message}, callback_call_id={callback_call_id}"
                     )
 
     except Exception as e:
+        # Log API completion time even for failures
+        completion_time = time.time() - start_time
+        logger.error(
+            f"Exotel hangup callback failed - call_sid={call_sid}, callback_call_id={callback_call_id}, completion_time={completion_time:.3f}s, error={e}"
+        )
         logger.exception(f"Error in hangup callback {callback_call_id}: {e}")
     try:
         if callback_call_id:
@@ -1300,6 +1372,13 @@ async def exotel_hangup_callback(
                 del websocket_connections[callback_call_id]
     except Exception as e:
         logger.warning("Websocket might be already closed", call_id=callback_call_id)
+
+    # Log final completion time if not logged earlier (for successful cases without specific callbacks)
+    if "completion_time" not in locals():
+        completion_time = time.time() - start_time
+        logger.info(
+            f"Exotel callback completed - call_sid={call_sid}, callback_call_id={callback_call_id}, completion_time={completion_time:.3f}s"
+        )
 
     return PlainTextResponse("", status_code=200)
 
@@ -1676,6 +1755,85 @@ async def get_tts_file_api(text: str = Query(...)):
     except Exception as e:
         logger.error(f"Error retrieving TTS file from Redis: {e}")
         raise HTTPException(status_code=500, detail="Failed to retrieve TTS file from Redis.")
+
+
+@router.get("/status")
+async def get_pod_status():
+    """Get current pipecat deployment pod status and update calling agent backend. Temp comment"""
+
+    # Get actual pod status for this deployment using async subprocess
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "kubectl",
+            "get",
+            "pods",
+            "-l",
+            "app.kubernetes.io/name=dv-pipecat",
+            "-o",
+            "json",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10.0)
+
+        if proc.returncode != 0:
+            logger.error(f"Failed to get pod status: {stderr.decode()}")
+            raise HTTPException(status_code=500, detail="Failed to get pod status")
+
+        pod_data = json.loads(stdout.decode())
+
+    except asyncio.TimeoutError:
+        logger.error("Timeout getting pod status")
+        raise HTTPException(status_code=500, detail="Timeout getting pod status")
+    except Exception as e:
+        logger.error(f"Error getting pod status: {e}")
+        raise HTTPException(status_code=500, detail="Failed to get pod status")
+
+    # Count running and ready pods
+    active_pods = 0
+    for pod in pod_data.get("items", []):
+        pod_status = pod.get("status", {})
+        phase = pod_status.get("phase")
+        ready = pod_status.get("conditions", [])
+
+        # Check if pod is Running and Ready
+        is_running = phase == "Running"
+        is_ready = any(
+            condition.get("type") == "Ready" and condition.get("status") == "True"
+            for condition in ready
+        )
+
+        if is_running and is_ready:
+            active_pods += 1
+
+    capacity_per_pod = 5
+    current_concurrency = active_pods * capacity_per_pod
+
+    # Send concurrency update to calling agent backend
+    try:
+        calling_agent_url = api_config.CALLING_BACKEND_URL
+        update_url = f"{calling_agent_url}/admin/update-global-concurrency"
+        update_payload = {"current_concurrency": current_concurrency}
+
+        # Send POST request to calling agent backend with authentication
+        headers = {"X-ADMIN-API-KEY": api_config.ADMIN_API_KEY}
+
+        async with create_http_client_session() as session:
+            async with session.post(update_url, json=update_payload, headers=headers) as response:
+                if response.status == 200:
+                    response_json = await response.json()
+                    logger.info(f"Successfully updated calling agent backend: {response_json}")
+                else:
+                    response_text = await response.text()
+                    logger.error(f"Failed to update calling agent backend: {response_text}")
+    except Exception as e:
+        logger.error(f"Error updating calling agent backend: {e}")
+        # Don't fail the endpoint if backend update fails
+
+    return {
+        "current_concurrency": current_concurrency,
+    }
 
 
 @router.get("/healthcheck")
