@@ -70,7 +70,7 @@ class CallMetricsCollector(BaseObserver):
                 self.ttfb_metrics[service_type].append(metric.value)
                     
                 # Use appropriate logging: TTFT for LLM, TTFB for others
-                metric_label = "TTFT" if service_type == 'llm' else "TTFB"
+                # metric_label = "TTFT" if service_type == 'llm' else "TTFB"
                 # logger.debug(f"{metric_label} {service_type}: {metric.value:.3f}s", call_id=self.call_id)
             
     
@@ -78,22 +78,16 @@ class CallMetricsCollector(BaseObserver):
         """Extract service type from processor name."""
         processor_lower = processor_name.lower()
         
-        # Check for specific service patterns first
-        if 'elevenlabstts' in processor_lower or 'cartesiatts' in processor_lower:
-            return 'tts'
-        elif 'deepgramstt' in processor_lower:
+        # Check for generic service patterns 
+        if 'sttservice' in processor_lower:
             return 'stt'
-        elif 'azurellm' in processor_lower or 'openaillm' in processor_lower:
-            return 'llm'
-        # Fallback to general patterns
-        elif 'tts' in processor_lower:
+        elif 'ttsservice' in processor_lower:
             return 'tts'
-        elif 'stt' in processor_lower:
-            return 'stt'
-        elif 'llm' in processor_lower:
+        elif 'llmservice' in processor_lower:
             return 'llm'
         else:
-            return processor_lower
+            logger.debug(f"No pattern matched in '{processor_lower}' -> returning 'unknown'", call_id=self.call_id)
+            return 'unknown'
     
     def get_aggregated_metrics(self) -> Dict[str, Any]:
         """Calculate aggregated metrics for all services."""
