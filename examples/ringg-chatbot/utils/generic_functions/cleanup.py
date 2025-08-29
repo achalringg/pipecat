@@ -1,6 +1,6 @@
 import asyncio
 import json
-from typing import Any, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 import aiohttp
 from env_config import api_config
@@ -14,6 +14,8 @@ from ..transcript import (
     store_transcript,
 )  # noqa: D100
 
+from ..metrics_collector import clear_metrics_collector, get_metrics_collector
+
 
 class CallCompletionRequest(BaseModel):
     call_id: str  # Can be UUID or call_sid
@@ -23,6 +25,7 @@ class CallCompletionRequest(BaseModel):
     transcript: str  # Stringified JSON array of transcript objects
     functions_called: Optional[List[str]] = None
     voicemail_detected: Optional[bool] = False
+    metrics: Optional[Dict[str, Any]] = None 
 
 
 async def fetch_column_value(table_name: str, primary_id: str, column_name: list[str], logger):
@@ -79,6 +82,7 @@ async def call_completion(
     transcript: str,
     functions_called: Optional[List[str]] = None,
     voicemail_detected: Optional[bool] = False,
+    metrics: Optional[Dict[str, Any]] = None,
     logger=None,
 ):
     """Send call completion data to the new /call_completion endpoint."""
@@ -92,6 +96,7 @@ async def call_completion(
         transcript=transcript,
         functions_called=functions_called,
         voicemail_detected=voicemail_detected,
+        metrics=metrics,
     )
 
     headers = {
@@ -176,15 +181,29 @@ async def cleanup_connection(
             if voicemail_detected:
                 logger.info("voicemail was detected during the call")
 
-        logger.info(f"Functions called: {function_call_monitor}")
+        functions_called_list = list(function_call_monitor) if function_call_monitor else []
+        
+        metrics_data = None
+        metrics_collector = get_metrics_collector()
+        if metrics_collector:
+            try:
+                metrics_data = metrics_collector.get_aggregated_metrics()
+                logger.info(f"Collected metrics data: {metrics_data}")
+            except Exception as e:
+                logger.error(f"Failed to collect metrics for call {callback_call_id}: {e}")
+            finally:
+                clear_metrics_collector()
+
+        logger.info(f"Functions called: {functions_called_list}")
 
         success = await call_completion(
             call_id=callback_call_id,  # Our internal call ID
             call_sid=call_id,  # Telephony provider's call ID
             call_duration=call_duration or 0.0,
             transcript=json.dumps(transcript_stored) if transcript_stored else "[]",
-            functions_called=function_call_monitor,
+            functions_called=functions_called_list,
             voicemail_detected=voicemail_detected,
+            metrics=metrics_data,
             logger=logger,
         )
         return success
