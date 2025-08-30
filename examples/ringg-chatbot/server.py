@@ -1339,43 +1339,45 @@ async def exotel_hangup_callback(
         elif request.query_params.get("Direction") == "incoming":
             url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound/status"
             logger.info(f"Request query for exotel inbound: {dict(request_query)}")
-            call_status = request_query.get("Stream[Status]") or request_query.get("DialCallStatus")
-            recording_url = request_query.get("Stream[RecordingUrl]") or request_query.get(
-                "RecordingUrl"
-            )
-            duration = request_query.get("Stream[Duration]") or request_query.get(
-                "DialCallDuration"
-            )
-            call_sid = request_query.get("CallSid")
+            call_status = request_query.get("Stream[Status]")
 
-            async with create_http_client_session() as session:
-                async with session.patch(
-                    url,
-                    json={
-                        "call_sid": call_sid,
-                        "status": call_status,
-                        "call_provider": "exotel",
-                        "recording_url": recording_url,
-                        "duration": duration,
-                    },
-                ) as response:
-                    logger.info(
-                        "Got response for exotel_hangup_callback to backend",
-                        call_id=call_sid,
-                    )
-                    if response.status == 200:
-                        response_json = await response.json()
-                        res_message = response_json.get("message", "no message found")
-                    else:
-                        response_text = await response.text()
-                        res_message = f"{response_text}"
-                    res_message = res_message.replace("{", "").replace("}", "")
+            if call_status:
+                recording_url = request_query.get("Stream[RecordingUrl]") or request_query.get(
+                    "RecordingUrl"
+                )
+                duration = request_query.get("Stream[Duration]") or request_query.get(
+                    "DialCallDuration"
+                )
+                call_sid = request_query.get("CallSid")
 
-                    # Log API completion time for incoming status callback
-                    completion_time = time.time() - start_time
-                    logger.info(
-                        f"Exotel inbound status callback completed - call_sid={call_sid}, completion_time={completion_time:.3f}s, response_status={response.status}, response={res_message}, callback_call_id={callback_call_id}"
-                    )
+                async with create_http_client_session() as session:
+                    async with session.patch(
+                        url,
+                        json={
+                            "call_sid": call_sid,
+                            "status": call_status,
+                            "call_provider": "exotel",
+                            "recording_url": recording_url,
+                            "duration": duration,
+                        },
+                    ) as response:
+                        logger.info(
+                            "Got response for exotel_hangup_callback to backend",
+                            call_id=call_sid,
+                        )
+                        if response.status == 200:
+                            response_json = await response.json()
+                            res_message = response_json.get("message", "no message found")
+                        else:
+                            response_text = await response.text()
+                            res_message = f"{response_text}"
+                        res_message = res_message.replace("{", "").replace("}", "")
+
+                        # Log API completion time for incoming status callback
+                        completion_time = time.time() - start_time
+                        logger.info(
+                            f"Exotel inbound status callback completed - call_sid={call_sid}, completion_time={completion_time:.3f}s, response_status={response.status}, response={res_message}, callback_call_id={callback_call_id}"
+                        )
 
     except Exception as e:
         # Log API completion time even for failures
