@@ -31,6 +31,8 @@ class CallMetricsCollector(BaseObserver):
         self.call_id = call_id
         self.ttfb_metrics: Dict[str, List] = defaultdict(list)
         self.processed_metrics: set = set()
+        self.first_tts_time: Optional[float] = None
+        self.call_start_time = time.time()
     
     async def on_push_frame(self, data: FramePushed):
         """Process incoming frames and extract metrics data."""
@@ -68,6 +70,11 @@ class CallMetricsCollector(BaseObserver):
             if metric.value > 0.0:  # Only track real metrics, skip startup zeros
                 service_type = self._extract_service_type(processor_name)
                 self.ttfb_metrics[service_type].append(metric.value)
+                
+                # Capture first TTS occurrence
+                if service_type == 'tts' and self.first_tts_time is None:
+                    self.first_tts_time = time.time() - self.call_start_time
+                    logger.debug(f"First TTS occurred at: {self.first_tts_time:.3f}s", call_id=self.call_id)
                     
                 # Use appropriate logging: TTFT for LLM, TTFB for others
                 # metric_label = "TTFT" if service_type == 'llm' else "TTFB"
@@ -103,6 +110,9 @@ class CallMetricsCollector(BaseObserver):
                     'median': round(statistics.median(values_list), 6),
                 }
         
+        # Add first TTS occurrence time if captured
+        if self.first_tts_time is not None:
+            metrics['first_tts_time'] = round(self.first_tts_time, 6)
         
         return metrics
     
