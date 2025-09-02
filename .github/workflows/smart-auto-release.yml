@@ -53,40 +53,44 @@ jobs:
       run: |
         echo "Getting current versions..."
         
-        # Get latest PyPI version using helper script
-        PYPI_VERSION=$(python scripts/get-pypi-version.py ${{ env.PACKAGE_NAME }})
-        echo "PYPI_VERSION=$PYPI_VERSION" >> $GITHUB_OUTPUT
-        
-        # Get remote-requirements.txt version
+        # Get merged branch (dv-stage) requirements version
         if [ -f "${{ env.REQUIREMENTS_FILE }}" ]; then
-          REQUIREMENTS_VERSION=$(grep "${{ env.PACKAGE_NAME }}" ${{ env.REQUIREMENTS_FILE }} | sed -n 's/.*==\([^]]*\).*/\1/p')
-          echo "REQUIREMENTS_VERSION=$REQUIREMENTS_VERSION" >> $GITHUB_OUTPUT
+          MERGED_REQUIREMENTS_VERSION=$(grep "${{ env.PACKAGE_NAME }}" ${{ env.REQUIREMENTS_FILE }} | sed -n 's/.*==\([^]]*\).*/\1/p')
+          echo "MERGED_REQUIREMENTS_VERSION=$MERGED_REQUIREMENTS_VERSION" >> $GITHUB_OUTPUT
         else
-          echo "REQUIREMENTS_VERSION=0.0.0.dev0" >> $GITHUB_OUTPUT
+          echo "MERGED_REQUIREMENTS_VERSION=0.0.0.dev0" >> $GITHUB_OUTPUT
         fi
         
+        # Get base branch requirements version
+        git show ${{ github.event.pull_request.base.sha }}:${{ env.REQUIREMENTS_FILE }} > base_requirements.txt 2>/dev/null || echo "dv-pipecat-ai==0.0.0.dev0" > base_requirements.txt
+        BASE_REQUIREMENTS_VERSION=$(grep "${{ env.PACKAGE_NAME }}" base_requirements.txt | sed -n 's/.*==\([^]]*\).*/\1/p')
+        if [ -z "$BASE_REQUIREMENTS_VERSION" ]; then
+          BASE_REQUIREMENTS_VERSION="0.0.0.dev0"
+        fi
+        echo "BASE_REQUIREMENTS_VERSION=$BASE_REQUIREMENTS_VERSION" >> $GITHUB_OUTPUT
+        
         echo "📊 Version Status:"
-        echo "   PyPI version: $PYPI_VERSION"
-        echo "   Requirements version: $REQUIREMENTS_VERSION"
+        echo "   Base branch requirements version: $BASE_REQUIREMENTS_VERSION"
+        echo "   Merged branch requirements version: $MERGED_REQUIREMENTS_VERSION"
 
     - name: Decide release action
       if: steps.check-changes.outputs.HAS_PIPECAT_CHANGES == 'true'
       id: decision
       run: |
-        PYPI_VERSION="${{ steps.versions.outputs.PYPI_VERSION }}"
-        REQUIREMENTS_VERSION="${{ steps.versions.outputs.REQUIREMENTS_VERSION }}"
+        BASE_VERSION="${{ steps.versions.outputs.BASE_REQUIREMENTS_VERSION }}"
+        MERGED_VERSION="${{ steps.versions.outputs.MERGED_REQUIREMENTS_VERSION }}"
         
         echo "🤔 Decision Logic:"
-        echo "   PyPI version: $PYPI_VERSION"
-        echo "   Requirements version: $REQUIREMENTS_VERSION"
+        echo "   Base branch version: $BASE_VERSION"
+        echo "   Merged branch version: $MERGED_VERSION"
         
-        if [ "$PYPI_VERSION" = "$REQUIREMENTS_VERSION" ]; then
+        if [ "$BASE_VERSION" = "$MERGED_VERSION" ]; then
           echo "SHOULD_RELEASE=true" >> $GITHUB_OUTPUT
-          echo "REASON=Versions match - auto-bumping needed" >> $GITHUB_OUTPUT
-          echo "✅ Decision: AUTO-RELEASE (versions match)"
+          echo "REASON=Versions match between branches - auto-bumping needed" >> $GITHUB_OUTPUT
+          echo "✅ Decision: AUTO-RELEASE (versions match between branches)"
         else
           echo "SHOULD_RELEASE=false" >> $GITHUB_OUTPUT
-          echo "REASON=Developer already updated version" >> $GITHUB_OUTPUT
+          echo "REASON=Developer already updated version in this PR" >> $GITHUB_OUTPUT
           echo "⏭️  Decision: SKIP (developer handled versioning)"
         fi
 
@@ -98,7 +102,7 @@ jobs:
           SKIP_REASON="No src/pipecat changes in this PR"
         else
           echo "⏭️  SKIPPING: ${{ steps.decision.outputs.REASON }}"
-          SKIP_REASON="Developer already updated version"
+          SKIP_REASON="Developer already updated version in this PR"
         fi
         echo "Skip reason: $SKIP_REASON"
 
