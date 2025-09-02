@@ -382,11 +382,13 @@ async def run_bot(
 
     # For Vistaar LLM, pass the callback_call_id as session_id for context management
     if llm_provider == "vistaar":
+        # en-us -> en
+        vistaar_language = language.split("-")[0]
         llm_kwargs.update(
             {
                 "session_id": callback_call_id,
-                "source_lang": call_config.get("source_lang", "en") if call_config else "en",
-                "target_lang": call_config.get("target_lang", "en") if call_config else "en",
+                "source_lang": vistaar_language,
+                "target_lang": vistaar_language,
                 "base_url": api_config.VISTAAR_API_BASE_URL,
             }
         )

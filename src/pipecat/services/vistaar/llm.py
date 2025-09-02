@@ -222,37 +222,8 @@ class VistaarLLMService(LLMService):
                     if not line:
                         continue
 
-                    # Handle both SSE format (data: <content>) and plain text
-                    if line.startswith("data: "):
-                        data = line[6:].strip()
-                        if data and data != "[DONE]":
-                            # The data might be JSON or plain text
-                            try:
-                                # Try to parse as JSON first
-                                json_data = json.loads(data)
-                                # Extract text from JSON if it exists
-                                text = (
-                                    json_data.get("text", "")
-                                    or json_data.get("content", "")
-                                    or str(json_data)
-                                )
-                                if text:
-                                    self._partial_response.append(text)  # Track what we're sending
-                                    yield text
-                            except json.JSONDecodeError:
-                                # If not JSON, treat as plain text
-                                if data:
-                                    self._partial_response.append(data)  # Track what we're sending
-                                    yield data
-                    elif line and not line.startswith("event:"):
-                        # Handle plain text responses (non-SSE format)
-                        # This covers the case where Vistaar returns plain text directly
-                        self._partial_response.append(line)  # Track what we're sending
-                        yield line
-                    elif line.startswith("event:"):
-                        # Handle SSE events if needed
-                        event_type = line[6:].strip()
-                        logger.debug(f"Received SSE event: {event_type}")
+                    self._partial_response.append(line)  # Track what we're sending
+                    yield line
 
         except httpx.HTTPStatusError as e:
             logger.error(
