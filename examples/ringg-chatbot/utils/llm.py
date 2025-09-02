@@ -7,6 +7,7 @@ from pipecat.services.google.llm_openai import GoogleLLMOpenAIBetaService
 from pipecat.services.google.llm_vertex import GoogleVertexLLMService
 from pipecat.services.groq.llm import GroqLLMService
 from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.services.vistaar.llm import VistaarLLMService
 
 
 def initialize_llm_service(llm_provider, llm_model, temperature, **kwargs):
@@ -58,6 +59,22 @@ def initialize_llm_service(llm_provider, llm_model, temperature, **kwargs):
             model=llm_model,
             params=OpenAILLMService.InputParams(
                 temperature=temperature,
+            ),
+            **kwargs,
+        )
+    elif llm_provider == "vistaar":
+        # Extract Vistaar-specific parameters from kwargs, assured that we are getting in kwargs
+        source_lang = kwargs.pop("source_lang", "en")
+        target_lang = kwargs.pop("target_lang", "en")
+        session_id = kwargs.pop("session_id")
+        base_url = kwargs.pop("base_url")
+
+        llm = VistaarLLMService(
+            base_url=base_url,
+            params=VistaarLLMService.InputParams(
+                source_lang=source_lang,
+                target_lang=target_lang,
+                session_id=session_id,
             ),
             **kwargs,
         )
