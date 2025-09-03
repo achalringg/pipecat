@@ -57,6 +57,7 @@ from utils.stt import initialize_stt_service
 from utils.tools import base_tools, rag_tool
 from utils.transcript import TranscriptHandler, save_audio_to_file
 from utils.tts import format_tts_text, initialize_tts_service, say_with_cache
+from utils.metrics_collector import create_metrics_collector
 
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
@@ -152,6 +153,9 @@ async def run_bot(
 ):
     bot_logger = logger.bind(call_id=callback_call_id or call_id)
     bot_logger.info(f"Call config: {call_config}")
+    
+    metrics_collector = create_metrics_collector(callback_call_id or call_id)
+    bot_logger.info("Metrics collector initialized")
 
     # Track call timing
     call_start_time = datetime.now(timezone.utc)
@@ -755,6 +759,9 @@ async def run_bot(
         ),
         conversation_id=str(callback_call_id or call_id),
     )
+    
+    # Add metrics collector as observer to capture metrics frames
+    task.add_observer(metrics_collector)
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
