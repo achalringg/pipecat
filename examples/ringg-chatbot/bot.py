@@ -368,13 +368,31 @@ async def run_bot(
         ),
     )
 
-    # Initialize LLM service, passing Azure deployment if provided
+    # Initialize LLM service, passing Azure deployment and session_id for Vistaar if provided
+    llm_kwargs = {
+        "azure_deployment": call_config.get("azure_deployment") if call_config else None,
+    }
+
+    # For Vistaar LLM, pass the callback_call_id as session_id for context management
+    if llm_provider == "vistaar":
+        # en-us -> en
+        vistaar_language = language.split("-")[0]
+        llm_kwargs.update(
+            {
+                "session_id": callback_call_id,
+                "source_lang": vistaar_language,
+                "target_lang": vistaar_language,
+                "base_url": api_config.VISTAAR_API_BASE_URL,
+            }
+        )
+
     llm = initialize_llm_service(
         llm_provider=llm_provider,
         llm_model=llm_model,
         temperature=llm_temperature,
-        azure_deployment=call_config.get("azure_deployment") if call_config else None,
+        **llm_kwargs,
     )
+    bot_logger.info(f"LLM service initialized successfully: {llm_provider}/{llm_model}")
 
     stay_on_line_processor = None
 

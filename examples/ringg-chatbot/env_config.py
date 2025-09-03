@@ -84,6 +84,7 @@ if os.path.isdir(SECRETS_DIR):
         # "ENABLE_SMART_TURN",
         # "LOCAL_SMART_TURN_MODEL_PATH",
         "FAL_API_KEY",
+        "VISTAAR_API_BASE_URL",
     ]
     loaded_secrets_count = 0
     for secret_name in secrets_to_read:
@@ -180,6 +181,7 @@ class Config(BaseSettings):
     SPEECHMATICS_API_KEY: str = "speechmatics_api_key"
     HAMSA_API_KEY: str = "hamsa_api_key"  # Hamsa API key for Arabic STT
     FAL_API_KEY: str = "fal_api_key"  # FAL API key for Smart Turn service
+    VISTAAR_API_BASE_URL: str = "https://vistaar.kenpath.ai/api"  # Vistaar API base URL
 
     # # Analyzer Pool Configuration for Turn Detection
     # ANALYZER_POOL_SIZE: int = 5  # Number of analyzer pairs to pre-warm
