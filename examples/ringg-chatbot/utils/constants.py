@@ -1,0 +1,7 @@
+ASTERISK = "asterisk"
+TWILIO = "twilio"
+PLIVO = "plivo"
+EXOTEL = "exotel"
+RINGG = "ringg"
+CUSTOM = "custom"
+SIP = "sip"

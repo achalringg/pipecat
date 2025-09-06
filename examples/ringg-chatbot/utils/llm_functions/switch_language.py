@@ -1,13 +1,14 @@
 # Standard Library Imports
 import asyncio
+from typing import Union
+
+from google.cloud import texttospeech_v1
 
 # First-Party Imports
 from pipecat.frames.frames import STTUpdateSettingsFrame, TTSUpdateSettingsFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
-from pipecat.services.google.tts import language_to_google_tts_language
+from pipecat.services.google.tts import GoogleTTSService, language_to_google_tts_language
 from pipecat.services.tts_service import TTSService
-from pipecat.services.google.tts import GoogleTTSService
-from pipecat.services.azure import AzureTTSService
 from pipecat.transcriptions.language import Language
 from google.cloud import texttospeech_v1
 from typing import Union
