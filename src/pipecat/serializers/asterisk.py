@@ -5,7 +5,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel
 
-from pipecat.audio.utils import create_stream_resampler, pcm_to_ulaw, ulaw_to_pcm
+from pipecat.audio.utils import create_default_resampler, pcm_to_ulaw, ulaw_to_pcm
 from pipecat.frames.frames import (
     AudioRawFrame,
     CancelFrame,
@@ -43,8 +43,9 @@ class AsteriskFrameSerializer(FrameSerializer):
         self._params = params or AsteriskFrameSerializer.InputParams()
         self._tel_rate = self._params.telephony_sample_rate
         self._sample_rate = 0
-        self._in_resampler = create_stream_resampler()
-        self._out_resampler = create_stream_resampler()
+        self._in_resampler = create_default_resampler()
+        self._out_resampler = create_default_resampler()
+        self._hangup_sent = False
 
     @property
     def type(self) -> FrameSerializerType:
