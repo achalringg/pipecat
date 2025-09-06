@@ -85,6 +85,10 @@ if os.path.isdir(SECRETS_DIR):
         # "LOCAL_SMART_TURN_MODEL_PATH",
         "FAL_API_KEY",
         "VISTAAR_API_BASE_URL",
+        "ASTERISK_ARI_URL",
+        "ASTERISK_ARI_USER",
+        "ASTERISK_ARI_PASS",
+        "ASTERISK_ARI_APP",
     ]
     loaded_secrets_count = 0
     for secret_name in secrets_to_read:
@@ -182,6 +186,12 @@ class Config(BaseSettings):
     HAMSA_API_KEY: str = "hamsa_api_key"  # Hamsa API key for Arabic STT
     FAL_API_KEY: str = "fal_api_key"  # FAL API key for Smart Turn service
     VISTAAR_API_BASE_URL: str = "https://vistaar.kenpath.ai/api"  # Vistaar API base URL
+    
+    # Asterisk ARI Configuration
+    ASTERISK_ARI_URL: str = "http://35.211.140.39:8088/ari"  # Asterisk ARI URL (external IP)
+    ASTERISK_ARI_USER: str = "pipecat"  # Asterisk ARI username
+    ASTERISK_ARI_PASS: str = "asdf!@#$"  # Asterisk ARI password
+    ASTERISK_ARI_APP: str = "pipecat"  # Stasis application name (must match Asterisk dialplan)
 
     # # Analyzer Pool Configuration for Turn Detection
     # ANALYZER_POOL_SIZE: int = 5  # Number of analyzer pairs to pre-warm

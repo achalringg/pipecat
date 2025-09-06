@@ -93,11 +93,11 @@ async def end_call(
                 await transport.input().cancel(CancelFrame())
                 await transport.output().process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
             return True
-        elif provider == "custom":
+        elif provider in ["custom", "asterisk"]:
             if websocket.client_state != WebSocketState.DISCONNECTED:
                 # await task.cancel()
                 await transport.input().cancel(CancelFrame())
-                await transport.output().cancel(CancelFrame())
+                await transport.output().process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
                 # await cleanup_connection(
                 #     callback_call_id,
                 #     context_aggregator,

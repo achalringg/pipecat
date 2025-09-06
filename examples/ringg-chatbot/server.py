@@ -21,15 +21,23 @@ from botocore.exceptions import ClientError
 from env_config import api_config
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
+from kubernetes_asyncio import client as async_client
+from kubernetes_asyncio import config as async_config
 from loguru import logger
 from rag.weaviate_client import weaviate_client_manager
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.status import HTTP_503_SERVICE_UNAVAILABLE  # Import status code
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 from twilio.rest import Client
+from utils.asterisk_ari_client import (
+    AsyncAsteriskARIError,
+    cleanup_asterisk_session,
+    create_asterisk_call,
+)
 
 # from utils.analyzer_pool import initialize_smart_turn_pool
 from utils.call_status import update_call_status
+from utils.constants import ASTERISK
 from utils.generic_functions.common import call_config_validator
 from utils.http_client import create_http_client_session
 from utils.plivo_async_client import AsyncPlivoAPIError, cleanup_plivo_session, create_plivo_call
@@ -45,8 +53,6 @@ from utils.tts import (
     put_file_on_redis,
 )
 from utils.twilio_async_client import AsyncTwilioAPIError, cleanup_twilio_client, create_twilio_call
-from env_config import api_config
-from kubernetes_asyncio import client as async_client, config as async_config
 
 # IMPORTANT: This logger_config import must come first, before any other imports that might use loguru
 from pipecat.utils import logger_config
@@ -127,6 +133,7 @@ async def lifespan(app: FastAPI):
         await redis_client.aclose()
 
     # Clean up HTTP client sessions
+    await cleanup_asterisk_session()
     await cleanup_plivo_session()
     await cleanup_twilio_client()
 
@@ -917,6 +924,113 @@ async def websocket_endpoint(
         websocket_connections.pop(callback_call_id, None)
 
 
+@router.websocket("/ws/asterisk")
+async def asterisk_ws(
+    websocket: WebSocket,
+    call_id: str = Query(...),
+    encoding: str = Query("pcmu"),  # "pcmu" or "pcm16"
+    tenant: str = Query("default"),
+):
+    await websocket.accept()
+    logger.info(f"WS /ws/asterisk connected; call_id={call_id}, encoding={encoding}")
+
+    try:
+        # 1) Wait for "start" message from the bridge (with timeout)
+        msg = await asyncio.wait_for(websocket.receive_text(), timeout=5.0)
+        print(f"Raw message received from Asterisk bridge: {msg}")
+
+        # Clean and parse JSON message
+        try:
+            # Strip whitespace and newlines that might cause parsing issues
+            clean_msg = msg.strip()
+            start = json.loads(clean_msg)
+        except json.JSONDecodeError as e:
+            print(f"Failed to parse JSON from Asterisk bridge: {e}, raw message: {repr(msg)}")
+            logger.error(
+                "Failed to parse JSON from Asterisk bridge",
+                call_id=call_id,
+            )
+            await websocket.close()
+            return
+
+        # Debug: Log the complete start message
+        # print(f"Asterisk WS start message: {json.dumps(start, indent=2)}")
+
+        if start.get("event") != "start":
+            logger.error(
+                f"/ws/asterisk: did not receive 'start' within 5s, got: {start.get('event')}"
+            )
+            await websocket.close()
+            return
+
+        # Debug: Log available sources for call_id extraction
+        variables = start.get("variables", {})
+        app_args = start.get("app_args")
+        channel_id = start.get("channel_id")
+
+        print(
+            f"Call ID extraction sources - variables: {variables}, app_args: {app_args}, query_call_id: {call_id}, channel_id: {channel_id}",
+        )
+
+        # Extract call_id from start message - try multiple sources
+        # Priority: X_CALL_ID variable > app_args[0] > query param > channel_id
+        start_call_id = None
+        extraction_source = None
+
+        if variables and "X_CALL_ID" in variables:
+            start_call_id = variables["X_CALL_ID"]
+            extraction_source = "X_CALL_ID variable"
+        elif app_args:
+            start_call_id = app_args[0] if isinstance(app_args, list) else app_args
+            extraction_source = "app_args"
+        elif call_id:
+            start_call_id = call_id
+            extraction_source = "query parameter"
+        else:
+            start_call_id = channel_id or call_id
+            extraction_source = "channel_id fallback"
+
+        final_call_id = start_call_id or call_id
+
+        # logger.info(
+        #     f"Call ID extracted: '{final_call_id}' from {extraction_source}", call_id=final_call_id
+        # )
+
+        await websocket.send_text(json.dumps({"event": "started", "streamId": final_call_id}))
+        logger.info(
+            f"STARTED call_id={final_call_id} encoding={encoding}",
+            call_id=final_call_id,
+        )
+        websocket_connections[final_call_id] = websocket
+
+        # Get call config and validate it exists
+        call_config = await get_call_config(final_call_id)
+        if not call_config:
+            logger.error(f"No call_config for {final_call_id}; closing")
+            await websocket.close(code=1008)  # Policy Violation
+            return
+
+        call_config["telephony_provider"] = ASTERISK
+
+        await run_bot(
+            websocket, final_call_id, final_call_id, final_call_id, call_config, redis_client
+        )
+
+    except asyncio.TimeoutError:
+        logger.error("Timeout waiting for start event from Asterisk bridge", call_id=call_id)
+        await websocket.close()
+    except WebSocketDisconnect as e:
+        if e.code == 1000:
+            logger.info("WebSocket closed normally", call_id=call_id)
+        else:
+            logger.warning("WebSocket closed abnormally: {}", str(e), call_id=call_id)
+    except Exception as e:
+        traceback.print_exc()  # full stack trace
+        logger.exception("Unhandled error in websocket_endpoint: {}", str(e))
+    finally:
+        websocket_connections.pop(call_id, None)
+
+
 @router.post("/plivo_hangup_callback")
 async def plivo_hangup_callback(
     request: Request, update_call_status_url: str = Query(None), callback_call_id: str = Query(None)
@@ -1485,6 +1599,121 @@ async def make_convox_call(request: Request):
         raise e
     except Exception as e:
         logger.error(f"Exception in make_convox_call: {e}", call_id=callback_call_id)
+        raise HTTPException(status_code=500, detail="Internal Server Error")
+
+
+@router.post("/asterisk/call", dependencies=[Depends(verify_x_api_key_header)])
+async def make_asterisk_call(request: Request):
+    """Initiate an Asterisk ARI outbound call."""
+    try:
+        call_details = await request.json()
+        print(f"Asterisk make_call request body: {call_details}")
+        call_id = call_details.get("call_id")
+
+        # Validate call configuration
+        call_config_validator(call_details.get("call_config"))
+
+        # Extract call details
+        to_number = call_details.get("recipient_phone_number")
+        from_number = call_details.get("from")
+        from_name = call_details.get("from_name", "Default")  # Optional display name
+        endpoint = call_details.get("endpoint", "default_trunk")  # SIP trunk/endpoint
+        max_call_length = call_details.get("call_config").get("max_call_length", 240)
+
+        # Prepare ARI variables
+        variables = {
+            "X_TENANT": call_details.get("tenant", "default"),
+            "X_CODEC": call_details.get("codec", "pcmu"),
+            "X_SR": str(call_details.get("sample_rate", 8000)),
+            "X_FROM_E164": from_number,
+            "X_FROM_NAME": from_name or "",
+            "CALLERID(num)": from_number,
+            "X_CALL_ID": call_id,
+        }
+
+        # Add caller name if provided
+        if from_name:
+            variables["CALLERID(name)"] = from_name
+
+        # Build caller ID for ARI
+        caller_id = from_number if not from_name else f"{from_name} <{from_number}>"
+
+        # Build dial URI - assuming PJSIP/{number}@{endpoint} format
+        dial_uri = f"PJSIP/{to_number}@{endpoint}"
+
+        # Debug logging
+        logger.debug("Prepared ARI variables: {}", variables, call_id=call_id)
+        logger.debug(
+            f"ARI call params - endpoint: {dial_uri}, app: {api_config.ASTERISK_ARI_APP}, caller_id: {caller_id}, app_args: {call_id}",
+            call_id=call_id,
+        )
+
+        # Set call config in Redis
+        await set_call_config(call_id, call_details.get("call_config"))
+
+        # Initialize retry mechanism with configured parameters
+        retry_handler = RetryWithExponentialBackoff(
+            max_attempts=1,
+            initial_delay=api_config.TELEPHONY_RETRY_INITIAL_DELAY,
+            max_delay=api_config.TELEPHONY_RETRY_MAX_DELAY,
+            exponential_base=api_config.TELEPHONY_RETRY_EXPONENTIAL_BASE,
+        )
+
+        # Async Asterisk ARI call
+        async def make_ari_call():
+            return await create_asterisk_call(
+                ari_url=api_config.ASTERISK_ARI_URL,
+                username=api_config.ASTERISK_ARI_USER,
+                password=api_config.ASTERISK_ARI_PASS,
+                endpoint=dial_uri,
+                app=api_config.ASTERISK_ARI_APP,
+                caller_id=caller_id,
+                variables=variables,
+                app_args=call_id,  # Pass call_id as app argument
+                timeout=max_call_length,
+            )
+
+        # Execute with retry logic
+        asterisk_response = await retry_handler.execute(
+            make_ari_call,
+            retryable_exceptions=(AsyncAsteriskARIError,),
+        )
+
+        logger.info(
+            f"Asterisk ARI call originated successfully to {to_number} (Channel: {asterisk_response.get('channel_id')})",
+            call_id=call_id,
+        )
+
+        return {"status": "success", "channel_id": asterisk_response.get("channel_id")}
+
+    except HTTPException as e:
+        logger.error(f"HTTPException in make_asterisk_call: {e}", call_id=call_id)
+        raise e
+    except CircuitBreakerError:
+        logger.error(f"Circuit breaker open - Asterisk ARI unavailable", call_id=call_id)
+        raise HTTPException(status_code=503, detail="Asterisk service temporarily unavailable")
+    except AsyncAsteriskARIError as e:
+        logger.error(f"Asterisk ARI error in make_asterisk_call: {e}", call_id=call_id)
+
+        # Handle timeout errors specially
+        if hasattr(e, "error_code") and e.error_code in ["TIMEOUT", "CLIENT_ERROR"]:
+            logger.warning(f"Call may have succeeded despite timeout error", call_id=call_id)
+            raise HTTPException(
+                status_code=202, detail="Call initiated - outcome uncertain due to timeout"
+            )
+
+        # Map ARI errors to appropriate HTTP status codes
+        if e.status_code >= 500:
+            raise HTTPException(status_code=503, detail="Asterisk service error")
+        elif e.status_code == 429:
+            raise HTTPException(status_code=429, detail="Rate limit exceeded, please retry later")
+        elif e.status_code >= 400:
+            raise HTTPException(status_code=400, detail=f"Invalid request: {e.message}")
+        else:
+            raise HTTPException(status_code=500, detail="Asterisk service error")
+    except Exception as e:
+        print(traceback.format_exc())
+        logger.error(f"Unexpected exception in make_asterisk_call: {e}", call_id=call_id)
         raise HTTPException(status_code=500, detail="Internal Server Error")
 
 

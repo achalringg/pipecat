@@ -44,6 +44,7 @@ from utils.llm_functions.query_kb import query_knowledge_base
 from utils.llm_functions.stay_on_line import stay_on_line_handler, stay_on_line_tool
 from utils.llm_functions.switch_language import switch_language_handler, switch_language_tool
 from utils.llm_functions.wait_for_dtmf import wait_for_dtmf_handler, wait_for_dtmf_tool
+from utils.metrics_collector import create_metrics_collector
 from utils.pipeline import (
     initialise_dtmf_input,
     initialize_filler_config,
@@ -57,7 +58,6 @@ from utils.stt import initialize_stt_service
 from utils.tools import base_tools, rag_tool
 from utils.transcript import TranscriptHandler, save_audio_to_file
 from utils.tts import format_tts_text, initialize_tts_service, say_with_cache
-from utils.metrics_collector import create_metrics_collector
 
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.audio.filters.pyrnn_local_filter import PyRnnNoiseLocalFilter
@@ -81,6 +81,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 # Local Application Imports
 from pipecat.processors.transcript_processor import TranscriptProcessor
+from pipecat.serializers.asterisk import AsteriskFrameSerializer
 from pipecat.serializers.convox import ConVoxFrameSerializer
 from pipecat.serializers.exotel import ExotelFrameSerializer
 from pipecat.serializers.plivo import PlivoFrameSerializer
@@ -134,6 +135,10 @@ def get_telephony_serialiser(provider, stream_id, call_id):
         )
     elif provider == "exotel":
         return ExotelFrameSerializer(stream_sid=stream_id)
+    elif provider == "asterisk":
+        return AsteriskFrameSerializer(
+            stream_id=stream_id, params=AsteriskFrameSerializer.InputParams(auto_hang_up=True)
+        )
     elif provider == "convox":
         # ConVox sends 16kHz audio
         return ConVoxFrameSerializer(
@@ -158,7 +163,7 @@ async def run_bot(
 ):
     bot_logger = logger.bind(call_id=callback_call_id or call_id)
     bot_logger.info(f"Call config: {call_config}")
-    
+
     metrics_collector = create_metrics_collector(callback_call_id or call_id)
     bot_logger.info("Metrics collector initialized")
 
@@ -784,7 +789,7 @@ async def run_bot(
         ),
         conversation_id=str(callback_call_id or call_id),
     )
-    
+
     # Add metrics collector as observer to capture metrics frames
     task.add_observer(metrics_collector)
 
