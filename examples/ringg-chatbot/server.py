@@ -1630,8 +1630,13 @@ async def make_asterisk_call(request: Request):
         # Build caller ID for ARI
         caller_id = from_number if not from_name else f"{from_name} <{from_number}>"
 
+        # Handle E.164 format for tabby endpoints (remove + prefix)
+        formatted_number = to_number
+        if "tabby" in endpoint.lower() and to_number.startswith("+"):
+            formatted_number = to_number[1:]
+        
         # Build dial URI - assuming PJSIP/{number}@{endpoint} format
-        dial_uri = f"PJSIP/{to_number}@{endpoint}"
+        dial_uri = f"PJSIP/{formatted_number}@{endpoint}"
 
         # Debug logging
         logger.debug("Prepared ARI variables: {}", variables, call_id=call_id)
