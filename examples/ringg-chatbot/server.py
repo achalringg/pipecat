@@ -1613,8 +1613,7 @@ async def make_asterisk_call(request: Request):
         max_call_length = call_details.get("call_config").get("max_call_length", 240)
 
         # Prepare ARI variables
-        # Set codec to pcma for tabby endpoints, otherwise use configured codec
-        codec = "pcma" if "tabby" in endpoint.lower() else "pcmu"
+        codec = "pcmu"
 
         variables = {
             "X_TENANT": call_details.get("tenant", "default"),
