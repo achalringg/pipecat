@@ -45,6 +45,7 @@ class AsteriskFrameSerializer(FrameSerializer):
         self._sample_rate = 0
         self._in_resampler = create_stream_resampler()
         self._out_resampler = create_stream_resampler()
+        self._hangup_sent = False
 
     @property
     def type(self) -> FrameSerializerType:

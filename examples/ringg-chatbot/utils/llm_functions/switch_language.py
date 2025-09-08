@@ -10,6 +10,8 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.google.tts import GoogleTTSService, language_to_google_tts_language
 from pipecat.services.tts_service import TTSService
 from pipecat.transcriptions.language import Language
+from google.cloud import texttospeech_v1
+from typing import Union
 
 # Define language mapping
 LANGUAGE_MAP = {

@@ -122,6 +122,9 @@ class TTSService(AIService):
         self._voice = None
         self._voice_clone_params = None
 
+        self._tracing_enabled: bool = False
+
+
         if text_filter:
             import warnings
 

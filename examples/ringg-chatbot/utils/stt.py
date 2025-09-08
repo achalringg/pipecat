@@ -11,7 +11,8 @@ from pipecat.services.deepgram.stt import DeepgramSTTService
 from pipecat.services.gladia.config import GladiaInputParams, LanguageConfig
 from pipecat.services.gladia.stt import GladiaSTTService, language_to_gladia_language
 from pipecat.services.google.stt import GoogleSTTService
-from pipecat.services.hamsa.stt import HamsaSTTService
+
+# from pipecat.services.hamsa.stt import HamsaSTTService
 from pipecat.services.speechmatics.stt import AdditionalVocabEntry, SpeechmaticsSTTService
 from pipecat.transcriptions.language import Language
 
@@ -199,24 +200,24 @@ def initialize_stt_service(
             audio_passthrough=record_locally,
             # metrics=SentryMetrics(),
         )
-    elif stt_provider == "hamsa":
-        logger.debug("Initializing Hamsa STT")
+    # elif stt_provider == "hamsa":
+    #     logger.debug("Initializing Hamsa STT")
 
-        # Hamsa supports Arabic and English
-        hamsa_language = Language(language)
+    #     # Hamsa supports Arabic and English
+    #     hamsa_language = Language(language)
 
-        # EOS threshold can be configured (0.0-1.0, default 0.3)
-        eos_threshold = 0.3
+    #     # EOS threshold can be configured (0.0-1.0, default 0.3)
+    #     eos_threshold = 0.3
 
-        logger.info(f"Hamsa STT language={hamsa_language}, eos_threshold={eos_threshold}")
+    #     logger.info(f"Hamsa STT language={hamsa_language}, eos_threshold={eos_threshold}")
 
-        stt = HamsaSTTService(
-            api_key=api_config.HAMSA_API_KEY,
-            language=hamsa_language,
-            eos_threshold=eos_threshold,
-            audio_passthrough=record_locally,
-            # metrics=SentryMetrics(),
-        )
-        logger.debug("Hamsa STT initialized")
+    #     stt = HamsaSTTService(
+    #         api_key=api_config.HAMSA_API_KEY,
+    #         language=hamsa_language,
+    #         eos_threshold=eos_threshold,
+    #         audio_passthrough=record_locally,
+    #         # metrics=SentryMetrics(),
+    #     )
+    #     logger.debug("Hamsa STT initialized")
 
     return stt

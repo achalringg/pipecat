@@ -169,20 +169,36 @@ jobs:
       run: |
         echo "🔍 Checking if KEDA is already installed..."
         
+        # Ensure KEDA Helm repository exists and is up-to-date for both install and upgrade paths
+        if ! helm repo list | grep -q '^kedacore\s'; then
+          helm repo add kedacore https://kedacore.github.io/charts
+        else
+          # Force update in case URL changed or local cache is stale
+          helm repo add kedacore https://kedacore.github.io/charts --force-update
+        fi
+        helm repo update
+        
         # Install KEDA if needed
         if ! kubectl get deployment -n keda keda-operator >/dev/null 2>&1; then
           echo "🚀 Installing KEDA core..."
           
-          # Add KEDA Helm repository
-          helm repo add kedacore https://kedacore.github.io/charts
-          helm repo update
-          
-          # Install KEDA core (required before HTTP add-on)
-          helm install keda kedacore/keda --namespace keda --create-namespace --wait --timeout=5m
+          # Install KEDA core (required before HTTP add-on) with 30s HTTP timeout
+          helm install keda kedacore/keda --namespace keda --create-namespace --wait --timeout=5m \
+            --set operator.extraEnvs[0].name=KEDA_HTTP_DEFAULT_TIMEOUT \
+            --set operator.extraEnvs[0].value="30000"
             
-          echo "✅ KEDA core installation completed"
+          echo "✅ KEDA core installation completed with 30s HTTP timeout"
         else
           echo "✅ KEDA core already installed"
+          
+          # Update existing KEDA installation to ensure HTTP timeout is set
+          echo "🔄 Updating KEDA configuration to ensure 30s HTTP timeout..."
+          helm upgrade keda kedacore/keda --namespace keda --reuse-values \
+            --set operator.extraEnvs[0].name=KEDA_HTTP_DEFAULT_TIMEOUT \
+            --set operator.extraEnvs[0].value="30000" \
+            --wait --timeout=5m
+          
+          echo "✅ KEDA configuration updated with 30s HTTP timeout"
         fi
         
         # Verify KEDA CRDs are available
