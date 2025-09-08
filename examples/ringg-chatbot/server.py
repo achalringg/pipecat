@@ -1001,6 +1001,7 @@ async def asterisk_ws(
             return
 
         call_config["telephony_provider"] = ASTERISK
+        call_config["record"] = True  # Enable recording by default for Asterisk
 
         await run_bot(
             websocket, final_call_id, final_call_id, final_call_id, call_config, redis_client
