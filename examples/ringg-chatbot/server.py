@@ -1613,9 +1613,12 @@ async def make_asterisk_call(request: Request):
         max_call_length = call_details.get("call_config").get("max_call_length", 240)
 
         # Prepare ARI variables
+        # Set codec to pcma for tabby endpoints, otherwise use configured codec
+        codec = "pcma" if "tabby" in endpoint.lower() else "pcmu"
+
         variables = {
             "X_TENANT": call_details.get("tenant", "default"),
-            "X_CODEC": call_details.get("codec", "pcmu"),
+            "X_CODEC": codec,
             "X_SR": str(call_details.get("sample_rate", 8000)),
             "X_FROM_E164": from_number,
             "X_FROM_NAME": from_name or "",
@@ -1634,7 +1637,7 @@ async def make_asterisk_call(request: Request):
         formatted_number = to_number
         if "tabby" in endpoint.lower() and to_number.startswith("+"):
             formatted_number = to_number[1:]
-        
+
         # Build dial URI - assuming PJSIP/{number}@{endpoint} format
         dial_uri = f"PJSIP/{formatted_number}@{endpoint}"
 
@@ -1645,8 +1648,10 @@ async def make_asterisk_call(request: Request):
             call_id=call_id,
         )
 
-        # Set call config in Redis
-        await set_call_config(call_id, call_details.get("call_config"))
+        # Set call config in Redis with codec information
+        call_config = call_details.get("call_config", {})
+        call_config["codec"] = codec
+        await set_call_config(call_id, call_config)
 
         # Initialize retry mechanism with configured parameters
         retry_handler = RetryWithExponentialBackoff(

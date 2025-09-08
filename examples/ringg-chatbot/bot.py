@@ -119,7 +119,7 @@ class TTSCompletionListener(FrameProcessor):
             self.waiting_for_final_tts = False  # Reset the flag
 
 
-def get_telephony_serialiser(provider, stream_id, call_id):
+def get_telephony_serialiser(provider, stream_id, call_id, codec=None):
     if provider == "plivo":
         return PlivoFrameSerializer(
             stream_id=stream_id, params=PlivoFrameSerializer.InputParams(auto_hang_up=False)
@@ -135,8 +135,14 @@ def get_telephony_serialiser(provider, stream_id, call_id):
     elif provider == "exotel":
         return ExotelFrameSerializer(stream_sid=stream_id)
     elif provider == "asterisk":
+        # Use codec if provided, otherwise default to pcmu
+        logger.debug(f"Using codec: {codec}", call_id=call_id)
+        telephony_encoding = codec or "pcmu"
         return AsteriskFrameSerializer(
-            stream_id=stream_id, params=AsteriskFrameSerializer.InputParams(auto_hang_up=True)
+            stream_id=stream_id,
+            params=AsteriskFrameSerializer.InputParams(
+                auto_hang_up=True, telephony_encoding=telephony_encoding
+            ),
         )
     elif provider == "convox":
         # ConVox sends 16kHz audio
@@ -270,13 +276,13 @@ async def run_bot(
             noise_filter_method = noise_filter_config.get("method", "pyrnn_filter")
             if noise_filter_method == "pyrnn_filter":
                 bot_logger.info("Using pyrnn_filter for filtering of noise")
-                noise_filter_obj = PyRnnNoiseLocalFilter(call_id = call_id or callback_call_id)
+                noise_filter_obj = PyRnnNoiseLocalFilter(call_id=call_id or callback_call_id)
             else:
                 bot_logger.info(
                     "No other noise filter method supported other than pyrnn_filter defaulting to that"
                 )
                 noise_filder_method = "pyrnn_filter"
-                noise_filter_obj = PyRnnNoiseLocalFilter(call_id = call_id or callback_call_id)
+                noise_filter_obj = PyRnnNoiseLocalFilter(call_id=call_id or callback_call_id)
         else:
             bot_logger.info("No noise filtering required")
             noise_filter_obj = None
@@ -356,7 +362,9 @@ async def run_bot(
     else:
         bot_logger.debug("Smart turn detection disabled")
 
-    serializer = get_telephony_serialiser(telephony_provider, stream_id, call_id)
+    serializer = get_telephony_serialiser(
+        telephony_provider, stream_id, call_id, call_config.get("codec")
+    )
     transport = FastAPIWebsocketTransport(
         websocket=websocket_client,
         params=FastAPIWebsocketParams(
