@@ -170,6 +170,18 @@ async def end_call(
                 record_locally,
             )
             logger.info("successfully closed the webrtc connection!", call_id=callback_call_id)
+            return True
+        elif provider == "smallwebrtc":
+            # For SmallWebRTC, send CancelFrame to terminate the pipeline
+            logger.info("Ending SmallWebRTC connection", call_id=callback_call_id)
+            if transport:
+                await transport.input().cancel(CancelFrame())
+                await transport.output().process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
+            else:
+                # Fallback: queue a CancelFrame directly to the task
+                await task.queue_frame(CancelFrame())
+            logger.info("SmallWebRTC end call completed", call_id=callback_call_id)
+            return True
 
     except Exception as e:
         print(e)
