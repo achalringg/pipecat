@@ -32,3 +32,4 @@ torchvision
 torchaudio
 # Audio noise reduction
 pyrnnoise
+elevenlabs==2.15.0

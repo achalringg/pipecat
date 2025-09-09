@@ -6,6 +6,7 @@ from speechmatics.rt import OperatingPoint
 
 from pipecat.services.azure.stt import AzureSTTService
 from pipecat.services.deepgram.stt import DeepgramSTTService
+from pipecat.services.elevenlabs.stt import ElevenlabsSTTService
 
 # Import Gladia config models needed
 from pipecat.services.gladia.config import GladiaInputParams, LanguageConfig
@@ -29,13 +30,17 @@ def initialize_stt_service(
 ):
     """Initializes a speech-to-text (STT) service based on the specified provider.
 
-    This function supports multiple STT providers like Deepgram, Google, Azure, Gladia, Speechmatics, and Hamsa.
-    For Deepgram, it can conditionally use the Nova-3 model or fall back to Nova-2 models.
-    * English  → nova-phonecall
-    * Hindi    → nova-2
-    Vocabulary routing:
-    * nova-3 → keyterms   (no boost values)
-    * nova-2 / phonecall → keywords (word:boost)
+    This function supports multiple STT providers like Deepgram, Google, Azure, Gladia,
+    Speechmatics, ElevenLabs, and Hamsa.
+
+    Provider-specific notes:
+    * Deepgram: Nova-3 vs Nova-2 models with vocabulary routing
+      - English  → nova-phonecall
+      - Hindi    → nova-2
+      - nova-3 → keyterms (no boost values)
+      - nova-2/phonecall → keywords (word:boost)
+    * ElevenLabs: Batch processing with Scribe v1 model, supports 99 languages
+    * Other providers: Various real-time streaming capabilities
     """
     if stt_provider == "deepgram":
         dg_lang = "hi" if any(l in additional_languages for l in ("hi", "hi-IN")) else language
@@ -199,6 +204,29 @@ def initialize_stt_service(
             audio_passthrough=record_locally,
             # metrics=SentryMetrics(),
         )
+    elif stt_provider == "elevenlabs":
+        logger.debug("Initializing ElevenLabs STT")
+
+        # ElevenLabs STT uses batch processing with VAD-based segmentation
+        # Map language string to pipecat Language enum
+        try:
+            pipecat_language = Language(language)
+        except ValueError:
+            logger.warning(f"Unknown language '{language}', defaulting to English")
+            pipecat_language = Language.EN
+
+        logger.info(f"ElevenLabs STT language={pipecat_language}")
+
+        stt = ElevenlabsSTTService(
+            api_key=api_config.ELEVENLABS_API_KEY,
+            model_id="scribe_v1",
+            language=pipecat_language,
+            tag_audio_events=False,  # Disable audio event tagging for telephony
+            diarize=False,  # Speaker diarization disabled for telephony
+            # Note: ElevenLabs STT doesn't support custom vocabulary like Deepgram
+            # Audio passthrough is handled by SegmentedSTTService
+        )
+        logger.debug("ElevenLabs STT initialized")
     # elif stt_provider == "hamsa":
     #     logger.debug("Initializing Hamsa STT")
 
