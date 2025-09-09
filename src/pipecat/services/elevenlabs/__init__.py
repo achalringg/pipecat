@@ -10,7 +10,6 @@ from pipecat.services import DeprecatedModuleProxy
 
 from .tts import *
 from .stt import *
+# Old
 
-sys.modules[__name__] = DeprecatedModuleProxy(
-    globals(), "elevenlabs", "elevenlabs.tts", "elevenlabs.stt"
-)
+sys.modules[__name__] = DeprecatedModuleProxy(globals(), "elevenlabs", "elevenlabs.tts")
