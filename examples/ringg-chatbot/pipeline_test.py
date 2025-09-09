@@ -308,9 +308,21 @@ async def setup_test_frames(frame_injector: TestFrameInjector):
     )
     frame_injector.add_test_frame(
         transcription2,
-        delay_ms=100,  # Wait 3 seconds for first response to complete
+        delay_ms=3000,  # Wait 3 seconds for first response to complete
     )
     # frame_injector.add_test_frame(user_stopped, delay_ms=500)
+
+    user_started = UserStartedSpeakingFrame()
+    frame_injector.add_test_frame(user_started, delay_ms=50)
+
+    transcription = TranscriptionFrame(
+        text="Hello, I need help with my account", user_id="test_user", timestamp=time_now_iso8601()
+    )
+    frame_injector.add_test_frame(transcription, delay_ms=400)
+
+    # 3. UserStoppedSpeakingFrame (after some speech duration)
+    user_stopped = UserStoppedSpeakingFrame()
+    frame_injector.add_test_frame(user_stopped, delay_ms=500)
 
     # 5. End frame to complete the test
     end_frame = EndFrame()

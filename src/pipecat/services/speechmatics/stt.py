@@ -551,7 +551,7 @@ class SpeechmaticsSTTService(STTService):
 
             @self._client.on(ServerMessageType.END_OF_UTTERANCE)
             def _evt_on_end_of_utterance(message: dict[str, Any]):
-                logger.debug("End of utterance received from STT")
+                self.logger.debug("End of utterance received from STT")
                 asyncio.run_coroutine_threadsafe(
                     self._handle_end_of_utterance(), self.get_event_loop()
                 )
@@ -775,7 +775,7 @@ class SpeechmaticsSTTService(STTService):
             ]
 
             # Log transcript(s)
-            logger.debug(f"Finalized transcript: {[f.text for f in downstream_frames]}")
+            self.logger.debug(f"Finalized transcript: {[f.text for f in downstream_frames]}")
 
         # Return as interim results (unformatted)
         else:

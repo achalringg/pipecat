@@ -2142,7 +2142,7 @@ if api_config.ENVIRONMENT in ["development", "local"]:
                 "advanced_vad": True,
                 "idle_timeout_warning": 10,
                 "idle_timeout_end": 20,
-                "record": False,
+                "record": True,
             }
 
             # Store call config
