@@ -84,3 +84,6 @@ keda:
   # Staging fallback behavior
   failureThreshold: 5 # More tolerant of temporary failures
   fallbackReplicas: 1 # Higher fallback replicas for staging
+
+# Draining delay for staging (seconds)
+preStopDrainSeconds: 45

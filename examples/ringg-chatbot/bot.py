@@ -286,7 +286,6 @@ async def run_bot(
                 bot_logger.info(
                     "No other noise filter method supported other than pyrnn_filter defaulting to that"
                 )
-                noise_filder_method = "pyrnn_filter"
                 noise_filter_obj = PyRnnNoiseLocalFilter(call_id=call_id or callback_call_id)
         else:
             bot_logger.info("No noise filtering required")
@@ -367,24 +366,29 @@ async def run_bot(
     else:
         bot_logger.debug("Smart turn detection disabled")
 
-    serializer = get_telephony_serialiser(
-        telephony_provider, stream_id, call_id, call_config.get("codec")
-    )
-    transport = FastAPIWebsocketTransport(
-        websocket=websocket_client,
-        params=FastAPIWebsocketParams(
-            audio_out_enabled=True,
-            add_wav_header=False,
-            vad_enabled=True,
-            vad_analyzer=vad_analyzer,
-            turn_analyzer=turn_analyzer,
-            audio_in_passthrough=True,
-            serializer=serializer,
-            audio_out_mixer=background_mixer,
-            # audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
-            audio_in_filter=noise_filter_obj,
-        ),
-    )
+    # Only create transport if not provided (for non-WebRTC cases)
+    if transport is None:
+        serializer = get_telephony_serialiser(
+            telephony_provider, stream_id, call_id, call_config.get("codec")
+        )
+        transport = FastAPIWebsocketTransport(
+            websocket=websocket_client,
+            params=FastAPIWebsocketParams(
+                audio_out_enabled=True,
+                add_wav_header=False,
+                audio_in_enabled=True,
+                vad_analyzer=vad_analyzer,
+                turn_analyzer=turn_analyzer,
+                audio_in_passthrough=True,
+                serializer=serializer,
+                audio_out_mixer=background_mixer,
+                # audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
+                audio_in_filter=noise_filter_obj,
+            ),
+        )
+    else:
+        # For WebRTC, serializer is already None (as per get_telephony_serialiser)
+        serializer = None
 
     # Initialize LLM service, passing Azure deployment and session_id for Vistaar if provided
     llm_kwargs = {

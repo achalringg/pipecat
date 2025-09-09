@@ -2125,21 +2125,22 @@ if api_config.ENVIRONMENT in ["development", "local"]:
             # Default WebRTC call config
             call_config = {
                 "telephony_provider": "smallwebrtc",
-                # "llm_provider": "google",
-                # "llm_model": "gemini-2.5-flash-lite",
-                "llm_provider": "groq",
-                "llm_model": "moonshotai/kimi-k2-instruct",
-                "stt_provider": "deepgram",
-                "stt_model": "nova-2",
+                "llm_provider": "google",
+                "llm_model": "gemini-2.5-flash-lite",
+                # "llm_provider": "groq",
+                # "llm_model": "openai/gpt-oss-120b",
+                # "stt_provider": "deepgram",
+                # "stt_model": "nova-2",
+                "stt_provider": "speechmatics",
                 "tts_provider": "google",
                 "voice": "Chirp3-HD-Charon",
-                "language": "en-US",
+                # "language": "en-US",
                 "intro_message": "Hey whats your name?",
                 "prompt": "You are Monica from Cred and can speak in Hindi and English based on the response language used by the user. Just converse with the user in the language of the user. If the conversation reaches a natureal conclusion only then use the function end_call to hang up.. Note: If the user asks you to wait 'stay_on_line(30, 'Okay I'll wait')' to notify user that you're waiting and to wait for  30s. Also, if in case you dont need to say/reply anything to the user just send empty string('').",
                 "mute_during_intro": True,
                 "language": "hi-IN",
                 "advanced_vad": True,
-                "idle_timeout_warning": 5,
+                "idle_timeout_warning": 10,
                 "idle_timeout_end": 20,
                 "record": False,
             }
@@ -2194,6 +2195,17 @@ async def healthcheck():
             content={"status": "shutting down"}, status_code=HTTP_503_SERVICE_UNAVAILABLE
         )
     return {"status": "ok"}
+
+
+# Internal drain endpoint used by Kubernetes preStop hook.
+# Not mounted under /pc/v1 to avoid public exposure via Ingress path rules.
+@app.get("/drain/start")
+async def start_drain():
+    global is_shutting_down
+    if not is_shutting_down:
+        logger.info("Drain requested via /drain/start; entering shutdown mode")
+        is_shutting_down = True
+    return {"status": "draining"}
 
 
 # Include the router without the prefix for backward compatibility

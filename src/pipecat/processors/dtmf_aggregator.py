@@ -8,7 +8,6 @@ from pipecat.frames.frames import (
     InputDTMFFrame,
     StartInterruptionFrame,
     StartUserIdleProcessorFrame,
-    StopInterruptionFrame,
     StopUserIdleProcessorFrame,
     TranscriptionFrame,
     UserStartedSpeakingFrame,
@@ -132,7 +131,6 @@ class DTMFAggregator(FrameProcessor):
             aggregated_frame.metadata["push_aggregation"] = True
             await self.push_frame(StartInterruptionFrame())
             await self.push_frame(aggregated_frame, direction)
-            await self.push_frame(StopInterruptionFrame())
             self._aggregation = ""
         elif raise_timeout and self._stopped_idle_processor:
             transcript_frame = TranscriptionFrame(

@@ -91,3 +91,11 @@ keda:
   # Production fallback behavior
   failureThreshold: 5 # More tolerant of temporary failures
   fallbackReplicas: 50 # Higher fallback replicas for production
+
+# Pod Disruption Budget for production
+pdb:
+  enabled: true
+  minAvailable: "95%"
+
+# Draining delay for production (seconds)
+preStopDrainSeconds: 60

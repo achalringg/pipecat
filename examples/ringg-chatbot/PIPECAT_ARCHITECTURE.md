@@ -39,7 +39,7 @@ Frame (Base)
 
 **SystemFrames** are processed **immediately** without queuing:
 - `StartFrame`, `CancelFrame`, `ErrorFrame`
-- `StartInterruptionFrame`, `StopInterruptionFrame`
+- `StartInterruptionFrame` (StopInterruptionFrame removed in v0.0.83)
 - `InputAudioRawFrame` (user audio has priority)
 
 **DataFrames and ControlFrames** are **queued** for ordered processing:
@@ -71,10 +71,11 @@ UserAudioRawFrame       # User-associated audio
 
 **Text Frames:**
 ```python
-TextFrame              # Basic text (LLM → TTS)
+TextFrame              # Basic text (LLM → TTS), supports skip_tts field
 LLMTextFrame           # LLM-generated text
 TranscriptionFrame     # STT transcription (final)
 InterimTranscriptionFrame  # STT transcription (partial)
+InputTextRawFrame      # User text input (for Gemini Multimodal Live)
 ```
 
 **LLM Context Frames:**
@@ -82,7 +83,25 @@ InterimTranscriptionFrame  # STT transcription (partial)
 LLMMessagesAppendFrame # Add messages and optionally trigger LLM (run_llm=True)
 LLMMessagesUpdateFrame # Replace context messages and optionally trigger LLM
 LLMSetToolsFrame       # Set function calling tools
-OpenAILLMContextFrame  # OpenAI-specific context management
+OpenAILLMContextFrame  # OpenAI-specific context management (legacy)
+LLMRunFrame            # Trigger LLM response without context changes
+LLMConfigureOutputFrame # Configure LLM output (e.g., skip_tts=True)
+```
+
+**Transport Message Frames:**
+```python
+InputTransportMessageUrgentFrame      # Urgent messages from external sources
+DailyInputTransportMessageUrgentFrame # Daily-specific urgent transport messages
+```
+
+**User Activity Frames:**
+```python
+UserSpeakingFrame      # Bidirectional frame sent while VAD detects user speaking
+```
+
+**Service Switching Frames:**
+```python
+ManuallySwitchServiceFrame # Switch between services at runtime (for LLMSwitcher)
 ```
 
 ## Pipeline Architecture
@@ -182,10 +201,33 @@ class LLMService:
 ```
 
 **Context Management:**
-- Uses `OpenAILLMAdapter` by default (pluggable)
+- **Legacy**: Uses `OpenAILLMAdapter` by default (pluggable)
+- **Universal**: New `LLMContext` - LLM-agnostic context for runtime LLM switching
+- **LLMSwitcher**: Runtime switching between different LLM services with shared context
+- **LLMContextAggregatorPair**: Universal context aggregator for cross-LLM compatibility
 - Supports streaming completions with function calling
 - Handles interruption strategies
 - Manages conversation context and tool definitions
+
+**Universal Context Pattern:**
+```python
+# Traditional (service-specific)
+context = OpenAILLMContext(messages, tools)
+context_aggregator = llm.create_context_aggregator(context)
+
+# Universal (LLM-agnostic)
+context = LLMContext(messages, tools)  # Works with any LLM
+context_aggregator = LLMContextAggregatorPair(context)
+
+# Runtime LLM switching
+llm_switcher = LLMSwitcher([llm_openai, llm_anthropic])
+await task.queue_frames([ManuallySwitchServiceFrame(service=llm_anthropic)])
+```
+
+**Supported Universal Context Services:**
+- OpenAI, Anthropic, Google, Azure, Cerebras, Deepseek, Fireworks AI
+- Grok, Groq, Mistral, NVIDIA NIM, Ollama, OpenPipe, OpenRouter
+- Perplexity, Qwen, SambaNova, Together.ai
 
 ### STTService - Speech Recognition
 
@@ -229,6 +271,10 @@ class TTSService(AIService):
 - `WebsocketTTSService`: WebSocket-based with reconnection
 - `InterruptibleTTSService`: Handles mid-speech interruptions
 - `AudioContextWordTTSService`: Context-aware audio management
+- `AsyncAITTSService`: Streaming TTS with multilingual support (ES, FR, DE, IT)
+- `AsyncAIHttpTTSService`: HTTP-based AsyncAI TTS with streaming
+- `InworldTTSService`: Low-latency speech generation via Inworld API
+- `HeyGenVideoService`: Video avatar with audio streaming integration
 
 ### Service Integration Patterns
 
@@ -294,6 +340,82 @@ class FrameSerializer:
 - `TwilioFrameSerializer`: Twilio media stream format
 - `PlivoFrameSerializer`: Plivo stream format  
 - `LiveKitFrameSerializer`: LiveKit frame format
+
+## Extensions and Specialized Components
+
+### IVR Navigator (`pipecat.extensions.ivr`)
+**Automated IVR System Navigation** for telephony systems with intelligent menu traversal:
+
+```python
+from pipecat.extensions.ivr.ivr_navigator import IVRNavigator
+
+# Create IVR navigator with specific goal
+ivr_navigator = IVRNavigator(
+    llm=llm_service,
+    ivr_prompt="Navigate to billing department to dispute a charge"
+)
+
+# Handle different outcomes
+@ivr_navigator.event_handler("on_conversation_detected")
+async def on_conversation(processor, conversation_history):
+    # Switch to normal conversation mode
+    
+@ivr_navigator.event_handler("on_ivr_status_changed") 
+async def on_ivr_status(processor, status):
+    if status == IVRStatus.COMPLETED:
+        # Goal achieved, start bot conversation
+    elif status == IVRStatus.STUCK:
+        # Handle navigation failure
+```
+
+**Key Features:**
+- **DTMF Input**: Collects keypad input for menu navigation
+- **Verbal Responses**: Handles voice-based menu options
+- **Goal-Oriented**: Uses LLM to navigate toward specific objectives
+- **Status Tracking**: Reports navigation progress and completion
+
+### Voicemail Detection (`pipecat.extensions.voicemail`)
+**Automated Voicemail vs Live Detection** for outbound calling:
+
+```python
+from pipecat.extensions.voicemail import VoicemailDetector
+
+voicemail_detector = VoicemailDetector(
+    llm=text_llm_service,  # Text-only LLM optimization
+    detection_timeout=5.0
+)
+
+@voicemail_detector.event_handler("on_voicemail_detected")
+async def on_voicemail(detector, confidence):
+    # Handle voicemail scenario
+    
+@voicemail_detector.event_handler("on_live_person_detected") 
+async def on_live_person(detector, confidence):
+    # Begin normal conversation
+```
+
+### Audio Filters and Enhancement
+**AICFilter** (`pipecat.audio.filters.aic_filter`):
+- **Speech Enhancement**: Improves VAD/STT performance
+- **No ONNX Dependency**: Lightweight integration via AI-Coustics SDK
+- **Real-time Processing**: Filters audio streams in pipeline
+
+**DTMF Audio Processing** (`pipecat.audio.dtmf`):
+- **Generic DTMF Generation**: Works across all output transports
+- **Audio File Loading**: Pre-generated DTMF tones (0-9, *, #)
+- **Transport Integration**: `BaseOutputTransport.write_dtmf()`
+
+### WhatsApp Integration (`pipecat.transports.whatsapp`)
+**WhatsApp User-initiated Calls** support:
+
+```python
+from pipecat.transports.whatsapp import WhatsAppTransport
+
+whatsapp_transport = WhatsAppTransport(
+    api_client=whatsapp_client,
+    webhook_handler=webhook_handler
+)
+```
 
 ## Processors and Aggregators
 
