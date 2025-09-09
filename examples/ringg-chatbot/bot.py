@@ -631,6 +631,13 @@ async def run_bot(
         record_locally=record_locally,
         vocab=vocab,
     )
+    use_v2_key = call_config.get("use_elevenlabs_v2_key", False) if call_config else False
+    if use_v2_key:
+        elevenlabs_api_key = api_config.ELEVENLABS_API_KEY_V2
+        bot_logger.info("Using Elevenlabs V2 API key")
+    else:
+        elevenlabs_api_key = api_config.ELEVENLABS_API_KEY
+        bot_logger.info("Using default Elevenlabs API key")
 
     tts = initialize_tts_service(
         tts_provider=tts_provider,
@@ -640,7 +647,7 @@ async def run_bot(
         text_formatter=lambda text, lang_code: format_tts_text(text, lang_code, dialect=dialect),
         azure_api_key=api_config.AZURE_SPEECH_API_KEY,
         azure_region=api_config.AZURE_SPEECH_REGION,
-        elevenlabs_api_key=api_config.ELEVENLABS_API_KEY,
+        elevenlabs_api_key=elevenlabs_api_key,
         google_credentials_path="creds.json",  # Pass the relative path for Google creds
         deepgram_api_key=api_config.DEEPGRAM_API_KEY,
         cartesia_api_key=api_config.CARTESIA_API_KEY,

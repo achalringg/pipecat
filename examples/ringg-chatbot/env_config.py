@@ -44,6 +44,7 @@ if os.path.isdir(SECRETS_DIR):
         "APP_ID",
         "DEEPGRAM_API_KEY",
         "ELEVENLABS_API_KEY",
+        "ELEVENLABS_API_KEY_V2",
         "ELEVENLABS_VOICE_ID",
         "AZURE_SPEECH_API_KEY",
         "AZURE_SPEECH_REGION",
@@ -117,6 +118,7 @@ class Config(BaseSettings):
     APP_ID: str = "app_id"
     DEEPGRAM_API_KEY: str = "deepgram_api_key"
     ELEVENLABS_API_KEY: str = "elevenlabs_api_key"
+    ELEVENLABS_API_KEY_V2: str = "elevenlabs_api_key_v2"
     ELEVENLABS_VOICE_ID: str = "elevenlabs_voice_id"
     AZURE_SPEECH_API_KEY: str = "azure_speech_api_key"
     AZURE_SPEECH_REGION: str = "azure_speech_region"

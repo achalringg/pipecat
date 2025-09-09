@@ -1,4 +1,4 @@
-dv-pipecat-ai[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,google,groq,sentry,soundfile,speechmatics,remote-smart-turn]==0.0.82.dev866
+dv-pipecat-ai[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,google,groq,sentry,soundfile,speechmatics,remote-smart-turn]==0.0.82.dev867
 fastapi==0.115.8
 uvicorn==0.34.0
 python-dotenv==1.0.1
@@ -23,3 +23,4 @@ loki_logger_handler~=1.1.1
 pydub==0.25.1
 jsonpath-ng==1.7.0
 twilio==9.6.3
+elevenlabs==2.15.0

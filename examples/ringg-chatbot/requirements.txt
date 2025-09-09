@@ -33,3 +33,4 @@ torchaudio
 # Audio noise reduction
 pyrnnoise
 pipecat-ai-small-webrtc-prebuilt
+elevenlabs==2.15.0
