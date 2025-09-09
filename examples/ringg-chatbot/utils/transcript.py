@@ -59,7 +59,12 @@ class TranscriptHandler:
             processor: The TranscriptProcessor that emitted the update
             frame: TranscriptionUpdateFrame containing new messages
         """
-        self.logger.debug(f"Received transcript update with {len(frame.messages)} new messages")
+        if len(frame.messages) > 0:
+            self.logger.debug(
+                f"Received transcript update with {len(frame.messages)} new messages from {frame.messages[0].role}"
+            )
+        else:
+            self.logger.debug(f"Received transcript update with {len(frame.messages)} new messages")
 
         for msg in frame.messages:
             self.messages.append(msg)

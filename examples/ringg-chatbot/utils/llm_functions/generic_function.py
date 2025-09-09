@@ -3,7 +3,11 @@ import time
 
 import aiohttp
 
+
+from pipecat.frames.frames import FunctionCallResultProperties
+
 from pipecat.frames.frames import TTSSpeakFrame
+
 
 from ..generic_functions.common import (
     cache_and_process_api_response,
@@ -45,7 +49,8 @@ async def generic_function_handler(
         duration = round((end_time - start_time) * 1000, 2)
         logger.error(f"Function '{function_name}' not found in call config after {duration}ms")
         await result_callback(
-            {"status": "error", "message": f"Tool '{function_name}' not found in call config."}
+            {"status": "error", "message": f"Tool '{function_name}' not found in call config."},
+            properties=FunctionCallResultProperties(run_llm=True),
         )
         return
 
@@ -79,7 +84,10 @@ async def generic_function_handler(
                     cached_result = await response_formatters[response_formatter](
                         cached_result, formatter_args, logger
                     )
-                await result_callback({"status": "success", "data": cached_result})
+                await result_callback(
+                    {"status": "success", "data": cached_result},
+                    properties=FunctionCallResultProperties(run_llm=True),
+                )
                 return
         http_config = tool_config["http"]
         # Get the URL from http_config - note that modifying this local variable
@@ -153,14 +161,20 @@ async def generic_function_handler(
                 duration = round((end_time - start_time) * 1000, 2)
                 logger.info(f"Function '{function_name}' completed successfully in {duration}ms")
 
-                await result_callback({"status": "success", "data": processed_response})
+                await result_callback(
+                    {"status": "success", "data": processed_response},
+                    properties=FunctionCallResultProperties(run_llm=True),
+                )
         except Exception as e:
             end_time = time.time()
             duration = round((end_time - start_time) * 1000, 2)
             logger.error(
                 f"Error executing HTTP request for function '{function_name}' after {duration}ms: {e}"
             )
-            await result_callback({"status": "error", "message": str(e)})
+            await result_callback(
+                {"status": "error", "message": str(e)},
+                properties=FunctionCallResultProperties(run_llm=True),
+            )
     else:
         end_time = time.time()
         duration = round((end_time - start_time) * 1000, 2)
@@ -169,5 +183,6 @@ async def generic_function_handler(
             {
                 "status": "error",
                 "message": f"No HTTP configuration found for tool '{function_name}'.",
-            }
+            },
+            properties=FunctionCallResultProperties(run_llm=True),
         )
