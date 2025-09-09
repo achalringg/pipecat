@@ -3,7 +3,11 @@ import time
 
 import aiohttp
 
+
 from pipecat.frames.frames import FunctionCallResultProperties
+
+from pipecat.frames.frames import TTSSpeakFrame
+
 
 from ..generic_functions.common import (
     cache_and_process_api_response,
@@ -33,7 +37,7 @@ async def generic_function_handler(
     if random.random() < 0.6:
         if len(pre_query_phrases) > 0:
             phrase = random.choice(pre_query_phrases)
-            await tts.say(phrase)
+            await tts.queue_frame(TTSSpeakFrame(phrase))
     tool_config = None
     if call_config and call_config.get("tools"):
         for tool in call_config.get("tools"):

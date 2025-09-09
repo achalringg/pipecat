@@ -32,15 +32,15 @@ rbac:
   clusterRole:
     # Rules for the ClusterRole
     rules:
-      - apiGroups: [""]
-        resources: ["pods"]
-        verbs: ["get", "list"]
-      - apiGroups: ["apps"]
-        resources: ["deployments"]
-        verbs: ["get", "list"]
-      - apiGroups: [""]
-        resources: ["namespaces"]
-        verbs: ["get"]
+    - apiGroups: [ "" ]
+      resources: [ "pods" ]
+      verbs: [ "get", "list" ]
+    - apiGroups: [ "apps" ]
+      resources: [ "deployments" ]
+      verbs: [ "get", "list" ]
+    - apiGroups: [ "" ]
+      resources: [ "namespaces" ]
+      verbs: [ "get" ]
   # ClusterRoleBinding configuration
   clusterRoleBinding:
     # Whether to create a ClusterRoleBinding
@@ -120,6 +120,9 @@ env:
   - name: LOGGER_NAME
     value: "pipecat"
 
+# Seconds to keep pod in draining state before SIGTERM shutdown
+preStopDrainSeconds: 45
+
 # Load environment variables from secrets
 envFrom:
   - secretRef:
@@ -163,3 +166,10 @@ keda:
   failureThreshold: 3
   # Number of replicas to maintain during fallback
   fallbackReplicas: 20
+
+# Pod Disruption Budget configuration
+pdb:
+  enabled: false
+  # Use either minAvailable or maxUnavailable (as string or int)
+  # minAvailable: "90%"
+  # maxUnavailable: 1

@@ -13,8 +13,8 @@ from copy import deepcopy
 from datetime import datetime, timezone
 
 import aiohttp
-from botocore import serialize
 import redis.asyncio as redis  # Added for Redis client type hinting
+from botocore import serialize
 
 # Third-Party Imports
 from cache import cache
@@ -60,6 +60,7 @@ from utils.transcript import TranscriptHandler, save_audio_to_file
 from utils.tts import format_tts_text, initialize_tts_service, say_with_cache
 
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
+from pipecat.audio.filters.pyrnn_local_filter import PyRnnNoiseLocalFilter
 from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
 from pipecat.audio.turn.smart_turn.fal_smart_turn import FalSmartTurnAnalyzer
 
@@ -85,11 +86,11 @@ from pipecat.serializers.convox import ConVoxFrameSerializer
 from pipecat.serializers.exotel import ExotelFrameSerializer
 from pipecat.serializers.plivo import PlivoFrameSerializer
 from pipecat.serializers.twilio import TwilioFrameSerializer
+from pipecat.transports.base_transport import TransportParams
 from pipecat.transports.network.fastapi_websocket import (
     FastAPIWebsocketParams,
     FastAPIWebsocketTransport,
 )
-from pipecat.audio.filters.pyrnn_local_filter import PyRnnNoiseLocalFilter
 
 # Initialize Environment Variables
 load_dotenv(override=True)
@@ -119,7 +120,7 @@ class TTSCompletionListener(FrameProcessor):
             self.waiting_for_final_tts = False  # Reset the flag
 
 
-def get_telephony_serialiser(provider, stream_id, call_id):
+def get_telephony_serialiser(provider, stream_id, call_id, codec=None):
     if provider == "plivo":
         return PlivoFrameSerializer(
             stream_id=stream_id, params=PlivoFrameSerializer.InputParams(auto_hang_up=False)
@@ -135,8 +136,14 @@ def get_telephony_serialiser(provider, stream_id, call_id):
     elif provider == "exotel":
         return ExotelFrameSerializer(stream_sid=stream_id)
     elif provider == "asterisk":
+        # Use codec if provided, otherwise default to pcmu
+        logger.debug(f"Using codec: {codec}", call_id=call_id)
+        telephony_encoding = codec or "pcmu"
         return AsteriskFrameSerializer(
-            stream_id=stream_id, params=AsteriskFrameSerializer.InputParams(auto_hang_up=True)
+            stream_id=stream_id,
+            params=AsteriskFrameSerializer.InputParams(
+                auto_hang_up=True, telephony_encoding=telephony_encoding
+            ),
         )
     elif provider == "convox":
         # ConVox sends 16kHz audio
@@ -146,15 +153,19 @@ def get_telephony_serialiser(provider, stream_id, call_id):
         )
     elif provider == "custom":
         return ExotelFrameSerializer(stream_sid=stream_id)
+    elif provider == "smallwebrtc":
+        # WebRTC doesn't need a frame serializer - it's handled by SmallWebRTCTransport
+        return None
 
 
 async def run_bot(
-    websocket_client: WebSocket,
-    call_id,
-    stream_id,
-    callback_call_id,
+    websocket_client: WebSocket = None,
+    call_id=None,
+    stream_id=None,
+    callback_call_id=None,
     call_config=None,
     redis_client: redis.Redis = None,  # Added redis_client parameter
+    transport=None,  # Optional pre-created transport (for WebRTC)
 ):
     bot_logger = logger.bind(call_id=callback_call_id or call_id)
     bot_logger.info(f"Call config: {call_config}")
@@ -270,13 +281,12 @@ async def run_bot(
             noise_filter_method = noise_filter_config.get("method", "pyrnn_filter")
             if noise_filter_method == "pyrnn_filter":
                 bot_logger.info("Using pyrnn_filter for filtering of noise")
-                noise_filter_obj = PyRnnNoiseLocalFilter(call_id = call_id or callback_call_id)
+                noise_filter_obj = PyRnnNoiseLocalFilter(call_id=call_id or callback_call_id)
             else:
                 bot_logger.info(
                     "No other noise filter method supported other than pyrnn_filter defaulting to that"
                 )
-                noise_filder_method = "pyrnn_filter"
-                noise_filter_obj = PyRnnNoiseLocalFilter(call_id = call_id or callback_call_id)
+                noise_filter_obj = PyRnnNoiseLocalFilter(call_id=call_id or callback_call_id)
         else:
             bot_logger.info("No noise filtering required")
             noise_filter_obj = None
@@ -356,22 +366,29 @@ async def run_bot(
     else:
         bot_logger.debug("Smart turn detection disabled")
 
-    serializer = get_telephony_serialiser(telephony_provider, stream_id, call_id)
-    transport = FastAPIWebsocketTransport(
-        websocket=websocket_client,
-        params=FastAPIWebsocketParams(
-            audio_out_enabled=True,
-            add_wav_header=False,
-            vad_enabled=True,
-            vad_analyzer=vad_analyzer,
-            turn_analyzer=turn_analyzer,
-            audio_in_passthrough=True,
-            serializer=serializer,
-            audio_out_mixer=background_mixer,
-            # audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
-            audio_in_filter=noise_filter_obj,
-        ),
-    )
+    # Only create transport if not provided (for non-WebRTC cases)
+    if transport is None:
+        serializer = get_telephony_serialiser(
+            telephony_provider, stream_id, call_id, call_config.get("codec")
+        )
+        transport = FastAPIWebsocketTransport(
+            websocket=websocket_client,
+            params=FastAPIWebsocketParams(
+                audio_out_enabled=True,
+                add_wav_header=False,
+                audio_in_enabled=True,
+                vad_analyzer=vad_analyzer,
+                turn_analyzer=turn_analyzer,
+                audio_in_passthrough=True,
+                serializer=serializer,
+                audio_out_mixer=background_mixer,
+                # audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
+                audio_in_filter=noise_filter_obj,
+            ),
+        )
+    else:
+        # For WebRTC, serializer is already None (as per get_telephony_serialiser)
+        serializer = None
 
     # Initialize LLM service, passing Azure deployment and session_id for Vistaar if provided
     llm_kwargs = {
@@ -761,8 +778,8 @@ async def run_bot(
 
     pipeline = Pipeline(pipeline_steps)
 
-    audio_in_sample_rate = 16000 if telephony_provider == "convox" else 8000
-    audio_out_sample_rate = 16000 if telephony_provider == "convox" else 8000
+    audio_in_sample_rate = 16000 if telephony_provider in ["convox", "smallwebrtc"] else 8000
+    audio_out_sample_rate = 16000 if telephony_provider in ["convox", "smallwebrtc"] else 8000
     if stt_provider == "speechmatics" or enable_smart_turn:
         audio_in_sample_rate = 16000
 
@@ -805,6 +822,7 @@ async def run_bot(
         # Pass the transport object to the cache function
 
         await say_with_cache(
+            task,
             tts,
             redis_client,
             use_tts_cache,
@@ -886,3 +904,46 @@ async def run_bot(
     runner = PipelineRunner(handle_sigint=False)
 
     await runner.run(task)
+
+
+async def run_bot_webrtc(
+    webrtc_connection,  # Remove type hint to avoid import issues
+    call_id: str,
+    call_config: dict = None,
+    redis_client: redis.Redis = None,
+):
+    """WebRTC wrapper for run_bot - minimal code duplication"""
+
+    # Import SmallWebRTC conditionally to avoid breaking production
+    try:
+        from pipecat.transports.network.small_webrtc import SmallWebRTCTransport
+    except ImportError:
+        raise ImportError(
+            "SmallWebRTC not available. Install with: pip install 'pipecat-ai[smallwebrtc]'"
+        )
+
+    # Create SmallWebRTC transport
+    transport = SmallWebRTCTransport(
+        webrtc_connection=webrtc_connection,
+        params=TransportParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+            vad_analyzer=SileroVADAnalyzer(),
+        ),
+    )
+
+    # Set WebRTC defaults
+    if not call_config:
+        call_config = {}
+    call_config.setdefault("telephony_provider", "smallwebrtc")
+
+    # Call existing run_bot with WebRTC transport
+    await run_bot(
+        websocket_client=None,  # Not needed for WebRTC
+        call_id=call_id,
+        stream_id=f"webrtc_{call_id}",
+        callback_call_id=call_id,
+        call_config=call_config,
+        redis_client=redis_client,
+        transport=transport,  # Pass the WebRTC transport
+    )

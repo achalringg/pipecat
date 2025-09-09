@@ -12,11 +12,18 @@ from pipecat.services.vistaar.llm import VistaarLLMService
 
 def initialize_llm_service(llm_provider, llm_model, temperature, **kwargs):
     if llm_provider == "groq":  # Condition to use GroqLLMService
+        # If qwen in model then set extra to {"reasoning_effort": "none"}. If  openai, set it to low. Else leave it as empty.
+        model_lower = llm_model.lower() if isinstance(llm_model, str) else str(llm_model).lower()
+        extra = {}
+        if "qwen" in model_lower:
+            extra = {"reasoning_effort": "none"}
+        elif "openai" in model_lower:
+            extra = {"reasoning_effort": "low"}
         llm = GroqLLMService(
             api_key=api_config.GROQ_API_KEY,
             model=llm_model,
             params=OpenAILLMService.InputParams(
-                extra={"reasoning_effort": "none"},
+                extra=extra,
                 temperature=temperature,
             ),
             # metrics=SentryMetrics(),
