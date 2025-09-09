@@ -1011,6 +1011,7 @@ async def asterisk_ws(
             return
 
         call_config["telephony_provider"] = ASTERISK
+        call_config["record"] = True  # Enable recording by default for Asterisk
 
         await run_bot(
             websocket, final_call_id, final_call_id, final_call_id, call_config, redis_client
@@ -1623,9 +1624,11 @@ async def make_asterisk_call(request: Request):
         max_call_length = call_details.get("call_config").get("max_call_length", 240)
 
         # Prepare ARI variables
+        codec = "pcmu"
+
         variables = {
             "X_TENANT": call_details.get("tenant", "default"),
-            "X_CODEC": call_details.get("codec", "pcmu"),
+            "X_CODEC": codec,
             "X_SR": str(call_details.get("sample_rate", 8000)),
             "X_FROM_E164": from_number,
             "X_FROM_NAME": from_name or "",
@@ -1655,8 +1658,10 @@ async def make_asterisk_call(request: Request):
             call_id=call_id,
         )
 
-        # Set call config in Redis
-        await set_call_config(call_id, call_details.get("call_config"))
+        # Set call config in Redis with codec information
+        call_config = call_details.get("call_config", {})
+        call_config["codec"] = codec
+        await set_call_config(call_id, call_config)
 
         # Initialize retry mechanism with configured parameters
         retry_handler = RetryWithExponentialBackoff(

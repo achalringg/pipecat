@@ -120,7 +120,7 @@ class TTSCompletionListener(FrameProcessor):
             self.waiting_for_final_tts = False  # Reset the flag
 
 
-def get_telephony_serialiser(provider, stream_id, call_id):
+def get_telephony_serialiser(provider, stream_id, call_id, codec=None):
     if provider == "plivo":
         return PlivoFrameSerializer(
             stream_id=stream_id, params=PlivoFrameSerializer.InputParams(auto_hang_up=False)
@@ -136,8 +136,14 @@ def get_telephony_serialiser(provider, stream_id, call_id):
     elif provider == "exotel":
         return ExotelFrameSerializer(stream_sid=stream_id)
     elif provider == "asterisk":
+        # Use codec if provided, otherwise default to pcmu
+        logger.debug(f"Using codec: {codec}", call_id=call_id)
+        telephony_encoding = codec or "pcmu"
         return AsteriskFrameSerializer(
-            stream_id=stream_id, params=AsteriskFrameSerializer.InputParams(auto_hang_up=True)
+            stream_id=stream_id,
+            params=AsteriskFrameSerializer.InputParams(
+                auto_hang_up=True, telephony_encoding=telephony_encoding
+            ),
         )
     elif provider == "convox":
         # ConVox sends 16kHz audio
@@ -361,24 +367,24 @@ async def run_bot(
     else:
         bot_logger.debug("Smart turn detection disabled")
 
-    # Use provided transport or create WebSocket transport
-    if transport is None:
-        serializer = get_telephony_serialiser(telephony_provider, stream_id, call_id)
-        transport = FastAPIWebsocketTransport(
-            websocket=websocket_client,
-            params=FastAPIWebsocketParams(
-                audio_out_enabled=True,
-                add_wav_header=False,
-                audio_in_enabled=True,
-                vad_analyzer=vad_analyzer,
-                turn_analyzer=turn_analyzer,
-                audio_in_passthrough=True,
-                serializer=serializer,
-                audio_out_mixer=background_mixer,
-                # audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
-                audio_in_filter=noise_filter_obj,
-            ),
-        )
+    serializer = get_telephony_serialiser(
+        telephony_provider, stream_id, call_id, call_config.get("codec")
+    )
+    transport = FastAPIWebsocketTransport(
+        websocket=websocket_client,
+        params=FastAPIWebsocketParams(
+            audio_out_enabled=True,
+            add_wav_header=False,
+            vad_enabled=True,
+            vad_analyzer=vad_analyzer,
+            turn_analyzer=turn_analyzer,
+            audio_in_passthrough=True,
+            serializer=serializer,
+            audio_out_mixer=background_mixer,
+            # audio_out_sample_rate=16000 if tts_provider == "elevenlabs" else 24000,
+            audio_in_filter=noise_filter_obj,
+        ),
+    )
 
     # Initialize LLM service, passing Azure deployment and session_id for Vistaar if provided
     llm_kwargs = {

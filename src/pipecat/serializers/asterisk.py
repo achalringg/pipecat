@@ -33,7 +33,7 @@ class AsteriskFrameSerializer(FrameSerializer):
 
         # What the ADAPTER/Asterisk is sending/expecting on the wire:
         # "pcmu" -> μ-law @ 8k; "pcm16" -> signed 16-bit @ 8k
-        telephony_encoding: Literal["pcmu", "pcm16"] = "pcmu"
+        telephony_encoding: Literal["pcmu", "pcma", "pcm16"] = "pcmu"
         telephony_sample_rate: int = 8000
         sample_rate: Optional[int] = None  # pipeline input rate
         auto_hang_up: bool = False  # no-op here; adapter handles hangup
@@ -81,6 +81,19 @@ class AsteriskFrameSerializer(FrameSerializer):
                         "payload": payload,
                     }
                 )
+            elif self._params.telephony_encoding == "pcma":
+                al = await pcm_to_alaw(pcm, frame.sample_rate, self._tel_rate, self._out_resampler)
+                if not al:
+                    return None
+                payload = base64.b64encode(al).decode("utf-8")
+                return json.dumps(
+                    {
+                        "event": "media",
+                        "encoding": "pcma",
+                        "sampleRate": self._tel_rate,
+                        "payload": payload,
+                    }
+                )
             else:  # "pcm16"
                 # resample to 8k if needed, but data stays PCM16 bytes
                 pcm8 = await self._out_resampler.resample(pcm, frame.sample_rate, self._tel_rate)
@@ -106,14 +119,16 @@ class AsteriskFrameSerializer(FrameSerializer):
         except Exception:
             return None
         if msg.get("event") == "media":
-            enc = msg.get("encoding")
             sr = int(msg.get("sampleRate", self._tel_rate))
             raw = base64.b64decode(msg.get("payload", ""))
             if not raw:
                 return None
-            if enc == "pcmu":
+            # Use our configured telephony_encoding instead of trusting the message
+            if self._params.telephony_encoding == "pcmu":
                 pcm = await ulaw_to_pcm(raw, sr, self._sample_rate, self._in_resampler)
-            elif enc == "pcm16":
+            elif self._params.telephony_encoding == "pcma":
+                pcm = await alaw_to_pcm(raw, sr, self._sample_rate, self._in_resampler)
+            elif self._params.telephony_encoding == "pcm16":
                 # resample if pipeline rate != 8k
                 pcm = await self._in_resampler.resample(raw, sr, self._sample_rate)
             else:
