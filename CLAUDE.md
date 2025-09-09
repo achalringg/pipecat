@@ -60,6 +60,25 @@ python scripts/version-utils.py update 0.0.75.dev123  # Manual version update
 
 See **[docs/AUTO_RELEASE.md](docs/AUTO_RELEASE.md)** for complete documentation.
 
+## Recent Releases
+
+### [0.0.84] - 2025-09-05
+**Major Updates:**
+- **DTMF Support**: Added DTMF capabilities to `LiveKitTransport` and restored native DTMF for `DailyTransport`
+- **Universal LLM Context**: Expanded support for universal `LLMContext` to Anthropic, enabling LLM switching at runtime
+- **Performance**: Updated `daily-python` to 0.19.9
+- **Bug Fixes**: Fixed `AWSBedrockLLMService` crash and `OpenAIImageGenService` frame creation issues
+
+### [0.0.83] - 2025-09-03
+**Major Features:**
+- **Multilingual TTS**: AsyncAI TTS with support for Spanish, French, German, Italian
+- **Enhanced Frame System**: New `InputTransportMessageUrgentFrame`, `DailyInputTransportMessageUrgentFrame`, and `UserSpeakingFrame`
+- **Universal LLM Support**: Extended to 15+ services (Azure, Cerebras, Deepseek, Fireworks AI, Google Vertex AI, Grok, Groq, Mistral, NVIDIA NIM, Ollama, OpenPipe, OpenRouter, Perplexity, Qwen, SambaNova, Together.ai)
+- **WhatsApp Integration**: Support for WhatsApp user-initiated calls
+- **IVR Navigator**: New `pipecat.extensions.ivr` for automated IVR system navigation
+- **Audio Enhancement**: `AICFilter` for speech enhancement without ONNX dependency
+- **DTMF Processing**: Generic DTMF audio loading across all output transports
+
 ### Ringg Chatbot Development (Primary Codebase)
 The main development work happens in `examples/ringg-chatbot/`, which is a production telephony chatbot system.
 
@@ -113,9 +132,12 @@ Pipecat is a **pipeline-based real-time AI conversation framework** for building
 ### AI Services Integration
 - **AIService** base class with common functionality
 - **LLMService**, **STTService**, **TTSService**, **VisionService** for different AI capabilities
+- **Universal LLMContext**: LLM-agnostic context enabling runtime LLM switching
+- **LLMSwitcher**: Runtime switching between different LLM services
+- **LLMContextAggregatorPair**: Universal context aggregator for cross-LLM compatibility
 - Context aggregators manage conversation state
 - Function calling support with result callbacks
-- Multiple providers: OpenAI, Anthropic, Google, AWS, Azure, Deepgram, ElevenLabs, etc.
+- Multiple providers: OpenAI, Anthropic, Google, AWS, Azure, Deepgram, ElevenLabs, AsyncAI, etc.
 
 ### Transport Layer
 - **BaseTransport** provides input/output interface
@@ -138,18 +160,20 @@ AssemblyAI, AWS Transcribe, Azure, Cartesia, Deepgram, Fal Wizper, Gladia, Googl
 Anthropic, AWS Bedrock, Azure, Cerebras, DeepSeek, Fireworks AI, Google Gemini/Vertex AI, Grok, Groq, NVIDIA NIM, Ollama, OpenAI, OpenPipe, OpenRouter, Perplexity, Qwen, SambaNova, Together AI
 
 ### Text-to-Speech (TTS)
-AWS Polly, Azure, Cartesia, Deepgram, ElevenLabs, Fish, Google, Groq, LMNT, MiniMax, Neuphonic, NVIDIA Riva, OpenAI, Piper, PlayHT, Rime, Sarvam, XTTS
+AsyncAI, AWS Polly, Azure, Cartesia, Deepgram, ElevenLabs, Fish, Google, Groq, LMNT, MiniMax, Neuphonic, NVIDIA Riva, OpenAI, Piper, PlayHT, Rime, Sarvam, XTTS
 
 ### Transport & Communication
-Daily (WebRTC), SmallWebRTC, FastAPI WebSocket, WebSocket Server, Tavus
+Daily (WebRTC), SmallWebRTC, FastAPI WebSocket, WebSocket Server, Tavus, WhatsApp
 
 ### Additional Services
 - **Speech-to-Speech**: AWS Nova Sonic, Gemini, OpenAI
 - **Image Generation**: fal, Google Imagen, OpenAI
-- **Video**: Simli, Tavus
+- **Video**: HeyGen, Simli, Tavus
 - **Memory**: Mem0
 - **Vision**: Moondream
 - **Analytics**: Sentry
+- **IVR Navigation**: Automated IVR system navigation with DTMF and voice response
+- **Audio Enhancement**: AICoustics filter for VAD/STT performance improvement
 
 ## Typical Data Flow Pattern
 
@@ -174,15 +198,21 @@ Based on Pipecat documentation, key frame types include:
   - Subclasses: `InputAudioRawFrame`, `OutputAudioRawFrame`, `TTSAudioRawFrame`
 - **ImageRawFrame**: Image data with `size` and `format`
   - Subclasses: `InputImageRawFrame`, `VisionImageRawFrame`, `URLImageRawFrame`
-- **TextFrame**: Text chunks for processing
+- **TextFrame**: Text chunks for processing (supports `skip_tts` field)
 - **TranscriptionFrame**: Speech transcriptions with `user_id`, `timestamp`, `language`
-- **LLMMessagesFrame**: Message arrays for LLM processing
+- **LLMMessagesFrame**: Message arrays for LLM processing (deprecated, use `LLMMessagesUpdateFrame`)
+- **InputTransportMessageUrgentFrame**: Urgent transport messages from external sources
+- **DailyInputTransportMessageUrgentFrame**: Daily-specific urgent transport messages
+- **UserSpeakingFrame**: Bidirectional frame sent while VAD detects user speaking
+- **LLMRunFrame**: Trigger LLM response without context changes
 
 ### System Control
 - **StartFrame/EndFrame**: Pipeline lifecycle control
-- **StartInterruptionFrame/StopInterruptionFrame**: User speech interruption handling
+- **StartInterruptionFrame**: User speech interruption handling (StopInterruptionFrame removed in v0.0.83)
 - **BotStartedSpeakingFrame/BotStoppedSpeakingFrame**: Bot speech activity
 - **FunctionCallInProgressFrame/FunctionCallResultFrame**: LLM function calling
+- **LLMConfigureOutputFrame**: Configure LLM output behavior (e.g., `skip_tts=True` for text-only mode)
+- **ManuallySwitchServiceFrame**: Switch between services at runtime (used with LLMSwitcher)
 
 ## Common Development Patterns
 
@@ -204,6 +234,21 @@ pipeline = Pipeline([
 
 task = PipelineTask(pipeline)
 await task.run()
+```
+
+### Runtime LLM Switching
+```python
+# Using Universal LLMContext and LLMSwitcher
+context = LLMContext(messages, tools)  # Universal context
+context_aggregator = LLMContextAggregatorPair(context)
+
+# Create LLM switcher with multiple providers
+llm_openai = OpenAILLMService(api_key=openai_key)
+llm_anthropic = AnthropicLLMService(api_key=anthropic_key)
+llm_switcher = LLMSwitcher([llm_openai, llm_anthropic])
+
+# Switch LLMs at runtime
+await task.queue_frames([ManuallySwitchServiceFrame(service=llm_anthropic)])
 ```
 
 ### Adding New Frame Types

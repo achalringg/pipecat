@@ -3,7 +3,7 @@ from typing import Any, Optional, Union
 from utils.llm_functions.end_call_handler import end_call
 
 from pipecat.frames.frames import (  # noqa: D100
-    LLMMessagesFrame,
+    LLMMessagesAppendFrame,
 )
 from pipecat.processors.two_stage_user_idle_processor import (
     TwoStageUserIdleProcessor,
@@ -21,18 +21,29 @@ async def warning_callback(
 ):
     function_call_monitor.append("warning_callback_called")
     logger.debug("Idle warning: asking the user if they are present.")
+
+
     # await tts.say("I couldn't catch that. Are you still there?")
-    role = "user" if llm_provider.startswith("google") else "system"
+
+    match llm_provider:
+        case u if u.startswith("azure"):
+            role = "assistant"
+        case u if u.startswith("google"):
+            role = "user"
+        case _:
+            role = "system"
+
+
     if idle_processor.last_speaker == "user":
         message = {
             "role": role,
-            "content": "Politely and briefly ask them to repeat as you couldn't hear based on the language of the conversation. Eg: English: Sorry can you please reapeat?",
+            "content": "Politely and briefly ask them to repeat as you couldn't hear based on the language of the conversation. Assistant needs to respond. Eg: English: Sorry can you please reapeat?",
         }
 
     else:
         message = {
             "role": role,
-            "content": "The user has been quiet. Politely and briefly ask if they're still there based on the language of the conversation.",
+            "content": "The user has been quiet. Politely and briefly ask if they're still there based on the language of the conversation. Assistant needs to respond.",
         }
 
     # if llm_provider == "google":
@@ -47,8 +58,8 @@ async def warning_callback(
     #     #     )
     #     # )
     # else:
-    context.add_message(message)
-    await user_idle.push_frame(LLMMessagesFrame(context.messages))
+    # context.add_message(message)
+    await user_idle.push_frame(LLMMessagesAppendFrame([message], run_llm=True))
 
 
 async def end_callback(

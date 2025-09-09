@@ -30,7 +30,10 @@ from pipecat.frames.frames import (
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
-from pipecat.processors.aggregators.llm_response import LLMUserContextAggregator
+from pipecat.processors.aggregators.llm_response import (
+    LLMAssistantContextAggregator,
+    LLMUserContextAggregator,
+)
 from pipecat.processors.aggregators.openai_llm_context import (
     OpenAILLMContext,
     OpenAILLMContextFrame,
@@ -91,12 +94,12 @@ class TestFrameProcessor(FrameProcessor):
             # Log context updates to see how conversation evolves
             messages = frame.context.get_messages()
             logger.info(f"  → LLM Context Frame: {len(messages)} messages")
-            for i, msg in enumerate(messages[-2:]):  # Show last 2 messages
+            for i, msg in enumerate(messages):  # Show all messages to see the conversation
                 role = msg.get("role", "unknown")
                 content = msg.get("content", "")[:100] + (
                     "..." if len(msg.get("content", "")) > 100 else ""
                 )
-                logger.info(f"    [{i + len(messages) - 1}] {role}: {content}")
+                logger.info(f"    [{i}] {role}: {content}")
         elif isinstance(frame, StartFrame):
             logger.info(f"  → Pipeline started with config: {frame.allow_interruptions}")
         elif isinstance(frame, EndFrame):
@@ -225,6 +228,9 @@ async def create_test_pipeline():
 
     llm_context = OpenAILLMContext(messages=initial_messages)
     user_context_aggregator = LLMUserContextAggregator(context=llm_context, name="UserContextAgg")
+    assistant_context_aggregator = LLMAssistantContextAggregator(
+        context=llm_context, name="AssistantContextAgg"
+    )
 
     logger.info(
         f"LLM context initialized with system prompt: {len(llm_context.get_messages())} messages"
@@ -256,11 +262,12 @@ async def create_test_pipeline():
     )
 
     # Build pipeline with proper flow:
-    # Transport.Input → Logger → UserContextAggregator → [LLM] → Transport.Output
+    # Transport.Input → UserContextAggregator → [LLM] → AssistantContextAggregator → Transport.Output
     # This way BotInterruptionFrame flows upstream to transport.input() which generates StartInterruptionFrame downstream
     processors = [transport.input(), user_context_aggregator]
     if llm_service:
         processors.append(llm_service)
+        processors.append(assistant_context_aggregator)  # Add assistant aggregator after LLM
     processors.append(transport.output())
 
     pipeline = Pipeline(processors)
@@ -294,17 +301,32 @@ async def setup_test_frames(frame_injector: TestFrameInjector):
     user_stopped = UserStoppedSpeakingFrame()
     frame_injector.add_test_frame(user_stopped, delay_ms=500)
 
-    # 4. TranscriptionFrame within 100ms of UserStoppedSpeakingFrame
-    transcription = TranscriptionFrame(
+    # 4. Wait longer for the first LLM response to complete before sending second transcription
+    # This gives time for the assistant context aggregator to capture the response
+    transcription2 = TranscriptionFrame(
         text="Can you hear me?", user_id="test_user", timestamp=time_now_iso8601()
     )
     frame_injector.add_test_frame(
-        transcription, delay_ms=800
-    )  # 80ms after UserStoppedSpeakingFrame
+        transcription2,
+        delay_ms=3000,  # Wait 3 seconds for first response to complete
+    )
+    # frame_injector.add_test_frame(user_stopped, delay_ms=500)
+
+    user_started = UserStartedSpeakingFrame()
+    frame_injector.add_test_frame(user_started, delay_ms=50)
+
+    transcription = TranscriptionFrame(
+        text="Hello, I need help with my account", user_id="test_user", timestamp=time_now_iso8601()
+    )
+    frame_injector.add_test_frame(transcription, delay_ms=400)
+
+    # 3. UserStoppedSpeakingFrame (after some speech duration)
+    user_stopped = UserStoppedSpeakingFrame()
+    frame_injector.add_test_frame(user_stopped, delay_ms=500)
 
     # 5. End frame to complete the test
     end_frame = EndFrame()
-    frame_injector.add_test_frame(end_frame, delay_ms=4000)
+    frame_injector.add_test_frame(end_frame, delay_ms=15000)
 
     logger.info(f"Test sequence configured with {len(frame_injector.test_frames)} frames")
 

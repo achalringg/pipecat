@@ -53,6 +53,15 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - >-
+                    wget -q -T 2 -O- http://127.0.0.1:{{ .Values.service.targetPort }}/drain/start || true;
+                    sleep ${PRESTOP_DRAIN_SECONDS:-{{ .Values.preStopDrainSeconds | default 45 }}}
           # Load environment variables from the secret defined in values.yaml
           envFrom:
           - secretRef:
@@ -60,6 +69,8 @@ spec:
           # Define any additional non-secret env vars if needed
           env:
             {{- toYaml .Values.env | nindent 12 }} # Keep using toYaml for the simpler env list
+            - name: PRESTOP_DRAIN_SECONDS
+              value: "{{ .Values.preStopDrainSeconds | default 45 }}"
           ports:
             - name: http
               containerPort: {{ .Values.service.targetPort }}
@@ -69,9 +80,9 @@ spec:
               path: /pc/v1/healthcheck # Updated path
               port: http # Use named port 'http'
             initialDelaySeconds: 60 # Increased delay
-            periodSeconds: 30
+            periodSeconds: 10
             timeoutSeconds: 5
-            failureThreshold: 3
+            failureThreshold: 2
           livenessProbe:
             httpGet:
               path: /pc/v1/healthcheck # Updated path

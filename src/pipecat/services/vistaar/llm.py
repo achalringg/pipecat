@@ -20,7 +20,6 @@ from pipecat.frames.frames import (
     LLMTextFrame,
     LLMUpdateSettingsFrame,
     StartInterruptionFrame,
-    StopInterruptionFrame,
 )
 from pipecat.processors.aggregators.llm_response import (
     LLMAssistantAggregatorParams,
@@ -30,13 +29,13 @@ from pipecat.processors.aggregators.openai_llm_context import (
     OpenAILLMContext,
     OpenAILLMContextFrame,
 )
+from pipecat.processors.frame_processor import FrameDirection
+from pipecat.services.llm_service import LLMService
 from pipecat.services.openai.llm import (
     OpenAIAssistantContextAggregator,
     OpenAIContextAggregatorPair,
     OpenAIUserContextAggregator,
 )
-from pipecat.processors.frame_processor import FrameDirection
-from pipecat.services.llm_service import LLMService
 
 
 class VistaarLLMService(LLMService):
@@ -68,6 +67,8 @@ class VistaarLLMService(LLMService):
         base_url: str = "https://vistaar.kenpath.ai/api",
         params: Optional[InputParams] = None,
         timeout: float = 30.0,
+        interim_timeout: float = 5.0,
+        interim_message: str = "एक क्षण थांबा, मी बघतो. ",
         **kwargs,
     ):
         """Initialize Vistaar LLM service.
@@ -76,6 +77,8 @@ class VistaarLLMService(LLMService):
             base_url: The base URL for Vistaar API. Defaults to "https://vistaar.kenpath.ai/api".
             params: Input parameters for model configuration and behavior.
             timeout: Request timeout in seconds. Defaults to 30.0 seconds.
+            interim_timeout: Time in seconds before sending interim message. Defaults to 3.0 seconds.
+            interim_message: Message to send if API takes longer than interim_timeout. Defaults to "एक क्षण थांबा, मी बघतो. ".
             **kwargs: Additional arguments passed to the parent LLMService.
         """
         super().__init__(**kwargs)
@@ -88,14 +91,18 @@ class VistaarLLMService(LLMService):
         self._session_id = params.session_id or str(uuid.uuid4())
         self._extra = params.extra if isinstance(params.extra, dict) else {}
         self._timeout = timeout
+        self._interim_timeout = interim_timeout
+        self._interim_message = interim_message
 
         # Create an async HTTP client
-        self._client = httpx.AsyncClient(timeout=httpx.Timeout(self._timeout))
+        self._client = httpx.AsyncClient(timeout=httpx.Timeout(self._timeout), verify=False)
 
         # Interruption handling state
         self._current_response = None  # Track current HTTP response stream
         self._is_interrupted = False  # Track if current generation was interrupted
         self._partial_response = []  # Track what was actually sent before interruption
+        self._interim_sent = False  # Track if interim message was sent
+        self._interim_task = None  # Track interim message task
 
         logger.info(
             f"Vistaar LLM initialized - Base URL: {self._base_url}, Session ID: {self._session_id}, Source Lang: {self._source_lang}, Target Lang: {self._target_lang}, Timeout: {self._timeout}s"
@@ -154,6 +161,11 @@ class VistaarLLMService(LLMService):
         # Set interruption flag
         self._is_interrupted = True
 
+        # Cancel interim message task if active
+        await self._cancel_interim_message_task(
+            "Cancelled interim message task - handling interruption"
+        )
+
         # Cancel ongoing HTTP response stream if active
         if self._current_response:
             try:
@@ -173,6 +185,19 @@ class VistaarLLMService(LLMService):
 
         # Clear current partial response
         self._partial_response = []
+
+    async def _send_interim_message(self):
+        """Send interim message after timeout."""
+        try:
+            await asyncio.sleep(self._interim_timeout)
+            if not self._is_interrupted and not self._interim_sent:
+                logger.info(f"Sending interim message after {self._interim_timeout}s timeout")
+                self._interim_sent = True
+                await self.push_frame(LLMTextFrame(text=self._interim_message))
+        except asyncio.CancelledError:
+            logger.debug("Interim message task cancelled")
+        except Exception as e:
+            logger.error(f"Error sending interim message: {e}")
 
     async def _stream_response(self, query: str) -> AsyncGenerator[str, None]:
         """Stream response from Vistaar API using Server-Sent Events.
@@ -205,6 +230,7 @@ class VistaarLLMService(LLMService):
         # Reset interruption state and partial response for new request
         self._is_interrupted = False
         self._partial_response = []
+        self._interim_sent = False
 
         try:
             # Use httpx to handle SSE streaming
@@ -268,6 +294,11 @@ class VistaarLLMService(LLMService):
             await self.start_processing_metrics()
             await self.start_ttfb_metrics()
 
+            # Start interim message task
+            self._interim_task = self.create_task(
+                self._send_interim_message(), "Vistaar LLM - _send_interim_message"
+            )
+
             first_chunk = True
             full_response = []
 
@@ -276,6 +307,10 @@ class VistaarLLMService(LLMService):
                 if first_chunk:
                     await self.stop_ttfb_metrics()
                     first_chunk = False
+                    # Cancel interim message task since we got first response
+                    await self._cancel_interim_message_task(
+                        "Cancelled interim message task - got first response"
+                    )
 
                 # Push each text chunk as it arrives
                 await self.push_frame(LLMTextFrame(text=text_chunk))
@@ -293,6 +328,10 @@ class VistaarLLMService(LLMService):
             logger.error(f"Vistaar traceback: {traceback.format_exc()}")
             raise
         finally:
+            # Clean up interim message task
+            await self._cancel_interim_message_task(
+                "Cancelled interim message task in finally block"
+            )
             await self.stop_processing_metrics()
             await self.push_frame(LLMFullResponseEndFrame())
 
@@ -308,7 +347,13 @@ class VistaarLLMService(LLMService):
         """
         await super().process_frame(frame, direction)
         context = None
-        if isinstance(frame, StartInterruptionFrame):
+        if isinstance(frame, (EndFrame, CancelFrame)):
+            await self._cancel_interim_message_task(
+                f"Cancelled interim message task - received {type(frame).__name__}"
+            )
+            await self.push_frame(frame, direction)
+            return
+        elif isinstance(frame, StartInterruptionFrame):
             await self._handle_interruption()
             await self.push_frame(frame, direction)
             return
@@ -375,3 +420,9 @@ class VistaarLLMService(LLMService):
             asyncio.create_task(self._client.aclose())
         except:
             pass
+
+    async def _cancel_interim_message_task(self, message: str = "Cancelled interim message task"):
+        if self._interim_task and not self._interim_task.done():
+            await self.cancel_task(self._interim_task)
+            self._interim_task = None
+            logger.debug(message)

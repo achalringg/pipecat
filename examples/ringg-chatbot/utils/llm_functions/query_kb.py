@@ -2,6 +2,9 @@ import random
 import time
 
 from weaviate.classes.query import Filter
+from pipecat.frames.frames import FunctionCallResultProperties
+
+from pipecat.frames.frames import TTSSpeakFrame
 
 
 async def query_knowledge_base(
@@ -21,7 +24,7 @@ async def query_knowledge_base(
     if random.random() < 0.6:
         if len(pre_query_phrases) > 0:
             phrase = random.choice(pre_query_phrases)
-            await tts.say(phrase)
+            await tts.queue_frame(TTSSpeakFrame(phrase))
 
     logger.info(f"Querying knowledge base for question {tool_call_id}: {arguments['question']}")
     question = arguments["question"]
@@ -45,7 +48,7 @@ async def query_knowledge_base(
         if kb_id is None:
             logger.error(f"Kb Id not found in {tool_call_id}")
             answer = f"Not able to fetch the information at the moment."
-            await result_callback(answer)
+            await result_callback(answer, properties=FunctionCallResultProperties(run_llm=True))
             return
         start = time.perf_counter()
 
@@ -66,9 +69,9 @@ async def query_knowledge_base(
                 answer_list.append(object_.properties["chunk"])
             answer = "\n".join(answer_list)
 
-        await result_callback(answer)
+        await result_callback(answer, properties=FunctionCallResultProperties(run_llm=True))
 
     except Exception as e:
         logger.error(f"Error during knowledge base query {tool_call_id}: {str(e)}")
         answer = "Technical issue in fetching the relevant information."
-        await result_callback(answer)
+        await result_callback(answer, properties=FunctionCallResultProperties(run_llm=True))

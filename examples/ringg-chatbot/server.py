@@ -3,20 +3,20 @@ import asyncio
 import json
 import os
 import re  # Import re for regex matching
+import subprocess
 import time  # Import time for sleep
 import traceback
 import urllib.parse
 from contextlib import asynccontextmanager
 from typing import Optional
 from urllib.parse import parse_qs
-import subprocess
 
 import aioboto3
 import aiohttp
 import plivo
 import redis.asyncio as redis
 import uvicorn
-from bot import run_bot
+from bot import run_bot, run_bot_webrtc
 from botocore.exceptions import ClientError
 from env_config import api_config
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket
@@ -25,7 +25,7 @@ from kubernetes_asyncio import client as async_client
 from kubernetes_asyncio import config as async_config
 from loguru import logger
 from rag.weaviate_client import weaviate_client_manager
-from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.status import HTTP_503_SERVICE_UNAVAILABLE  # Import status code
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 from twilio.rest import Client
@@ -148,6 +148,16 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 router = APIRouter()
+
+# Mount SmallWebRTC prebuilt UI only in development
+if api_config.ENVIRONMENT in ["development", "local"]:
+    try:
+        from pipecat_ai_small_webrtc_prebuilt.frontend import SmallWebRTCPrebuiltUI
+
+        app.mount("/client", SmallWebRTCPrebuiltUI)
+        logger.info("SmallWebRTC prebuilt UI mounted at /client/ (development only)")
+    except ImportError:
+        logger.info("SmallWebRTC prebuilt UI not available")
 
 
 # Dependency to verify X-API-KEY header for specific endpoints
@@ -2091,6 +2101,92 @@ async def get_pod_status():
     return {"pods": active_pods}
 
 
+# WebRTC endpoints - only available in development/local
+if api_config.ENVIRONMENT in ["development", "local"]:
+
+    @router.post("/api/offer")
+    async def webrtc_offer(request: dict):
+        """WebRTC offer endpoint following foundational SmallWebRTC pattern"""
+        try:
+            from pipecat.transports.network.webrtc_connection import (
+                IceServer,
+                SmallWebRTCConnection,
+            )
+            import uuid
+
+            # Create WebRTC connection
+            ice_servers = [IceServer(urls="stun:stun.l.google.com:19302")]
+            webrtc_connection = SmallWebRTCConnection(ice_servers)
+            await webrtc_connection.initialize(sdp=request["sdp"], type=request["type"])
+
+            # Generate call ID
+            call_id = f"webrtc_{uuid.uuid4().hex[:8]}"
+
+            # Default WebRTC call config
+            call_config = {
+                "telephony_provider": "smallwebrtc",
+                "llm_provider": "google",
+                "llm_model": "gemini-2.5-flash-lite",
+                # "llm_provider": "groq",
+                # "llm_model": "openai/gpt-oss-120b",
+                # "stt_provider": "deepgram",
+                # "stt_model": "nova-2",
+                "stt_provider": "speechmatics",
+                "tts_provider": "google",
+                "voice": "Chirp3-HD-Charon",
+                # "language": "en-US",
+                "intro_message": "Hey whats your name?",
+                "prompt": "You are Monica from Cred and can speak in Hindi and English based on the response language used by the user. Just converse with the user in the language of the user. If the conversation reaches a natureal conclusion only then use the function end_call to hang up.. Note: If the user asks you to wait 'stay_on_line(30, 'Okay I'll wait')' to notify user that you're waiting and to wait for  30s. Also, if in case you dont need to say/reply anything to the user just send empty string('').",
+                "mute_during_intro": True,
+                "language": "hi-IN",
+                "advanced_vad": True,
+                "idle_timeout_warning": 10,
+                "idle_timeout_end": 20,
+                "record": True,
+            }
+
+            # Store call config
+            await set_call_config(call_id, call_config)
+
+            # Start bot in background
+            asyncio.create_task(
+                run_bot_webrtc(webrtc_connection, call_id, call_config, redis_client)
+            )
+
+            logger.info(f"WebRTC connection established for call_id: {call_id}")
+            return webrtc_connection.get_answer()
+
+        except ImportError:
+            raise HTTPException(
+                status_code=500,
+                detail="SmallWebRTC not available. Install with: pip install 'pipecat-ai[smallwebrtc]'",
+            )
+        except Exception as e:
+            logger.error(f"WebRTC offer error: {e}")
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @router.get("/webrtc")
+    async def webrtc_test_page():
+        """Simple WebRTC test page based on foundational example"""
+        try:
+            from pipecat_ai_small_webrtc_prebuilt.frontend import SmallWebRTCPrebuiltUI
+
+            # If the prebuilt UI is available, redirect to it
+            return RedirectResponse(url="/client/")
+        except ImportError:
+            # Fallback to simple test page
+            html = """<!DOCTYPE html>
+<html><head><title>WebRTC Test - Ringg Chatbot</title></head>
+<body>
+<h1>WebRTC Test</h1>
+<p>Install SmallWebRTC prebuilt UI for full testing:</p>
+<code>pip install pipecat-ai-small-webrtc-prebuilt</code>
+<p>Then visit <a href="/client/">/client/</a></p>
+<p>Or use the foundational example at <code>examples/foundational/04-transports-small-webrtc.py</code></p>
+</body></html>"""
+            return HTMLResponse(html)
+
+
 @router.get("/healthcheck")
 async def healthcheck():
     if is_shutting_down:
@@ -2099,6 +2195,17 @@ async def healthcheck():
             content={"status": "shutting down"}, status_code=HTTP_503_SERVICE_UNAVAILABLE
         )
     return {"status": "ok"}
+
+
+# Internal drain endpoint used by Kubernetes preStop hook.
+# Not mounted under /pc/v1 to avoid public exposure via Ingress path rules.
+@app.get("/drain/start")
+async def start_drain():
+    global is_shutting_down
+    if not is_shutting_down:
+        logger.info("Drain requested via /drain/start; entering shutdown mode")
+        is_shutting_down = True
+    return {"status": "draining"}
 
 
 # Include the router without the prefix for backward compatibility

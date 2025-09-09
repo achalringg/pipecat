@@ -81,7 +81,7 @@ def initialize_stt_service(
             kw_args = {}
         else:
             # KEYWORDS (needs boost)
-            keywords.extend(f"{w}:1.5" for w in fillers)
+            keywords.extend(f"{w}:1.1" for w in fillers)
             keywords.extend(f"{w}:1.1" for w in _clean_vocab(vocab))
             keywords = keywords[:100]
             addons = None
@@ -153,6 +153,7 @@ def initialize_stt_service(
 
         stt = GladiaSTTService(
             api_key=api_config.GLADIA_API_KEY,
+            region="us-west",
             params=params,  # Pass the configured params object
             audio_passthrough=record_locally,
             vocab=vocab,  # Pass vocab via kwargs
@@ -202,6 +203,7 @@ def initialize_stt_service(
             api_key=api_config.SPEECHMATICS_API_KEY,
             params=params,
             audio_passthrough=record_locally,
+            base_url="wss://wus.rt.speechmatics.com/v2",
             # metrics=SentryMetrics(),
         )
     elif stt_provider == "elevenlabs":
