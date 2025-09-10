@@ -1319,7 +1319,9 @@ async def exotel_websocket_endpoint(
             raise ValueError("Call ID not found in connection data")
 
         call_config = await get_call_config(callback_call_id)
-        logger.info(f"Call config {call_config}")
+        
+        log_config = {k: v for k, v in call_config.items() if k != 'prompt'} if call_config else {}
+        logger.info(f"Call config {log_config}")
         call_config["telephony_provider"] = "exotel"
 
         # Run the bot with the established WebSocket connection and stream ID
