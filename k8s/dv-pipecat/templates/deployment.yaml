@@ -77,19 +77,19 @@ spec:
               protocol: TCP
           readinessProbe:
             httpGet:
-              path: /pc/v1/healthcheck # Updated path
-              port: http # Use named port 'http'
-            initialDelaySeconds: 60 # Increased delay
-            periodSeconds: 10
-            timeoutSeconds: 5
-            failureThreshold: 2
+              path: /pc/v1/ready
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 1
           livenessProbe:
             httpGet:
-              path: /pc/v1/healthcheck # Updated path
-              port: http # Use named port 'http'
-            initialDelaySeconds: 90 # Increased delay
-            periodSeconds: 60
-            timeoutSeconds: 5
+              path: /pc/v1/live
+              port: http
+            initialDelaySeconds: 90
+            periodSeconds: 30
+            timeoutSeconds: 2
             failureThreshold: 3
           resources:
             {{- toYaml .Values.resources | nindent 12 }}

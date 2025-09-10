@@ -8,7 +8,7 @@ On the root folder. run the following commands:
 (or) sudo docker build --no-cache -t ringg-chatbot -f examples/ringg-chatbot/Dockerfile .
 2. sudo docker ps -a
 3. sudo docker stop <Id of the running contianer>
-4. sudo docker run -p 8765:8765 -d ringg-chatbot
+4. sudo docker run -p 8765:8765 -d ringg-chatbot.
 
 ## Table of Contents
 

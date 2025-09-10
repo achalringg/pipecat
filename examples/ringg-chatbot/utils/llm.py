@@ -53,15 +53,33 @@ def initialize_llm_service(llm_provider, llm_model, temperature, **kwargs):
             ),
         )
     elif llm_provider == "azure":
-        llm = AzureLLMService(
-            api_key=api_config.AZURE_CHATGPT_API_KEY,
-            endpoint=api_config.AZURE_CHATGPT_ENDPOINT,
-            model=llm_model,
-            params=OpenAILLMService.InputParams(
-                temperature=temperature,
-            ),
+        azure_llm_config = {
+            "model": llm_model,
+            "params": OpenAILLMService.InputParams(temperature=temperature),
             **kwargs,
-        )
+        }
+        if llm_model.lower().startswith("gpt-5"):
+            azure_llm_config["endpoint"] = api_config.AZURE_GPT_5_ENDPOINT
+            azure_llm_config["api_key"] = api_config.AZURE_GPT_5_API_KEY
+
+            if llm_model == "gpt-5-nano":
+                azure_llm_config["api_version"] = "2025-04-01-preview"
+                azure_llm_config["reasoning_effort"] = "minimal"
+                azure_llm_config["params"] = OpenAILLMService.InputParams(
+                    temperature=1,
+                    extra={"service_tier": "priority"},
+                )
+            else:
+                # gpt-5-chat: standard chat model, no reasoning settings
+                azure_llm_config["params"] = OpenAILLMService.InputParams(
+                    temperature=temperature,
+                    extra={"service_tier": "priority"},
+                )
+        else:
+            azure_llm_config["endpoint"] = api_config.AZURE_CHATGPT_ENDPOINT
+            azure_llm_config["api_key"] = api_config.AZURE_CHATGPT_API_KEY
+            
+        llm = AzureLLMService(**azure_llm_config)
     elif llm_provider == "vistaar":
         # Extract Vistaar-specific parameters from kwargs, assured that we are getting in kwargs
         source_lang = kwargs.pop("source_lang", "en")

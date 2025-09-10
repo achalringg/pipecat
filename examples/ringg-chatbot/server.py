@@ -3,11 +3,13 @@ import asyncio
 import json
 import os
 import re  # Import re for regex matching
+import signal
 import subprocess
 import time  # Import time for sleep
 import traceback
 import urllib.parse
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs
 
@@ -73,6 +75,23 @@ DOCKER_KILL_TIMEOUT = 240
 
 # Global async Kubernetes client
 k8s_client = None
+
+# If preStop fails for any reason and the pod receives SIGTERM directly,
+# also set the shared drain flag so readiness fails immediately.
+
+
+def _sigterm_handler(*_):
+    try:
+        Path("/tmp/DRaining").touch()
+    except Exception:
+        pass
+
+
+try:
+    signal.signal(signal.SIGTERM, _sigterm_handler)
+except Exception:
+    # Not all environments allow setting signals (e.g., non-main thread)
+    pass
 
 
 @asynccontextmanager
@@ -1300,7 +1319,9 @@ async def exotel_websocket_endpoint(
             raise ValueError("Call ID not found in connection data")
 
         call_config = await get_call_config(callback_call_id)
-        logger.info(f"Call config {call_config}")
+
+        log_config = {k: v for k, v in call_config.items() if k != "prompt"} if call_config else {}
+        logger.info(f"Call config {log_config}")
         call_config["telephony_provider"] = "exotel"
 
         # Run the bot with the established WebSocket connection and stream ID
@@ -2125,8 +2146,10 @@ if api_config.ENVIRONMENT in ["development", "local"]:
             # Default WebRTC call config
             call_config = {
                 "telephony_provider": "smallwebrtc",
-                "llm_provider": "google",
-                "llm_model": "gemini-2.5-flash-lite",
+                # "llm_provider": "google",
+                # "llm_model": "gemini-2.5-flash-lite",
+                "llm_provider": "azure",
+                "llm_model": "gpt-5-chat",
                 # "llm_provider": "groq",
                 # "llm_model": "openai/gpt-oss-120b",
                 # "stt_provider": "deepgram",
@@ -2187,14 +2210,22 @@ if api_config.ENVIRONMENT in ["development", "local"]:
             return HTMLResponse(html)
 
 
-@router.get("/healthcheck")
-async def healthcheck():
-    if is_shutting_down:
-        logger.warning("Health check returning 503 due to shutdown")
-        return JSONResponse(
-            content={"status": "shutting down"}, status_code=HTTP_503_SERVICE_UNAVAILABLE
-        )
-    return {"status": "ok"}
+@router.get("/live")
+async def live():
+    # Always 200 unless the process is truly broken
+    return {"status": "live"}
+
+
+@router.get("/ready")
+async def ready():
+    # Fail readiness when draining so the pod is removed from Service/NEG
+    try:
+        draining_flag = Path("/tmp/DRaining").exists()
+    except Exception:
+        draining_flag = False
+    if is_shutting_down or draining_flag:
+        return JSONResponse({"status": "draining"}, status_code=HTTP_503_SERVICE_UNAVAILABLE)
+    return {"status": "ready"}
 
 
 # Internal drain endpoint used by Kubernetes preStop hook.
@@ -2205,6 +2236,11 @@ async def start_drain():
     if not is_shutting_down:
         logger.info("Drain requested via /drain/start; entering shutdown mode")
         is_shutting_down = True
+    # Create a file flag so all workers/processes see the drain state
+    try:
+        Path("/tmp/DRaining").touch()
+    except Exception as e:
+        logger.warning(f"Failed to create drain flag file: {e}")
     return {"status": "draining"}
 
 

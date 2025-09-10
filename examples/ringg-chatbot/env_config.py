@@ -50,6 +50,8 @@ if os.path.isdir(SECRETS_DIR):
         "AZURE_SPEECH_REGION",
         "AZURE_CHATGPT_API_KEY",
         "AZURE_CHATGPT_ENDPOINT",
+        "AZURE_GPT_5_API_KEY",
+        "AZURE_GPT_5_ENDPOINT",
         "NGROK_URL",
         "PLIVO_AUTH_ID",
         "PLIVO_AUTH_TOKEN",
@@ -124,6 +126,8 @@ class Config(BaseSettings):
     AZURE_SPEECH_REGION: str = "azure_speech_region"
     AZURE_CHATGPT_API_KEY: str = "azure_chatgpt_api_key"
     AZURE_CHATGPT_ENDPOINT: str = "azure_chatgpt_endpoint"
+    AZURE_GPT_5_API_KEY: str = "azure_gpt_5_api_key"
+    AZURE_GPT_5_ENDPOINT: str = "azure_gpt_5_endpoint"
     NGROK_URL: str = "ngrok_url"
     PLIVO_AUTH_ID: str = "plivo_auth_id"
     PLIVO_AUTH_TOKEN: str = "plivo_auth_token"

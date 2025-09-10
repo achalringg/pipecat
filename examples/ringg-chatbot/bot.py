@@ -168,7 +168,9 @@ async def run_bot(
     transport=None,  # Optional pre-created transport (for WebRTC)
 ):
     bot_logger = logger.bind(call_id=callback_call_id or call_id)
-    bot_logger.info(f"Call config: {call_config}")
+    
+    log_config = {k: v for k, v in call_config.items() if k != 'prompt'} if call_config else {}
+    bot_logger.info(f"Call config: {log_config}")
 
     metrics_collector = create_metrics_collector(callback_call_id or call_id)
     bot_logger.info("Metrics collector initialized")
