@@ -163,16 +163,20 @@ resources:
 terminationGracePeriodSeconds: 270    # Graceful shutdown (4.5min)
 ```
 
-**Health Checks:**
+**Health Checks (split readiness/liveness):**
 ```yaml
 readinessProbe:
-  httpGet: { path: /pc/v1/healthcheck, port: 8765 }
-  initialDelaySeconds: 60
-  periodSeconds: 30
+  httpGet: { path: /pc/v1/ready, port: 8765 }
+  initialDelaySeconds: 10
+  periodSeconds: 5
+  timeoutSeconds: 2
+  failureThreshold: 1
 livenessProbe:
-  httpGet: { path: /pc/v1/healthcheck, port: 8765 }  
+  httpGet: { path: /pc/v1/live, port: 8765 }
   initialDelaySeconds: 90
-  periodSeconds: 60
+  periodSeconds: 30
+  timeoutSeconds: 2
+  failureThreshold: 3
 ```
 
 **Volume Mounts:**
@@ -296,15 +300,18 @@ helm upgrade dv-pipecat ./k8s/dv-pipecat \
 
 **Application Health:**
 ```bash
-# Via ingress (production)
-curl https://use1-api.ringg.ai/pc/v1/healthcheck
+# Liveness (kept 200 during drain)
+curl https://use1-api.ringg.ai/pc/v1/live
+curl https://stage-api2.desivocal.com/pc/v1/live
 
-# Via staging
-curl https://stage-api2.desivocal.com/pc/v1/healthcheck
+# Readiness (503 during drain)
+curl https://use1-api.ringg.ai/pc/v1/ready -i
+curl https://stage-api2.desivocal.com/pc/v1/ready -i
 
 # Direct pod access
 kubectl port-forward pod/dv-pipecat-xxx 8765:8765
-curl http://localhost:8765/pc/v1/healthcheck
+curl http://localhost:8765/pc/v1/live
+curl -i http://localhost:8765/pc/v1/ready
 ```
 
 ### Scaling Operations
@@ -402,8 +409,8 @@ kubectl top nodes
 
 **Application Metrics:**
 ```bash
-# Health check response times
-curl -w "@curl-format.txt" https://use1-api.ringg.ai/pc/v1/healthcheck
+# Liveness latency
+curl -w "@curl-format.txt" https://use1-api.ringg.ai/pc/v1/live
 
 # WebSocket connections
 kubectl logs -l app.kubernetes.io/name=dv-pipecat | grep "WebSocket"

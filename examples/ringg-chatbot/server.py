@@ -2187,14 +2187,23 @@ if api_config.ENVIRONMENT in ["development", "local"]:
             return HTMLResponse(html)
 
 
-@router.get("/healthcheck")
-async def healthcheck():
-    if is_shutting_down:
-        logger.warning("Health check returning 503 due to shutdown")
-        return JSONResponse(
-            content={"status": "shutting down"}, status_code=HTTP_503_SERVICE_UNAVAILABLE
-        )
-    return {"status": "ok"}
+@router.get("/live")
+async def live():
+    # Always 200 unless the process is truly broken
+    return {"status": "live"}
+
+
+@router.get("/ready")
+async def ready():
+    # Fail readiness when draining so the pod is removed from Service/NEG
+    try:
+        from pathlib import Path
+        draining_flag = Path("/tmp/DRaining").exists()
+    except Exception:
+        draining_flag = False
+    if is_shutting_down or draining_flag:
+        return JSONResponse({"status": "draining"}, status_code=HTTP_503_SERVICE_UNAVAILABLE)
+    return {"status": "ready"}
 
 
 # Internal drain endpoint used by Kubernetes preStop hook.
@@ -2205,7 +2214,30 @@ async def start_drain():
     if not is_shutting_down:
         logger.info("Drain requested via /drain/start; entering shutdown mode")
         is_shutting_down = True
+    # Create a file flag so all workers/processes see the drain state
+    try:
+        from pathlib import Path
+        Path("/tmp/DRaining").touch()
+    except Exception as e:
+        logger.warning(f"Failed to create drain flag file: {e}")
     return {"status": "draining"}
+
+# If preStop fails for any reason and the pod receives SIGTERM directly,
+# also set the shared drain flag so readiness fails immediately.
+import signal
+from pathlib import Path
+
+def _sigterm_handler(*_):
+    try:
+        Path("/tmp/DRaining").touch()
+    except Exception:
+        pass
+
+try:
+    signal.signal(signal.SIGTERM, _sigterm_handler)
+except Exception:
+    # Not all environments allow setting signals (e.g., non-main thread)
+    pass
 
 
 # Include the router without the prefix for backward compatibility

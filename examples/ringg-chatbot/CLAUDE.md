@@ -324,7 +324,8 @@ bot_logger.info("Processing call", extra={"config": call_config})
 ```
 
 ### Health Monitoring
-- **`/healthcheck`** - Application health status
+- **`/live` and `/pc/v1/live`** - Liveness (always 200; used by LB health checks)
+- **`/ready` and `/pc/v1/ready`** - Readiness (returns 503 during drain to stop new traffic)
 - **`/transcript/{call_id}`** - Retrieve call transcripts
 - **`/cache_test_mp3`** - Test TTS caching functionality
 
