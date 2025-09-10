@@ -4,15 +4,13 @@
 #
 
 """Azure OpenAI service implementation for the Pipecat AI framework."""
-from pipecat.adapters.services.open_ai_adapter import OpenAILLMInvocationParams
-from typing import Any, Dict, List, Optional
+
+from typing import Optional
 
 from loguru import logger
 from openai import AsyncAzureOpenAI
-from openai._streaming import AsyncStream
-from openai.types.chat import ChatCompletionChunk, ChatCompletionMessageParam
 
-from pipecat.processors.aggregators.openai_llm_context import OpenAILLMContext
+from pipecat.adapters.services.open_ai_adapter import OpenAILLMInvocationParams
 from pipecat.services.openai.llm import OpenAILLMService
 
 
@@ -96,11 +94,11 @@ class AzureLLMService(OpenAILLMService):
         return model_name_lower in reasoning_models
 
     def build_chat_completion_params(self, params_from_context: OpenAILLMInvocationParams) -> dict:
-        #include base params
+        # include base params
         params = super().build_chat_completion_params(params_from_context)
 
         if self._is_reasoning_model():
-            #not required for reasoning models
+            # not required for reasoning models
             for k in ("frequency_penalty", "presence_penalty", "temperature", "top_p"):
                 if k in params:
                     params.pop(k, None)

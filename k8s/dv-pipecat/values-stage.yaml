@@ -86,4 +86,4 @@ keda:
   fallbackReplicas: 1 # Higher fallback replicas for staging
 
 # Draining delay for staging (seconds)
-preStopDrainSeconds: 45
+preStopDrainSeconds: 0

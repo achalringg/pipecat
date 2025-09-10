@@ -98,4 +98,4 @@ pdb:
   minAvailable: "95%"
 
 # Draining delay for production (seconds)
-preStopDrainSeconds: 60
+preStopDrainSeconds: 0

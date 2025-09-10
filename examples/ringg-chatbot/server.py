@@ -1319,8 +1319,8 @@ async def exotel_websocket_endpoint(
             raise ValueError("Call ID not found in connection data")
 
         call_config = await get_call_config(callback_call_id)
-        
-        log_config = {k: v for k, v in call_config.items() if k != 'prompt'} if call_config else {}
+
+        log_config = {k: v for k, v in call_config.items() if k != "prompt"} if call_config else {}
         logger.info(f"Call config {log_config}")
         call_config["telephony_provider"] = "exotel"
 
@@ -2146,8 +2146,10 @@ if api_config.ENVIRONMENT in ["development", "local"]:
             # Default WebRTC call config
             call_config = {
                 "telephony_provider": "smallwebrtc",
-                "llm_provider": "google",
-                "llm_model": "gemini-2.5-flash-lite",
+                # "llm_provider": "google",
+                # "llm_model": "gemini-2.5-flash-lite",
+                "llm_provider": "azure",
+                "llm_model": "gpt-5-chat",
                 # "llm_provider": "groq",
                 # "llm_model": "openai/gpt-oss-120b",
                 # "stt_provider": "deepgram",
