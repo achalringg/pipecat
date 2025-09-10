@@ -4,7 +4,7 @@
 #
 
 """Azure OpenAI service implementation for the Pipecat AI framework."""
-
+from pipecat.adapters.services.open_ai_adapter import OpenAILLMInvocationParams
 from typing import Any, Dict, List, Optional
 
 from loguru import logger
@@ -95,46 +95,22 @@ class AzureLLMService(OpenAILLMService):
         reasoning_models = {"gpt-5-nano", "gpt-5", "gpt-5-mini"}
         return model_name_lower in reasoning_models
 
-    async def get_chat_completions(
-        self, context: OpenAILLMContext, messages: List[ChatCompletionMessageParam]
-    ) -> AsyncStream[ChatCompletionChunk]:
-        """Get streaming chat completions from Azure OpenAI API.
-
-        Handles both reasoning and standard models according to Azure AI Foundry documentation.
-        Reasoning models use automatic chain of thought and have parameter limitations.
-        """
-        params = {
-            "model": self.model_name,
-            "stream": True,
-            "messages": messages,
-            "tools": context.tools,
-            "tool_choice": context.tool_choice,
-            "stream_options": {"include_usage": True},
-            "max_tokens": self._settings["max_tokens"],
-            "max_completion_tokens": self._settings["max_completion_tokens"],
-        }
+    def build_chat_completion_params(self, params_from_context: OpenAILLMInvocationParams) -> dict:
+        #include base params
+        params = super().build_chat_completion_params(params_from_context)
 
         if self._is_reasoning_model():
-            # Reasoning models generally do NOT support temperature, presence_penalty, top_p
+            #not required for reasoning models
+            for k in ("frequency_penalty", "presence_penalty", "temperature", "top_p"):
+                if k in params:
+                    params.pop(k, None)
             if self._reasoning_effort:
                 params["reasoning_effort"] = self._reasoning_effort
-            if self._settings.get("seed"):
-                params["seed"] = self._settings["seed"]
+            seed = self._settings.get("seed")
+            if seed is not None:
+                params["seed"] = seed
         else:
-            # Standard models support all parameters
-            params.update(
-                {
-                    "frequency_penalty": self._settings["frequency_penalty"],
-                    "presence_penalty": self._settings["presence_penalty"],
-                    "seed": self._settings["seed"],
-                    "temperature": self._settings["temperature"],
-                    "top_p": self._settings["top_p"],
-                }
-            )
+            # Standard models are fine with the defaults from the base class
+            pass
 
-        # Add any extra parameters from settings
-        extra_params = self._settings.get("extra", {})
-        params.update(extra_params)
-
-        chunks = await self._client.chat.completions.create(**params)
-        return chunks
+        return params
