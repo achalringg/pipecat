@@ -76,6 +76,23 @@ DOCKER_KILL_TIMEOUT = 240
 # Global async Kubernetes client
 k8s_client = None
 
+# If preStop fails for any reason and the pod receives SIGTERM directly,
+# also set the shared drain flag so readiness fails immediately.
+
+
+def _sigterm_handler(*_):
+    try:
+        Path("/tmp/DRaining").touch()
+    except Exception:
+        pass
+
+
+try:
+    signal.signal(signal.SIGTERM, _sigterm_handler)
+except Exception:
+    # Not all environments allow setting signals (e.g., non-main thread)
+    pass
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -2225,24 +2242,6 @@ async def start_drain():
     except Exception as e:
         logger.warning(f"Failed to create drain flag file: {e}")
     return {"status": "draining"}
-
-
-# If preStop fails for any reason and the pod receives SIGTERM directly,
-# also set the shared drain flag so readiness fails immediately.
-
-
-def _sigterm_handler(*_):
-    try:
-        Path("/tmp/DRaining").touch()
-    except Exception:
-        pass
-
-
-try:
-    signal.signal(signal.SIGTERM, _sigterm_handler)
-except Exception:
-    # Not all environments allow setting signals (e.g., non-main thread)
-    pass
 
 
 # Include the router without the prefix for backward compatibility
