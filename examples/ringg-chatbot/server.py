@@ -3,11 +3,13 @@ import asyncio
 import json
 import os
 import re  # Import re for regex matching
+import signal
 import subprocess
 import time  # Import time for sleep
 import traceback
 import urllib.parse
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs
 
@@ -2198,6 +2200,7 @@ async def ready():
     # Fail readiness when draining so the pod is removed from Service/NEG
     try:
         from pathlib import Path
+
         draining_flag = Path("/tmp/DRaining").exists()
     except Exception:
         draining_flag = False
@@ -2217,21 +2220,23 @@ async def start_drain():
     # Create a file flag so all workers/processes see the drain state
     try:
         from pathlib import Path
+
         Path("/tmp/DRaining").touch()
     except Exception as e:
         logger.warning(f"Failed to create drain flag file: {e}")
     return {"status": "draining"}
 
+
 # If preStop fails for any reason and the pod receives SIGTERM directly,
 # also set the shared drain flag so readiness fails immediately.
-import signal
-from pathlib import Path
+
 
 def _sigterm_handler(*_):
     try:
         Path("/tmp/DRaining").touch()
     except Exception:
         pass
+
 
 try:
     signal.signal(signal.SIGTERM, _sigterm_handler)
