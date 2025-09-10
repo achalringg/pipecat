@@ -1,4 +1,4 @@
-dv-pipecat-ai[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,google,groq,sentry,soundfile,speechmatics,remote-smart-turn]==0.0.82.dev878
+dv-pipecat-ai[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,google,groq,sentry,soundfile,speechmatics,remote-smart-turn]==0.0.82.dev23
 fastapi==0.115.8
 uvicorn==0.34.0
 python-dotenv==1.0.1
