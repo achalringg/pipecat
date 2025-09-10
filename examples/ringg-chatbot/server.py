@@ -2220,8 +2220,6 @@ async def live():
 async def ready():
     # Fail readiness when draining so the pod is removed from Service/NEG
     try:
-        from pathlib import Path
-
         draining_flag = Path("/tmp/DRaining").exists()
     except Exception:
         draining_flag = False
@@ -2240,8 +2238,6 @@ async def start_drain():
         is_shutting_down = True
     # Create a file flag so all workers/processes see the drain state
     try:
-        from pathlib import Path
-
         Path("/tmp/DRaining").touch()
     except Exception as e:
         logger.warning(f"Failed to create drain flag file: {e}")
