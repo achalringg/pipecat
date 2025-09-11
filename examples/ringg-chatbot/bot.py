@@ -415,6 +415,7 @@ async def run_bot(
                 "source_lang": vistaar_language,
                 "target_lang": vistaar_language,
                 "base_url": api_config.VISTAAR_API_BASE_URL,
+                "pre_query_response_phrases": pre_query_phrases,
             }
         )
 
