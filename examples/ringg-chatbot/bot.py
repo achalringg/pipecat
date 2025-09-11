@@ -32,6 +32,7 @@ from utils.generic_functions.cleanup import cleanup_connection
 from utils.generic_functions.common import (
     convert_tools_for_llm_provider,
     get_vad_params,
+    is_arabic_present,
     tool_json_to_function_schema,
 )
 from utils.generic_functions.response_handler import response_formatters
@@ -168,8 +169,8 @@ async def run_bot(
     transport=None,  # Optional pre-created transport (for WebRTC)
 ):
     bot_logger = logger.bind(call_id=callback_call_id or call_id)
-    
-    log_config = {k: v for k, v in call_config.items() if k != 'prompt'} if call_config else {}
+
+    log_config = {k: v for k, v in call_config.items() if k != "prompt"} if call_config else {}
     bot_logger.info(f"Call config: {log_config}")
 
     metrics_collector = create_metrics_collector(callback_call_id or call_id)
@@ -312,6 +313,9 @@ async def run_bot(
     # Check if smart turn should be enabled based on configuration
     enable_smart_turn = call_config.get("enable_smart_turn", False) if call_config else False
 
+    # Detect if Arabic is present in primary or additional languages
+    arabic_present = is_arabic_present(language, additional_languages)
+
     # Create the final_message_done_event for synchronization
     final_message_done_event = asyncio.Event()
     vad_params_speaking, vad_params_bot_silent = get_vad_params(
@@ -321,8 +325,12 @@ async def run_bot(
         final_message_done_event, vad_params_bot_silent, vad_params_speaking
     )
 
-    # Create VAD analyzer as before
-    vad_analyzer = SileroVADAnalyzer()
+    # Create VAD analyzer, select v2 model for Arabic if available
+    vad_analyzer = (
+        SileroVADAnalyzer(model_name="silero_vad_v2.onnx")
+        if arabic_present
+        else SileroVADAnalyzer()
+    )
 
     # Get pre-warmed Smart Turn analyzer from pool if enabled
     # turn_analyzer = None
@@ -931,13 +939,27 @@ async def run_bot_webrtc(
             "SmallWebRTC not available. Install with: pip install 'pipecat-ai[smallwebrtc]'"
         )
 
+    # Determine Arabic usage from call_config if provided
+    arabic_present = False
+    try:
+        if call_config:
+            arabic_present = is_arabic_present(
+                call_config.get("language"), call_config.get("add_langs", [])
+            )
+    except Exception:
+        arabic_present = False
+
     # Create SmallWebRTC transport
     transport = SmallWebRTCTransport(
         webrtc_connection=webrtc_connection,
         params=TransportParams(
             audio_in_enabled=True,
             audio_out_enabled=True,
-            vad_analyzer=SileroVADAnalyzer(),
+            vad_analyzer=(
+                SileroVADAnalyzer(model_name="silero_vad_v2.onnx")
+                if arabic_present
+                else SileroVADAnalyzer()
+            ),
         ),
     )
 
