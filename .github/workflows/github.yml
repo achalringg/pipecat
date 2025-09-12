@@ -26,53 +26,157 @@ env:
 
 jobs:
   build-and-deploy:
+    # Skip dv-stage runs that are only the auto-bump commit we just pushed
+    if: github.ref != 'refs/heads/dv-stage' || !contains(github.event.head_commit.message, 'Auto-bump dv-pipecat-ai')
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       id-token: write # Required for Workload Identity Federation
 
     steps:
-    - name: Wait for auto-release to complete
-      if: github.ref == 'refs/heads/dv-stage'
-      run: |
-        echo "⏳ Waiting for auto-release workflow to complete..."
-        
-        # Wait up to 10 minutes for the auto-release workflow
-        MAX_WAIT_TIME=600  # 10 minutes in seconds
-        WAIT_INTERVAL=30   # Check every 30 seconds
-        ELAPSED_TIME=0
-        
-        while [ $ELAPSED_TIME -lt $MAX_WAIT_TIME ]; do
-          # Check if any workflow runs are still in progress for this commit
-          RUNNING_WORKFLOWS=$(gh api /repos/${{ github.repository }}/actions/runs \
-            --jq '.workflow_runs[] | select(.head_sha == "${{ github.sha }}" and .name == "Smart Auto-Release on PR Merge" and .status == "in_progress") | .id' | wc -l)
-          
-          if [ "$RUNNING_WORKFLOWS" -eq 0 ]; then
-            echo "✅ Auto-release workflow completed for commit ${{ github.sha }}"
-            break
-          fi
-          
-          echo "🔄 Auto-release still running, waiting ${WAIT_INTERVAL}s... (${ELAPSED_TIME}s elapsed)"
-          sleep $WAIT_INTERVAL
-          ELAPSED_TIME=$((ELAPSED_TIME + WAIT_INTERVAL))
-        done
-        
-        if [ $ELAPSED_TIME -ge $MAX_WAIT_TIME ]; then
-          echo "⚠️  Timeout waiting for auto-release workflow, proceeding anyway..."
-        fi
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-    - name: Checkout code (fresh after auto-release)
+    - name: Checkout code
       uses: actions/checkout@v4
       with:
         ref: ${{ github.ref }}
         fetch-depth: 0
 
+    # Integrated smart auto-release logic (moved from smart-auto-release.yml)
     - name: Set up Python
       uses: actions/setup-python@v4
       with:
         python-version: '3.10'
+
+    - name: Install build tooling
+      if: github.ref == 'refs/heads/dv-stage'
+      run: |
+        python -m pip install --upgrade pip
+        pip install build requests packaging
+
+    - name: Check for src/pipecat changes (push diff)
+      if: github.ref == 'refs/heads/dv-stage'
+      id: check_changes
+      run: |
+        echo "Checking for changes in src/pipecat between ${{ github.event.before }} and ${{ github.sha }}..."
+        if git diff --name-only ${{ github.event.before }}..${{ github.sha }} | grep -q "^src/pipecat"; then
+          echo "has_pipecat_changes=true" >> $GITHUB_OUTPUT
+          echo "✅ Found changes in src/pipecat"
+        else
+          echo "has_pipecat_changes=false" >> $GITHUB_OUTPUT
+          echo "ℹ️  No changes in src/pipecat detected"
+        fi
+
+    - name: Get dv-pipecat-ai versions (before vs after)
+      if: github.ref == 'refs/heads/dv-stage' && steps.check_changes.outputs.has_pipecat_changes == 'true'
+      id: versions
+      env:
+        REQUIREMENTS_FILE: examples/ringg-chatbot/remote-requirements.txt
+        PACKAGE_NAME: dv-pipecat-ai
+      run: |
+        echo "Getting current and previous ${PACKAGE_NAME} versions from ${REQUIREMENTS_FILE}..."
+
+        # Current merged version (after)
+        if [ -f "$REQUIREMENTS_FILE" ]; then
+          MERGED_REQUIREMENTS_VERSION=$(grep "${PACKAGE_NAME}" "$REQUIREMENTS_FILE" | sed -n 's/.*==\([^]]*\).*/\1/p')
+        fi
+        if [ -z "$MERGED_REQUIREMENTS_VERSION" ]; then
+          MERGED_REQUIREMENTS_VERSION="0.0.0.dev0"
+        fi
+        echo "merged_requirements_version=$MERGED_REQUIREMENTS_VERSION" >> $GITHUB_OUTPUT
+
+        # Previous version (before)
+        git show ${{ github.event.before }}:"$REQUIREMENTS_FILE" > before_requirements.txt 2>/dev/null || echo "${PACKAGE_NAME}==0.0.0.dev0" > before_requirements.txt
+        BASE_REQUIREMENTS_VERSION=$(grep "${PACKAGE_NAME}" before_requirements.txt | sed -n 's/.*==\([^]]*\).*/\1/p')
+        if [ -z "$BASE_REQUIREMENTS_VERSION" ]; then
+          BASE_REQUIREMENTS_VERSION="0.0.0.dev0"
+        fi
+        echo "base_requirements_version=$BASE_REQUIREMENTS_VERSION" >> $GITHUB_OUTPUT
+
+        echo "📊 Version Status:"
+        echo "   Base (before) requirements version: $BASE_REQUIREMENTS_VERSION"
+        echo "   Merged (after) requirements version: $MERGED_REQUIREMENTS_VERSION"
+
+    - name: Decide auto-release action
+      if: github.ref == 'refs/heads/dv-stage' && steps.check_changes.outputs.has_pipecat_changes == 'true'
+      id: decision
+      run: |
+        BASE_VERSION="${{ steps.versions.outputs.base_requirements_version }}"
+        MERGED_VERSION="${{ steps.versions.outputs.merged_requirements_version }}"
+
+        echo "🤔 Decision Logic:"
+        echo "   Base version:   $BASE_VERSION"
+        echo "   Merged version: $MERGED_VERSION"
+
+        if [ "$BASE_VERSION" = "$MERGED_VERSION" ]; then
+          echo "should_release=true" >> $GITHUB_OUTPUT
+          echo "reason=Versions match between before/after - auto-bump needed" >> $GITHUB_OUTPUT
+          echo "✅ Decision: AUTO-RELEASE"
+        else
+          echo "should_release=false" >> $GITHUB_OUTPUT
+          echo "reason=Version already changed in the merge" >> $GITHUB_OUTPUT
+          echo "⏭️  Decision: SKIP (developer updated version)"
+        fi
+
+    - name: Build package (setuptools_scm)
+      if: github.ref == 'refs/heads/dv-stage' && steps.decision.outputs.should_release == 'true'
+      run: |
+        echo "🔨 Building package..."
+        python -m build
+        ls -la dist/
+
+    - name: Extract built version
+      if: github.ref == 'refs/heads/dv-stage' && steps.decision.outputs.should_release == 'true'
+      id: extract_version
+      run: |
+        WHEEL_FILE=$(ls dist/*.whl | head -1)
+        BUILT_VERSION=$(echo "$WHEEL_FILE" | sed -E 's/.*-([0-9]+\.[0-9]+\.[0-9]+\.dev[0-9]+)-.*/\1/')
+        echo "built_version=$BUILT_VERSION" >> $GITHUB_OUTPUT
+        echo "🔍 Built version: $BUILT_VERSION"
+        # Verify tar.gz matches
+        TAR_FILE=$(ls dist/*.tar.gz | head -1)
+        TAR_VERSION=$(echo "$TAR_FILE" | sed -E 's/.*-([0-9]+\.[0-9]+\.[0-9]+\.dev[0-9]+)\.tar\.gz/\1/')
+        [ "$BUILT_VERSION" = "$TAR_VERSION" ] || { echo "❌ Version mismatch"; exit 1; }
+
+    - name: Publish to PyPI
+      if: github.ref == 'refs/heads/dv-stage' && steps.decision.outputs.should_release == 'true'
+      uses: pypa/gh-action-pypi-publish@release/v1
+      with:
+        password: ${{ secrets.PYPI_API_TOKEN }}
+        print-hash: true
+        verbose: true
+
+    - name: Update remote-requirements.txt with built version and push
+      if: github.ref == 'refs/heads/dv-stage' && steps.decision.outputs.should_release == 'true'
+      env:
+        REQUIREMENTS_FILE: examples/ringg-chatbot/remote-requirements.txt
+        PACKAGE_NAME: dv-pipecat-ai
+      run: |
+        BUILT_VERSION="${{ steps.extract_version.outputs.built_version }}"
+        echo "📝 Updating ${REQUIREMENTS_FILE} to ${PACKAGE_NAME}==${BUILT_VERSION} (preserve extras)"
+        CURRENT_DEPS=$(grep "${PACKAGE_NAME}" "$REQUIREMENTS_FILE" | sed -n 's/.*\[\([^]]*\)\].*/\1/p')
+        if [ -z "$CURRENT_DEPS" ]; then
+          # No extras bracket found; keep line format simple
+          sed -i.bak "s/${PACKAGE_NAME}==.*/${PACKAGE_NAME}==${BUILT_VERSION}/" "$REQUIREMENTS_FILE"
+        else
+          sed -i.bak "s/${PACKAGE_NAME}\[.*\]==.*/${PACKAGE_NAME}[$CURRENT_DEPS]==${BUILT_VERSION}/" "$REQUIREMENTS_FILE"
+        fi
+        grep "${PACKAGE_NAME}" "$REQUIREMENTS_FILE"
+
+        git config --local user.email "action@github.com"
+        git config --local user.name "GitHub Action"
+        git add "$REQUIREMENTS_FILE"
+        git commit -m "🤖 Auto-bump ${PACKAGE_NAME} to ${BUILT_VERSION}"
+        git push origin HEAD:dv-stage
+
+    - name: Log auto-release skip reason
+      if: github.ref == 'refs/heads/dv-stage' && (steps.check_changes.outputs.has_pipecat_changes == 'false' || steps.decision.outputs.should_release == 'false')
+      run: |
+        if [ "${{ steps.check_changes.outputs.has_pipecat_changes }}" = "false" ]; then
+          echo "⏭️  SKIPPING auto-release: No src/pipecat changes detected"
+        else
+          echo "⏭️  SKIPPING auto-release: ${{ steps.decision.outputs.reason }}"
+        fi
+
+    # Python already set up above
 
     - name: Install Python dependencies
       run: |
@@ -88,13 +192,14 @@ jobs:
         echo "📦 Required pipecat version: $PIPECAT_VERSION"
         
         # Verify package is available on PyPI with retry logic
-        MAX_ATTEMPTS=2
+        MAX_ATTEMPTS=12
         ATTEMPT=1
+        WAIT_TIME=5
         PACKAGE_AVAILABLE=false
-        
+
         while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
           echo "🔍 Attempt $ATTEMPT/$MAX_ATTEMPTS: Checking PyPI for dv-pipecat-ai==$PIPECAT_VERSION"
-          
+
           if python scripts/check-pypi-package.py dv-pipecat-ai "$PIPECAT_VERSION"; then
             PACKAGE_AVAILABLE=true
             echo "✅ PyPI package verification successful!"
@@ -108,9 +213,13 @@ jobs:
               echo "   3. Version mismatch between requirements.txt and PyPI"
               exit 1
             else
-              WAIT_TIME=$((ATTEMPT * 10))
               echo "⏳ Package not yet available, waiting ${WAIT_TIME}s before retry..."
               sleep $WAIT_TIME
+              # Exponential backoff with cap at 30s
+              if [ $WAIT_TIME -lt 30 ]; then
+                WAIT_TIME=$((WAIT_TIME * 2))
+                if [ $WAIT_TIME -gt 30 ]; then WAIT_TIME=30; fi
+              fi
             fi
           fi
           ATTEMPT=$((ATTEMPT + 1))

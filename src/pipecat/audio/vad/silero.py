@@ -172,7 +172,7 @@ class SileroVADAnalyzer(VADAnalyzer):
 
         self._last_reset_time = 0
 
-        logger.debug("Loaded Silero VAD")
+        logger.debug(f"Loaded Silero VAD {model_file_path}")
 
     #
     # VADAnalyzer
