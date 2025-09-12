@@ -96,6 +96,16 @@ from pipecat.transports.network.fastapi_websocket import (
 # Initialize Environment Variables
 load_dotenv(override=True)
 
+# Import Whisker debugger conditionally for local development only
+whisker_observer = None
+if api_config.ENABLE_WHISKER_DEBUG and api_config.ENVIRONMENT in ["development", "local"]:
+    try:
+        from pipecat_whisker import WhiskerObserver
+        logger.info(f"Whisker debugger enabled on port {api_config.WHISKER_SERVER_PORT}")
+    except ImportError:
+        logger.warning("Whisker debugger requested but pipecat-ai-whisker not installed")
+        WhiskerObserver = None
+
 # sentry_sdk.init(
 #     dsn=api_config.SENTRY_DSN,  # updated from os.getenv("SENTRY_DSN")
 #     server_name=get_hostname(),
@@ -121,7 +131,7 @@ class TTSCompletionListener(FrameProcessor):
             self.waiting_for_final_tts = False  # Reset the flag
 
 
-def get_telephony_serialiser(provider, stream_id, call_id, codec=None):
+def get_telephony_serialiser(provider, stream_id, call_id, codec=None, hangup_callback=None):
     if provider == "plivo":
         return PlivoFrameSerializer(
             stream_id=stream_id, params=PlivoFrameSerializer.InputParams(auto_hang_up=False)
@@ -796,6 +806,21 @@ async def run_bot(
 
     pipeline = Pipeline(pipeline_steps)
 
+    # Initialize Whisker observer if enabled
+    observers = []
+    if (api_config.ENABLE_WHISKER_DEBUG 
+        and api_config.ENVIRONMENT in ["development", "local"] 
+        and WhiskerObserver is not None):
+        try:
+            whisker_observer = WhiskerObserver(
+                pipeline,
+                port=api_config.WHISKER_SERVER_PORT
+            )
+            observers.append(whisker_observer)
+            bot_logger.info(f"Whisker debugger initialized for call {callback_call_id or call_id}")
+        except Exception as e:
+            bot_logger.error(f"Failed to initialize Whisker observer: {e}")
+
     audio_in_sample_rate = 16000 if telephony_provider in ["convox", "smallwebrtc"] else 8000
     audio_out_sample_rate = 16000 if telephony_provider in ["convox", "smallwebrtc"] else 8000
     if stt_provider == "speechmatics" or enable_smart_turn:
@@ -816,6 +841,7 @@ async def run_bot(
             },
         ),
         conversation_id=str(callback_call_id or call_id),
+        observers=observers,
     )
 
     # Add metrics collector as observer to capture metrics frames

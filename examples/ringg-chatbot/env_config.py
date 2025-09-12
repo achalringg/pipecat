@@ -198,6 +198,10 @@ class Config(BaseSettings):
     ASTERISK_ARI_USER: str = "pipecat"  # Asterisk ARI username
     ASTERISK_ARI_PASS: str = "asdf!@#$"  # Asterisk ARI password
     ASTERISK_ARI_APP: str = "pipecat"  # Stasis application name (must match Asterisk dialplan)
+    
+    # Whisker Debugger Configuration (local development only)
+    ENABLE_WHISKER_DEBUG: bool = False  # Enable Whisker debugger for pipeline visualization
+    WHISKER_SERVER_PORT: int = 9090  # Port for Whisker WebSocket server
 
     # # Analyzer Pool Configuration for Turn Detection
     # ANALYZER_POOL_SIZE: int = 5  # Number of analyzer pairs to pre-warm
