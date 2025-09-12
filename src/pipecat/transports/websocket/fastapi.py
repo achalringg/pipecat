@@ -306,7 +306,7 @@ class FastAPIWebsocketInputTransport(BaseInputTransport):
                 if isinstance(frame, InputAudioRawFrame):
                     await self.push_audio_frame(frame)
                 else:
-                    await self.push_frame(frame)
+                    await self.process_frame(frame, FrameDirection.DOWNSTREAM)
         except Exception as e:
             logger.error(f"{self} exception receiving data: {e.__class__.__name__} ({e})")
 
