@@ -64,12 +64,8 @@ def initialize_stt_service(
             # KEYTERMS (no boosts)
             if dg_lang[:2] in (
                 "hi",
-                "nl",
                 "ru",
-                "pt",
-                "es",
                 "de",
-                "fr",
                 "ja",
                 "it",
             ):

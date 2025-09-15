@@ -11,6 +11,7 @@ import io  # Added for handling bytes as files
 import time
 from copy import deepcopy
 from datetime import datetime, timezone
+from typing import Optional
 
 import aiohttp
 import redis.asyncio as redis  # Added for Redis client type hinting
@@ -27,6 +28,11 @@ from starlette.websockets import WebSocket
 # from utils.analyzer_pool import get_smart_turn_pool
 from utils.background_audio import background_audio_manager
 from utils.callbacks import end_callback, warning_callback
+from utils.constants import (
+    MONITOR_END_CALL_CALLED,
+    MONITOR_TIME_LIMIT_MESSAGE_DELIVERED,
+)
+from utils.end_of_call_processor import EndOfCallNoticeProcessor
 from utils.frames_monitor import BotSpeakingFrameMonitor
 from utils.generic_functions.cleanup import cleanup_connection
 from utils.generic_functions.common import (
@@ -39,7 +45,7 @@ from utils.generic_functions.response_handler import response_formatters
 from utils.llm import initialize_llm_service
 from utils.llm_functions.call_transfer import call_transfer_handler, call_transfer_tool
 from utils.llm_functions.dtmf_output import dtmf_output_handler, dtmf_output_tool  # Import DTMF
-from utils.llm_functions.end_call_handler import end_call_function
+from utils.llm_functions.end_call_handler import end_call, end_call_function
 from utils.llm_functions.generic_function import generic_function_handler
 from utils.llm_functions.query_kb import query_knowledge_base
 from utils.llm_functions.stay_on_line import stay_on_line_handler, stay_on_line_tool
@@ -70,7 +76,11 @@ from pipecat.audio.turn.smart_turn.fal_smart_turn import FalSmartTurnAnalyzer
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 
 # First-Party Imports
-from pipecat.frames.frames import BotStoppedSpeakingFrame, Frame, MixerEnableFrame
+from pipecat.frames.frames import (
+    BotStoppedSpeakingFrame,
+    Frame,
+    MixerEnableFrame,
+)
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
@@ -101,6 +111,7 @@ whisker_observer = None
 if api_config.ENABLE_WHISKER_DEBUG and api_config.ENVIRONMENT in ["development", "local"]:
     try:
         from pipecat_whisker import WhiskerObserver
+
         logger.info(f"Whisker debugger enabled on port {api_config.WHISKER_SERVER_PORT}")
     except ImportError:
         logger.warning("Whisker debugger requested but pipecat-ai-whisker not installed")
@@ -134,7 +145,11 @@ class TTSCompletionListener(FrameProcessor):
 def get_telephony_serialiser(provider, stream_id, call_id, codec=None, hangup_callback=None):
     if provider == "plivo":
         return PlivoFrameSerializer(
-            stream_id=stream_id, params=PlivoFrameSerializer.InputParams(auto_hang_up=False)
+            stream_id=stream_id,
+            call_id=call_id,
+            auth_id=api_config.PLIVO_AUTH_ID,
+            auth_token=api_config.PLIVO_AUTH_TOKEN,
+            params=PlivoFrameSerializer.InputParams(auto_hang_up=True),
         )
     elif provider == "twilio":
         return TwilioFrameSerializer(
@@ -160,7 +175,8 @@ def get_telephony_serialiser(provider, stream_id, call_id, codec=None, hangup_ca
         # ConVox sends 16kHz audio
         return ConVoxFrameSerializer(
             stream_id=stream_id,
-            params=ConVoxFrameSerializer.InputParams(convox_sample_rate=16000, auto_hang_up=False),
+            call_id=call_id,
+            params=ConVoxFrameSerializer.InputParams(convox_sample_rate=16000, auto_hang_up=True),
         )
     elif provider == "custom":
         return ExotelFrameSerializer(stream_sid=stream_id)
@@ -288,6 +304,12 @@ async def run_bot(
         vad_input = call_config.get("vad_input")
         vocab = call_config.get("vocab", [])  # Get vocab list, default to empty if not present
         use_tts_cache = call_config.get("use_tts_cache", use_tts_cache)  # Get TTS cache flag
+
+        # End-of-call notice config (short keys, with backward-compat)
+        timeout_msg_on = call_config.get("timeout_msg_on", False)
+        timeout_texts = call_config.get("timeout_texts", {})
+        timeout_msg_dur = int(call_config.get("timeout_msg_dur", 10))
+        max_call_length = int(call_config.get("max_call_length", 240)) or 240
 
         noise_filter_config = call_config.get("noise_filter_config", {"filter_noise": False})
         if noise_filter_config.get("filter_noise", False):
@@ -436,6 +458,24 @@ async def run_bot(
         **llm_kwargs,
     )
     bot_logger.info(f"LLM service initialized successfully: {llm_provider}/{llm_model}")
+
+    async def _time_limit_end_call_cb():
+        function_call_monitor.append(MONITOR_TIME_LIMIT_MESSAGE_DELIVERED)
+        await end_call(
+            telephony_provider,
+            call_id,
+            stream_id,
+            websocket_client,
+            callback_call_id,
+            context_aggregator,
+            transcript_handler,
+            task,
+            task_references,
+            function_call_monitor,
+            bot_logger,
+            transport,
+            record_locally,
+        )
 
     stay_on_line_processor = None
 
@@ -715,6 +755,7 @@ async def run_bot(
             bot_logger,
             transport,
             record_locally,
+            "user_idle_time_exceeded",
         ),
         lambda idle_proc: warning_callback(
             idle_proc, user_idle, context, function_call_monitor, llm_provider, bot_logger
@@ -753,6 +794,7 @@ async def run_bot(
             bot_logger,
             transport,
             record_locally,
+            None,
         ),
         function_call_monitor,
     )
@@ -773,6 +815,7 @@ async def run_bot(
             bot_logger,
             transport,
             record_locally,
+            "user_put_on_hold",
         ),
         pipeline_steps,
     )
@@ -781,14 +824,41 @@ async def run_bot(
         pipeline_steps.append(stay_on_line_processor)
     initialise_dtmf_input(call_config, pipeline_steps)
 
+    # Build optional end-of-call notice processor
+    end_notice = None
+    if call_config and timeout_msg_on and isinstance(timeout_texts, dict) and timeout_texts:
+        # Build allowed language set from config language + add_langs (2-letter bases)
+        allowed_langs: set[str] = set()
+        if isinstance(language, str) and language:
+            allowed_langs.add(language.split("-")[0].split("_")[0].lower())
+        if isinstance(additional_languages, list):
+            for l in additional_languages:
+                if isinstance(l, str) and l:
+                    allowed_langs.add(l.split("-")[0].split("_")[0].lower())
+
+        end_notice = EndOfCallNoticeProcessor(
+            enabled=True,
+            end_texts=timeout_texts,
+            lead_secs=timeout_msg_dur,
+            max_call_length=max_call_length,
+            end_call_cb=_time_limit_end_call_cb,
+            skip_cb=lambda: MONITOR_END_CALL_CALLED in function_call_monitor,
+            allowed_langs=allowed_langs,
+        )
+
+    # Order matters: place end_notice between llm and tts so TTSSpeakFrame goes to TTS,
+    # and BotSpeakingFrame (from output) can travel upstream through TTS to reach it.
+    mid_stage = [llm, tts]
+    if end_notice:
+        mid_stage.insert(1, end_notice)
+
     pipeline_steps.extend(
         [
             transcript.user(),
             context_aggregator.user(),
-            llm,  # LLM
-            tts,  # Text-To-Speech
-            bot_speaking_frame_monitor,  # Add BotSpeakingFrameMonitor here
-            transport.output(),  # Websocket output to client
+            *mid_stage,
+            bot_speaking_frame_monitor,
+            transport.output(),
         ]
     )
 
@@ -808,14 +878,13 @@ async def run_bot(
 
     # Initialize Whisker observer if enabled
     observers = []
-    if (api_config.ENABLE_WHISKER_DEBUG 
-        and api_config.ENVIRONMENT in ["development", "local"] 
-        and WhiskerObserver is not None):
+    if (
+        api_config.ENABLE_WHISKER_DEBUG
+        and api_config.ENVIRONMENT in ["development", "local"]
+        and WhiskerObserver is not None
+    ):
         try:
-            whisker_observer = WhiskerObserver(
-                pipeline,
-                port=api_config.WHISKER_SERVER_PORT
-            )
+            whisker_observer = WhiskerObserver(pipeline, port=api_config.WHISKER_SERVER_PORT)
             observers.append(whisker_observer)
             bot_logger.info(f"Whisker debugger initialized for call {callback_call_id or call_id}")
         except Exception as e:
@@ -893,6 +962,8 @@ async def run_bot(
             cleaning_up = True
 
         bot_logger.info("Client disconnected, performing cleanup.")
+
+        # No-op: End-of-call notice processor will clean itself up on Cancel/End
 
         # Release Smart Turn analyzer back to pool if used
         # if smart_turn_pool and turn_analyzer:

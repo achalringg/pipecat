@@ -5,6 +5,7 @@ import aiohttp
 from env_config import api_config  # Import api_config
 from loguru import logger
 from starlette.websockets import WebSocket
+from utils.constants import MONITOR_CALL_TRANSFER_CALLED
 from utils.http_client import create_http_client_session
 from utils.plivo_utils import create_plivo_basic_auth_header  # Import the utility function
 
@@ -95,7 +96,7 @@ async def call_transfer_handler(
                         bot_logger.info(
                             f"Plivo transfer API call successful (Status: {response.status}). Response: {response_text}"
                         )
-                        function_call_monitor.append("call_transfer_called")
+                        function_call_monitor.append(MONITOR_CALL_TRANSFER_CALLED)
                         await result_callback(
                             {"status": "success", "message": "Call transfer initiated."},
                         )

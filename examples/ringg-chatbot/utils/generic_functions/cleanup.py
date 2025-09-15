@@ -6,15 +6,13 @@ import aiohttp
 from env_config import api_config
 from pydantic import BaseModel
 
-from pipecat.frames.frames import CancelFrame
-
 from ..call_status import update_call_status
+from ..constants import MONITOR_VOICEMAIL_DETECTED
+from ..metrics_collector import clear_metrics_collector, get_metrics_collector
 from ..transcript import (
     TranscriptHandler,
     store_transcript,
 )  # noqa: D100
-
-from ..metrics_collector import clear_metrics_collector, get_metrics_collector
 
 
 class CallCompletionRequest(BaseModel):
@@ -25,7 +23,7 @@ class CallCompletionRequest(BaseModel):
     transcript: str  # Stringified JSON array of transcript objects
     functions_called: Optional[List[str]] = None
     voicemail_detected: Optional[bool] = False
-    metrics: Optional[Dict[str, Any]] = None 
+    metrics: Optional[Dict[str, Any]] = None
 
 
 async def fetch_column_value(table_name: str, primary_id: str, column_name: list[str], logger):
@@ -177,12 +175,12 @@ async def cleanup_connection(
         voicemail_detected = False
         if function_call_monitor:
             # Check if voicemail was detected
-            voicemail_detected = "voicemail_detected" in function_call_monitor
+            voicemail_detected = MONITOR_VOICEMAIL_DETECTED in function_call_monitor
             if voicemail_detected:
                 logger.info("voicemail was detected during the call")
 
         functions_called_list = list(function_call_monitor) if function_call_monitor else []
-        
+
         metrics_data = None
         metrics_collector = get_metrics_collector()
         if metrics_collector:
