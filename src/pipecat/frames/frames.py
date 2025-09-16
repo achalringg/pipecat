@@ -1474,6 +1474,17 @@ class STTUpdateSettingsFrame(ServiceUpdateSettingsFrame):
 
 
 @dataclass
+class DTMFUpdateSettingsFrame(ServiceUpdateSettingsFrame):
+    """Frame for updating DTMF aggregator settings.
+    
+    Updates DTMF configuration dynamically during conversation flow.
+    Settings can include: timeout, digits, end, reset parameters.
+    """
+
+    pass
+
+
+@dataclass
 class VADParamsUpdateFrame(SystemFrame):
     """Frame for updating VAD parameters.
 

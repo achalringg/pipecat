@@ -3,6 +3,7 @@ import asyncio
 from pipecat.frames.frames import (
     BotSpeakingFrame,
     CancelFrame,
+    DTMFUpdateSettingsFrame,
     EndFrame,
     Frame,
     InputDTMFFrame,
@@ -105,6 +106,65 @@ class DTMFAggregator(FrameProcessor):
         elif isinstance(frame, BotSpeakingFrame):
             if self._digit_aggregate_task is not None:
                 self._digit_event.set()
+        elif isinstance(frame, DTMFUpdateSettingsFrame):
+            await self._update_settings(frame.settings)
+            # Don't pass the settings frame downstream
+
+    async def _update_settings(self, settings: dict) -> None:
+        """Update DTMF aggregator settings dynamically.
+        
+        Args:
+            settings: Dictionary containing new DTMF settings
+                     Supported keys: timeout, digits, end, reset
+        """
+        settings_changed = False
+        
+        if "timeout" in settings and settings["timeout"] is not None:
+            new_timeout = float(settings["timeout"])
+            if new_timeout != self._idle_timeout:
+                self.logger.debug(f"Updating DTMF timeout from {self._idle_timeout} to {new_timeout}")
+                self._idle_timeout = new_timeout
+                settings_changed = True
+        
+        if "digits" in settings:
+            new_digits = settings["digits"]
+            if new_digits != self._digits:
+                self.logger.debug(f"Updating DTMF digits from {self._digits} to {new_digits}")
+                self._digits = new_digits
+                settings_changed = True
+        
+        if "end" in settings:
+            # Convert single string to set if needed
+            end_value = settings["end"]
+            if end_value is None:
+                new_end_on = set()
+            elif isinstance(end_value, str):
+                new_end_on = {end_value} if end_value else set()
+            else:
+                new_end_on = set(end_value)
+            
+            if new_end_on != self._end_on:
+                self.logger.debug(f"Updating DTMF end_on from {self._end_on} to {new_end_on}")
+                self._end_on = new_end_on
+                settings_changed = True
+        
+        if "reset" in settings:
+            # Convert single string to set if needed
+            reset_value = settings["reset"]
+            if reset_value is None:
+                new_reset_on = set()
+            elif isinstance(reset_value, str):
+                new_reset_on = {reset_value} if reset_value else set()
+            else:
+                new_reset_on = set(reset_value)
+            
+            if new_reset_on != self._reset_on:
+                self.logger.debug(f"Updating DTMF reset_on from {self._reset_on} to {new_reset_on}")
+                self._reset_on = new_reset_on
+                settings_changed = True
+        
+        if settings_changed:
+            self.logger.info(f"DTMF settings updated successfully")
 
     async def _digit_agg_handler(self, direction: FrameDirection, raise_timeout=False):
         """Idle task that waits for new DTMF activity. If no new digit is received within
