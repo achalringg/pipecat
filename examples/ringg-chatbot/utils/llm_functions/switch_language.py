@@ -3,6 +3,7 @@ import asyncio
 from typing import Union
 
 from google.cloud import texttospeech_v1
+from utils.constants import MONITOR_SWITCH_LANGUAGE_CALLED
 
 # First-Party Imports
 from pipecat.frames.frames import STTUpdateSettingsFrame, TTSUpdateSettingsFrame
@@ -10,8 +11,6 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.google.tts import GoogleTTSService, language_to_google_tts_language
 from pipecat.services.tts_service import TTSService
 from pipecat.transcriptions.language import Language
-from google.cloud import texttospeech_v1
-from typing import Union
 
 # Define language mapping
 LANGUAGE_MAP = {
@@ -54,7 +53,7 @@ async def switch_language_handler(
 ):
     language_name = args.get("language", "").lower()
     bot_logger.info(f"Attempting to switch STT language to: {language_name}")
-    function_call_monitor.append("called_switch_language")
+    function_call_monitor.append(MONITOR_SWITCH_LANGUAGE_CALLED)
     language_enum = LANGUAGE_MAP.get(language_name)
 
     if not language_enum:

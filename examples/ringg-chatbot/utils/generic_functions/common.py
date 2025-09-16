@@ -152,6 +152,32 @@ def call_config_validator(call_config):
         if not isinstance(retry, bool):
             raise HTTPException(status_code=400, detail="voicemail_config.retry must be a boolean")
 
+    # Validate end-of-call announcement config (supports new and legacy keys)
+    # New keys
+    timeout_msg_on = call_config.get("timeout_msg_on")
+    if timeout_msg_on is not None and not isinstance(timeout_msg_on, bool):
+        raise HTTPException(status_code=400, detail="timeout_msg_on must be a boolean")
+
+    timeout_texts = call_config.get("timeout_texts")
+    if timeout_msg_on:
+        if not isinstance(timeout_texts, dict) or not timeout_texts:
+            raise HTTPException(
+                status_code=400,
+                detail="timeout_texts must be a non-empty map of language->message",
+            )
+        # Ensure all values are strings
+        for k, v in timeout_texts.items():
+            if not isinstance(k, str) or not isinstance(v, str):
+                raise HTTPException(
+                    status_code=400,
+                    detail="timeout_texts must be a map of string keys to string values",
+                )
+
+    timeout_msg_dur = call_config.get("timeout_msg_dur")
+    if timeout_msg_on:
+        if not isinstance(timeout_msg_dur, int) or timeout_msg_dur < 1:
+            raise HTTPException(status_code=400, detail="timeout_msg_dur must be an integer >= 1")
+
     dtmf_input = call_config.get("dtmf_input")
     if dtmf_input:
         if not isinstance(dtmf_input, dict):

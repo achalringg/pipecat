@@ -125,3 +125,31 @@ But before that make sure you have access to the pypi dv account.
   # Visit: http://localhost:8765/client/
   To test a different call config, change the config dictionary inside  the /api/offer endpoint
   @router.post("/api/offer")
+
+## End-of-Call Notice (pre-hangup announcement)
+
+Add a short announcement before the telephony provider cuts the call at `max_call_length`.
+
+- `timeout_msg_on` (bool): Enable/disable the feature. Default: `false`.
+- `timeout_texts` (map): Language → message. Keys can be base 2‑letter (e.g., "en", "hi") or locale codes (e.g., "en-IN", "hi-IN"). Example: `{ "en-IN": "Call ending.", "hi-IN": "कॉल समाप्त हो रही है." }`
+- `timeout_msg_dur` (int): Seconds before `max_call_length` to speak the message. Default: `10`.
+
+Behavior:
+- Language is inferred from the most recent LLM assistant output (script/diacritics heuristic). Keys in `timeout_texts` are normalized to their base 2‑letter codes when matching (e.g., "en-IN" → "en").
+- Allowed languages are derived from `call_config.language` and `call_config.add_langs` (normalized to base 2‑letter codes). If the detected language is not allowed, the notice falls back to "en" if present, otherwise the first available entry.
+- The pipeline sends a StartInterruption frame to cut ongoing bot speech, then mutes STT while delivering the final message so user speech doesn’t interfere.
+
+Example `call_config`:
+```
+{
+  "max_call_length": 300,
+  "language": "en-IN",
+  "add_langs": ["hi-IN"],
+  "timeout_msg_on": true,
+  "timeout_texts": {
+    "en-IN": "We’re wrapping up this call.",
+    "hi-IN": "यह कॉल समाप्त हो रही है."
+  },
+  "timeout_msg_dur": 12
+}
+```

@@ -1,4 +1,5 @@
 # import
+from utils.constants import MONITOR_STAY_ON_LINE_CALLED
 from utils.stay_on_line_processor import StayOnLineProcessor
 
 from pipecat.frames.frames import (
@@ -43,7 +44,7 @@ async def stay_on_line_handler(
         duration = args.get("duration", 60)
         message = args.get("message", "")
         bot_logger.info(f"User requested hold for {duration}s")
-        function_call_monitor.append("stay_on_line_called")
+        function_call_monitor.append(MONITOR_STAY_ON_LINE_CALLED)
         # If the LLM provided a message, push a frame to the TTS service to speak it.
         if message:
             await llm.push_frame(TTSSpeakFrame(text=message))

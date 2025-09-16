@@ -4,9 +4,11 @@
 # SPDX-License-Identifier: BSD 2-Clause License
 #
 
+"""ConVox WebSocket frame serializer for audio streaming and call management."""
+
 import base64
-import datetime
 import json
+from datetime import datetime, timezone
 from typing import Optional
 
 from loguru import logger
@@ -99,6 +101,7 @@ class ConVoxFrameSerializer(FrameSerializer):
         """Serializes a Pipecat frame to ConVox WebSocket format.
 
         Handles conversion of various frame types to ConVox WebSocket messages.
+        For EndFrames, initiates call termination if auto_hang_up is enabled.
 
         Args:
             frame: The Pipecat frame to serialize.
@@ -106,7 +109,15 @@ class ConVoxFrameSerializer(FrameSerializer):
         Returns:
             Serialized data as JSON string, or None if the frame isn't handled.
         """
-        if isinstance(frame, StartInterruptionFrame):
+        if (
+            self._params.auto_hang_up
+            and not self._call_ended
+            and isinstance(frame, (EndFrame, CancelFrame))
+        ):
+            self._call_ended = True
+            # Return the callEnd event to be sent via the WebSocket
+            return await self._send_call_end_event()
+        elif isinstance(frame, StartInterruptionFrame):
             # Clear/interrupt command for ConVox
             message = {
                 "event": "clear",
@@ -138,7 +149,7 @@ class ConVoxFrameSerializer(FrameSerializer):
             payload = base64.b64encode(serialized_data).decode("ascii")
 
             # ConVox expects play_audio event format according to the documentation
-            timestamp = datetime.datetime.now().isoformat()
+            timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
             message = {
                 "event": "play_audio",
@@ -163,6 +174,32 @@ class ConVoxFrameSerializer(FrameSerializer):
             return json.dumps(frame.message)
 
         return None
+
+    async def _send_call_end_event(self):
+        """Send a callEnd event to ConVox to terminate the call.
+
+        This method is called when auto_hang_up is enabled and an EndFrame or
+        CancelFrame is received, similar to the logic in end_call_handler.py.
+        """
+        try:
+            call_end_event = {
+                "event": "callEnd",
+                "details": {
+                    "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                    "direction": "WSS",
+                    "message": "Event trigger request",
+                },
+            }
+
+            logger.info(
+                f"ConVox auto_hang_up: Sending callEnd event for stream_id: {self._stream_id}, call_id: {self._call_id}"
+            )
+            # Note: The actual sending will be handled by the transport layer
+            # when this method returns the JSON string
+            return json.dumps(call_end_event)
+        except Exception as e:
+            logger.error(f"ConVox auto_hang_up: Failed to create callEnd event: {e}")
+            return None
 
     async def deserialize(self, data: str | bytes) -> Frame | None:
         """Deserializes ConVox WebSocket data to Pipecat frames.

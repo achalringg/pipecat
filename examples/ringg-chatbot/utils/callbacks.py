@@ -1,5 +1,6 @@
 from typing import Any, Optional, Union
 
+from utils.constants import MONITOR_WARNING_CALLBACK_CALLED
 from utils.llm_functions.end_call_handler import end_call
 
 from pipecat.frames.frames import (  # noqa: D100
@@ -19,9 +20,8 @@ async def warning_callback(
     llm_provider: str,
     logger,
 ):
-    function_call_monitor.append("warning_callback_called")
+    function_call_monitor.append(MONITOR_WARNING_CALLBACK_CALLED)
     logger.debug("Idle warning: asking the user if they are present.")
-
 
     # await tts.say("I couldn't catch that. Are you still there?")
 
@@ -32,7 +32,6 @@ async def warning_callback(
             role = "user"
         case _:
             role = "system"
-
 
     if idle_processor.last_speaker == "user":
         message = {
@@ -77,8 +76,11 @@ async def end_callback(
     logger,
     transport: Optional[Any] = None,
     record_locally=False,
+    end_reason: Optional[str] = "",
 ):
     logger.debug("Ending call")
+    if end_reason:
+        function_call_monitor.append(end_reason)
     success = await end_call(
         telephony_provider,
         call_id,

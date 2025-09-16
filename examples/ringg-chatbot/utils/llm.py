@@ -86,6 +86,7 @@ def initialize_llm_service(llm_provider, llm_model, temperature, **kwargs):
         target_lang = kwargs.pop("target_lang", "en")
         session_id = kwargs.pop("session_id")
         base_url = kwargs.pop("base_url")
+        pre_query_response_phrases = kwargs.pop("pre_query_response_phrases", [])
 
         llm = VistaarLLMService(
             base_url=base_url,
@@ -93,6 +94,7 @@ def initialize_llm_service(llm_provider, llm_model, temperature, **kwargs):
                 source_lang=source_lang,
                 target_lang=target_lang,
                 session_id=session_id,
+                pre_query_response_phrases=pre_query_response_phrases,
             ),
             **kwargs,
         )

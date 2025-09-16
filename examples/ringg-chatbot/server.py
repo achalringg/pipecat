@@ -39,7 +39,7 @@ from utils.asterisk_ari_client import (
 
 # from utils.analyzer_pool import initialize_smart_turn_pool
 from utils.call_status import update_call_status
-from utils.constants import ASTERISK
+from utils.constants import ASTERISK, UBONA
 from utils.generic_functions.common import call_config_validator
 from utils.http_client import create_http_client_session
 from utils.plivo_async_client import AsyncPlivoAPIError, cleanup_plivo_session, create_plivo_call
@@ -949,6 +949,9 @@ async def asterisk_ws(
     call_id: str = Query(...),
     encoding: str = Query("pcmu"),  # "pcmu" or "pcm16"
     tenant: str = Query("default"),
+    provider: str = Query(None),  # Ubona provider
+    ubona_did: str = Query(None),  # Ubona DID
+    ubona_cli: str = Query(None),  # Ubona CLI
 ):
     await websocket.accept()
     logger.info(f"WS /ws/asterisk connected; call_id={call_id}, encoding={encoding}")
@@ -1022,8 +1025,75 @@ async def asterisk_ws(
         )
         websocket_connections[final_call_id] = websocket
 
-        # Get call config and validate it exists
-        call_config = await get_call_config(final_call_id)
+        # Detect if this is a Ubona call using UBONA_PROVIDER channel variable set by dialplan
+        is_ubona_call = False
+
+        if provider or provider == "ubona":
+            is_ubona_call = True
+            from_number = ubona_cli.strip()
+            to_number = ubona_did.strip()
+
+            logger.info(
+                f"Detected Ubona call - DID: {from_number}, CLI: {to_number}",
+                call_id=final_call_id,
+            )
+
+            if not from_number or not to_number:
+                logger.error(
+                    f"No from_number or to_number found for Ubona call", call_id=final_call_id
+                )
+                await websocket.close(code=1008)  # Policy Violation
+                return
+
+        # Get call config - for Ubona calls, fetch from backend first
+        call_config = None
+        if is_ubona_call:
+            # For Ubona calls, make backend API call to get call config
+            try:
+                url = f"{api_config.CALLING_BACKEND_URL}/calling/inbound"
+
+                logger.info(
+                    f"Making backend API call for Ubona - from: {from_number}, to: {to_number}",
+                    call_id=final_call_id,
+                )
+
+                async with create_http_client_session() as session:
+                    async with session.post(
+                        url,
+                        json={
+                            "from_number": from_number,
+                            "to_number": to_number,
+                            "call_sid": final_call_id,
+                            "calling_source": UBONA,
+                        },
+                    ) as response:
+                        response.raise_for_status()
+                        call_details = await response.json()
+                        call_config = call_details.get("call_config")
+
+                        if call_config:
+                            # Store call config for future reference
+                            await set_call_config(final_call_id, call_config)
+                            logger.info(
+                                f"Retrieved and stored call config for Ubona call",
+                                call_id=final_call_id,
+                            )
+                        else:
+                            logger.warning(
+                                f"No call_config in backend response for Ubona call",
+                                call_id=final_call_id,
+                            )
+
+            except Exception as e:
+                logger.error(
+                    f"Failed to get Ubona call config from backend: {e}", call_id=final_call_id
+                )
+                await websocket.close(code=1008)  # Policy Violation
+                return
+        else:
+            # For regular Asterisk calls, get from Redis cache
+            call_config = await get_call_config(final_call_id)
+
         if not call_config:
             logger.error(f"No call_config for {final_call_id}; closing")
             await websocket.close(code=1008)  # Policy Violation
@@ -2149,12 +2219,13 @@ if api_config.ENVIRONMENT in ["development", "local"]:
                 # "llm_provider": "google",
                 # "llm_model": "gemini-2.5-flash-lite",
                 "llm_provider": "azure",
-                "llm_model": "gpt-5-chat",
+                "llm_model": "gpt-5-nano",
                 # "llm_provider": "groq",
                 # "llm_model": "openai/gpt-oss-120b",
                 # "stt_provider": "deepgram",
                 # "stt_model": "nova-2",
-                "stt_provider": "speechmatics",
+                # "stt_provider": "speechmatics",
+                "stt_provider": "elevenlabs",
                 "tts_provider": "google",
                 "voice": "Chirp3-HD-Charon",
                 # "language": "en-US",

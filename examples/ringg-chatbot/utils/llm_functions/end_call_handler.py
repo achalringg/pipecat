@@ -1,13 +1,8 @@
 import asyncio  # noqa: D100
-import base64
-import json
-from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Optional
 
-import aiohttp
-from env_config import api_config
-from fastapi import HTTPException
 from starlette.websockets import WebSocket, WebSocketState
+from utils.constants import MONITOR_END_CALL_CALLED
 
 from pipecat.frames.frames import (
     CancelFrame,
@@ -19,7 +14,6 @@ from pipecat.transports.network.fastapi_websocket import FastAPIWebsocketTranspo
 
 from ..api_calls import update_webcall_status
 from ..generic_functions.cleanup import cleanup_connection
-from ..plivo_utils import create_plivo_basic_auth_header  # Import the utility function
 
 
 async def end_call(
@@ -39,38 +33,11 @@ async def end_call(
 ):
     try:
         if provider == "plivo":
-            # Construct the specific URL for ending the stream
-            auth_id = api_config.PLIVO_AUTH_ID
-            plivo_url = "https://api.plivo.com/v1/Account/{}/Call/{}/Stream/{}/".format(
-                auth_id, call_id, stream_id
-            )
-
-            # Get headers from the utility function
-            headers = create_plivo_basic_auth_header()
-            async with aiohttp.ClientSession() as session:
-                logger.debug(
-                    "Making DELETE call to Plivo URL to end stream: {}".format(plivo_url),
-                    call_id=callback_call_id,
-                )
-
-                async with session.delete(plivo_url, headers=headers) as response:
-                    # Plivo returns 204 No Content on successful stream deletion
-                    if response.status == 204:
-                        logger.info(
-                            "Successfully informed Plivo to end the call.", call_id=callback_call_id
-                        )
-                        return True
-                    elif response.status == 404:
-                        logger.info(
-                            "Plivo call already ended (404 received).", call_id=callback_call_id
-                        )
-                        return True
-                    else:
-                        logger.warning(
-                            "Failed to end the call with Plivo. Status: {}".format(response.status),
-                            call_id=callback_call_id,
-                        )
-                        return False
+            # Plivo auto-hangup is now handled by the serializer
+            if websocket.client_state != WebSocketState.DISCONNECTED:
+                await transport.input().cancel(CancelFrame())
+                await transport.output().process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
+            return True
         elif provider == "exotel":
             if websocket.client_state != WebSocketState.DISCONNECTED:
                 # await task.cancel()
@@ -110,43 +77,10 @@ async def end_call(
                 # )
             return True
         elif provider == "convox":
+            # ConVox auto-hangup is now handled by the serializer
             if websocket.client_state != WebSocketState.DISCONNECTED:
-                # Send callEnd event to ConVox before closing the connection
-                try:
-                    call_end_event = {
-                        "event": "callEnd",
-                        "details": {
-                            "timestamp": datetime.now(timezone.utc)
-                            .isoformat()
-                            .replace("+00:00", "Z"),
-                            "direction": "WSS",
-                            "message": "Event trigger request",
-                        },
-                    }
-                    await websocket.send_json(call_end_event)
-                    logger.info(
-                        "Sent callEnd event to ConVox",
-                        call_id=callback_call_id,
-                        extra={"event": call_end_event},
-                    )
-                except Exception as send_error:
-                    logger.warning(
-                        f"Failed to send callEnd event to ConVox: {send_error}",
-                        call_id=callback_call_id,
-                    )
-
                 await transport.input().cancel(CancelFrame())
                 await transport.output().process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
-
-                logger.info(
-                    "callEnd event sent to ConVox, connection will be closed by ConVox",
-                    call_id=callback_call_id,
-                )
-
-            else:
-                logger.info(
-                    "WebSocket already disconnected for convox provider", call_id=callback_call_id
-                )
             return True
         elif provider == "livekit":
             # make a call to calling backend with status as completed
@@ -210,7 +144,7 @@ async def end_call_function(
     transport: Optional[FastAPIWebsocketTransport] = None,
 ):
     logger.debug("End call function called")
-    function_call_monitor.append("end_call_called")
+    function_call_monitor.append(MONITOR_END_CALL_CALLED)
     final_message = args["final_message"]
     await llm.push_frame(TTSSpeakFrame(final_message))
 

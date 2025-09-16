@@ -2,6 +2,7 @@ import traceback
 
 import aiohttp
 from env_config import api_config
+from utils.constants import MONITOR_DTMF_DIGITS_SENT_PREFIX
 from utils.plivo_utils import create_plivo_basic_auth_header
 
 # Define the tool schema for the LLM
@@ -95,7 +96,7 @@ async def dtmf_output_handler(
             async with aiohttp.ClientSession() as session:
                 async with session.post(dtmf_api_url, json=payload, headers=headers) as response:
                     response_text = await response.text()
-                    function_call_monitor.append(f"DTMF digits sent: {digits}")
+                    function_call_monitor.append(f"{MONITOR_DTMF_DIGITS_SENT_PREFIX}{digits}")
                     # Plivo Send Digits API returns 202 Accepted on success
                     if response.status == 202:
                         bot_logger.info(

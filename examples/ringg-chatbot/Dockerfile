@@ -1,7 +1,10 @@
-FROM python:3.12-bullseye
+FROM python:3.12-bookworm
+
+# Update system packages and install security updates first
+RUN apt-get update && apt-get upgrade -y
 
 # Install system dependencies including git-lfs for model download and build tools for pyrnnoise
-RUN apt-get update && apt-get install -y \
+RUN apt-get install -y \
     git \
     git-lfs \
     ffmpeg \

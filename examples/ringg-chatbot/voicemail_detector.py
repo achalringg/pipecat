@@ -1,4 +1,5 @@
 from loguru import logger
+from utils.constants import MONITOR_VOICEMAIL_DETECTED
 
 from pipecat.frames.frames import (
     BotInterruptionFrame,
@@ -84,7 +85,7 @@ class VoicemailDetector(FrameProcessor):
                     and any(phrase in text for phrase in self.voicemail_phrases)
                 ):
                     self.logger.debug("Voicemail detected")
-                    self.function_call_monitor.append("voicemail_detected")
+                    self.function_call_monitor.append(MONITOR_VOICEMAIL_DETECTED)
                     await self.push_frame(
                         VADParamsUpdateFrame(self.vad_params_bot_silent), FrameDirection.UPSTREAM
                     )

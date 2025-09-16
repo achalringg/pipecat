@@ -5,6 +5,7 @@ from weaviate.classes.query import Filter
 from pipecat.frames.frames import FunctionCallResultProperties
 
 from pipecat.frames.frames import TTSSpeakFrame
+from utils.constants import MONITOR_QUERY_KB_CALLED
 
 
 async def query_knowledge_base(
@@ -20,7 +21,7 @@ async def query_knowledge_base(
     function_call_monitor,
     logger,
 ):
-    function_call_monitor.append("query_knowledge_base_called")
+    function_call_monitor.append(MONITOR_QUERY_KB_CALLED)
     if random.random() < 0.6:
         if len(pre_query_phrases) > 0:
             phrase = random.choice(pre_query_phrases)
