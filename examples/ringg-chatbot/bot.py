@@ -712,6 +712,7 @@ async def run_bot(
         google_credentials_path="creds.json",  # Pass the relative path for Google creds
         deepgram_api_key=api_config.DEEPGRAM_API_KEY,
         cartesia_api_key=api_config.CARTESIA_API_KEY,
+        sarvam_api_key=api_config.SARVAM_API_KEY,
         tts_model=call_config.get(
             "tts_model", "sonic-2" if tts_provider == "cartesia" else "eleven_turbo_v2_5"
         ),
