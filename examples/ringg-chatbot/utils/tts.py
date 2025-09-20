@@ -23,6 +23,7 @@ from pipecat.services.azure.tts import AzureTTSService
 from pipecat.services.cartesia.tts import CartesiaHttpTTSService, CartesiaTTSService
 from pipecat.services.deepgram.tts import DeepgramTTSService
 from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
+from pipecat.services.sarvam.tts import SarvamTTSService
 from pipecat.services.google.tts import (
     GoogleHttpTTSService,
     GoogleTTSService,
@@ -839,6 +840,15 @@ def initialize_tts_service(
                 model=tts_model,
                 text_formatter=text_formatter,
             )
+    elif tts_provider == "sarvam":
+        input_params = SarvamTTSService.InputParams(language=Language(language))
+        tts = SarvamTTSService(
+            api_key=kwargs.get("sarvam_api_key"),
+            params=input_params,
+            text_formatter=text_formatter,
+            voice_id=voice,
+        )
+
     else:
         raise ValueError(f"Unsupported TTS provider: {tts_provider}")
 
