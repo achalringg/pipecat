@@ -178,7 +178,10 @@ class PlivoFrameSerializer(FrameSerializer):
                 return
 
             # Plivo API endpoint for hanging up calls
-            endpoint = f"https://api.plivo.com/v1/Account/{auth_id}/Call/{call_id}/"
+            if self._stream_id:
+                endpoint = f"https://api.plivo.com/v1/Account/{auth_id}/Call/{call_id}/Stream/{self._stream_id}/"
+            else:
+                endpoint = f"https://api.plivo.com/v1/Account/{auth_id}/Call/{call_id}/"
 
             # Create basic auth from auth_id and auth_token
             auth = aiohttp.BasicAuth(auth_id, auth_token)
