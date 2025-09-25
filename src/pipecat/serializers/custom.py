@@ -165,14 +165,11 @@ class CustomFrameSerializer(FrameSerializer):
                 return None
 
             payload = base64.b64encode(serialized_data).decode("ascii")
-            frame_uuid = str(uuid.uuid4())
             answer = {
                 "event": "media",
                 "stream_sid": self._stream_sid,
                 "media": {"payload": payload},
-                "uuid": frame_uuid,
             }
-            logger.debug(f"Sending media: {frame_uuid}")
 
             return json.dumps(answer)
 
@@ -214,7 +211,6 @@ class CustomFrameSerializer(FrameSerializer):
             except Exception as e:
                 logger.error(f"Failed to decode base64 payload: {e}")
                 return None
-            logger.debug(f"Received uuid: {uuid}")
 
             # Convert audio based on codec
             if self._codec == "pcmu":
