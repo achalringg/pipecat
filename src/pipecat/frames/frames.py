@@ -1583,6 +1583,17 @@ class WaitForDTMFFrame(ControlFrame):
 
 
 @dataclass
+class CallTransferFrame(ControlFrame):
+    """Frame to request call transfer to another number/destination.
+
+    Parameters:
+        target: The phone number or destination to transfer the call to.
+    """
+
+    target: str
+
+
+@dataclass
 class ManuallySwitchServiceFrame(ServiceSwitcherFrame):
     """A frame to request a manual switch in the active service in a ServiceSwitcher.
 

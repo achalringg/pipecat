@@ -22,6 +22,7 @@ from pipecat.audio.utils import (
 )
 from pipecat.frames.frames import (
     AudioRawFrame,
+    CallTransferFrame,
     CancelFrame,
     EndFrame,
     Frame,
@@ -31,6 +32,7 @@ from pipecat.frames.frames import (
     TransportMessageFrame,
     TransportMessageUrgentFrame,
 )
+
 from pipecat.serializers.base_serializer import FrameSerializer, FrameSerializerType
 
 
@@ -45,6 +47,7 @@ class CustomFrameSerializer(FrameSerializer):
     - start: Initialize call with agent configuration
     - media: Bidirectional audio streaming
     - clear: Clear audio buffers (interruption)
+    - call_transfer: Transfer call to another number
     - hang_up: End call notification
 
     Audio format:
@@ -123,6 +126,15 @@ class CustomFrameSerializer(FrameSerializer):
             answer = {"event": "clear", "stream_sid": self._stream_sid}
             return json.dumps(answer)
 
+        elif isinstance(frame, CallTransferFrame):
+            # Send call_transfer event to transfer the call to another number
+            answer = {
+                "event": "call_transfer",
+                "call_sid": self._call_sid or self._stream_sid,
+                "to": frame.target,
+            }
+            return json.dumps(answer)
+
         elif isinstance(frame, (EndFrame, CancelFrame)):
             # Send hang_up event to end the call
             answer = {"event": "hang_up", "stream_sid": self._stream_sid}
@@ -189,6 +201,7 @@ class CustomFrameSerializer(FrameSerializer):
         if event == "media":
             media = message.get("media", {})
             payload_base64 = media.get("payload")
+            uuid = message.get("uuid")
 
             if not payload_base64:
                 logger.warning("Media event missing payload")
@@ -199,6 +212,7 @@ class CustomFrameSerializer(FrameSerializer):
             except Exception as e:
                 logger.error(f"Failed to decode base64 payload: {e}")
                 return None
+            logger.debug(f"Received uuid: {uuid}")
 
             # Convert audio based on codec
             if self._codec == "pcmu":
