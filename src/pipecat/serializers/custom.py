@@ -8,6 +8,7 @@
 
 import base64
 import json
+import uuid
 from typing import Optional
 
 from loguru import logger
@@ -32,7 +33,6 @@ from pipecat.frames.frames import (
     TransportMessageFrame,
     TransportMessageUrgentFrame,
 )
-
 from pipecat.serializers.base_serializer import FrameSerializer, FrameSerializerType
 
 
@@ -165,12 +165,14 @@ class CustomFrameSerializer(FrameSerializer):
                 return None
 
             payload = base64.b64encode(serialized_data).decode("ascii")
-
+            frame_uuid = uuid.uuid4()
             answer = {
                 "event": "media",
                 "stream_sid": self._stream_sid,
                 "media": {"payload": payload},
+                "uuid": frame_uuid,
             }
+            logger.debug(f"Sending media: {frame_uuid}")
 
             return json.dumps(answer)
 
