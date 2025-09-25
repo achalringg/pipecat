@@ -165,7 +165,7 @@ class CustomFrameSerializer(FrameSerializer):
                 return None
 
             payload = base64.b64encode(serialized_data).decode("ascii")
-            frame_uuid = uuid.uuid4()
+            frame_uuid = str(uuid.uuid4())
             answer = {
                 "event": "media",
                 "stream_sid": self._stream_sid,
