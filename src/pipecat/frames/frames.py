@@ -1576,6 +1576,19 @@ class StopUserIdleProcessorFrame(SystemFrame):
 
 
 @dataclass
+class ResetUserIdleProcessorFrame(SystemFrame):
+    """Frame signalling the UserIdleProcessor to treat the user as active again.
+
+    Parameters:
+        text: Optional transcription text that triggered the reset.
+        is_final: Whether the transcription was marked final by STT.
+    """
+
+    text: str = ""
+    is_final: bool = False
+
+
+@dataclass
 class WaitForDTMFFrame(ControlFrame):
     """Frame to stop the UserIdleProcessor monitoring."""
 
