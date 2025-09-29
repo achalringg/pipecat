@@ -215,7 +215,6 @@ class VistaarLLMService(LLMService):
                 estimated_tts_duration = max(2.0, len(message) * 0.08)  # ~80ms per character
                 logger.info(f"Waiting {estimated_tts_duration:.2f}s for interim TTS completion")
                 await asyncio.sleep(estimated_tts_duration)
-                self._interim_in_progress = False
         except asyncio.CancelledError:
             logger.debug("Interim message task cancelled")
         except Exception as e:
@@ -223,6 +222,7 @@ class VistaarLLMService(LLMService):
         finally:
             # Signal that interim message handling is complete
             self._interim_completion_event.set()
+            self._interim_in_progress = False
 
     async def _stream_response(self, query: str) -> AsyncGenerator[str, None]:
         """Stream response from Vistaar API using Server-Sent Events.
