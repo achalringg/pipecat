@@ -223,7 +223,7 @@ class ElevenlabsSTTService(SegmentedSTTService):
         *,
         api_key: str,
         model_id: str = "scribe_v1",
-        language: Language = Language.EN,
+        language: Optional[Language] = None,
         tag_audio_events: bool = False,
         sample_rate: Optional[int] = None,
         diarize: bool = False,
@@ -293,10 +293,6 @@ class ElevenlabsSTTService(SegmentedSTTService):
             await self.start_ttfb_metrics()
 
             # Get language code for ElevenLabs API
-            language = self._settings["language"]
-            elevenlabs_lang = self.language_to_service_language(language)
-
-            # Prepare API parameters
             params = {
                 "file": audio,
                 "model_id": self._model_id,
@@ -304,9 +300,13 @@ class ElevenlabsSTTService(SegmentedSTTService):
                 "diarize": self._diarize,
             }
 
-            # Add language if specified
-            if elevenlabs_lang:
-                params["language_code"] = elevenlabs_lang
+            language = self._settings["language"]
+            if language is not None:
+                elevenlabs_lang = self.language_to_service_language(language)
+                if elevenlabs_lang:
+                    params["language_code"] = elevenlabs_lang
+            else:
+                params["language_code"] = None
 
             # Call ElevenLabs STT API in thread pool to avoid blocking
             transcription = await asyncio.to_thread(self._client.speech_to_text.convert, **params)

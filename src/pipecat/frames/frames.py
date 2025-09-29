@@ -1474,6 +1474,17 @@ class STTUpdateSettingsFrame(ServiceUpdateSettingsFrame):
 
 
 @dataclass
+class DTMFUpdateSettingsFrame(ServiceUpdateSettingsFrame):
+    """Frame for updating DTMF aggregator settings.
+    
+    Updates DTMF configuration dynamically during conversation flow.
+    Settings can include: timeout, digits, end, reset parameters.
+    """
+
+    pass
+
+
+@dataclass
 class VADParamsUpdateFrame(SystemFrame):
     """Frame for updating VAD parameters.
 
@@ -1565,10 +1576,34 @@ class StopUserIdleProcessorFrame(SystemFrame):
 
 
 @dataclass
+class ResetUserIdleProcessorFrame(SystemFrame):
+    """Frame signalling the UserIdleProcessor to treat the user as active again.
+
+    Parameters:
+        text: Optional transcription text that triggered the reset.
+        is_final: Whether the transcription was marked final by STT.
+    """
+
+    text: str = ""
+    is_final: bool = False
+
+
+@dataclass
 class WaitForDTMFFrame(ControlFrame):
     """Frame to stop the UserIdleProcessor monitoring."""
 
     pass
+
+
+@dataclass
+class CallTransferFrame(ControlFrame):
+    """Frame to request call transfer to another number/destination.
+
+    Parameters:
+        target: The phone number or destination to transfer the call to.
+    """
+
+    target: str
 
 
 @dataclass

@@ -206,14 +206,19 @@ def initialize_stt_service(
         logger.debug("Initializing ElevenLabs STT")
 
         # ElevenLabs STT uses batch processing with VAD-based segmentation
-        # Map language string to pipecat Language enum
-        try:
-            pipecat_language = Language(language)
-        except ValueError:
-            logger.warning(f"Unknown language '{language}', defaulting to English")
-            pipecat_language = Language.EN
 
-        logger.info(f"ElevenLabs STT language={pipecat_language}")
+        if additional_languages:
+            pipecat_language = None
+        else:
+            try:
+                pipecat_language = Language(language)
+            except ValueError:
+                logger.warning(f"Unknown language '{language}', defaulting to English")
+                pipecat_language = Language.EN
+
+        logger.info(
+            f"ElevenLabs STT language={pipecat_language if pipecat_language is not None else 'Default infer for 11labs'}"
+        )
 
         stt = ElevenlabsSTTService(
             api_key=api_config.ELEVENLABS_API_KEY,

@@ -144,368 +144,271 @@ jobs:
         print-hash: true
         verbose: true
 
-    - name: Update remote-requirements.txt with built version and push
-      if: github.ref == 'refs/heads/dv-stage' && steps.decision.outputs.should_release == 'true'
-      env:
-        REQUIREMENTS_FILE: examples/ringg-chatbot/remote-requirements.txt
-        PACKAGE_NAME: dv-pipecat-ai
-      run: |
-        BUILT_VERSION="${{ steps.extract_version.outputs.built_version }}"
-        echo "📝 Updating ${REQUIREMENTS_FILE} to ${PACKAGE_NAME}==${BUILT_VERSION} (preserve extras)"
-        CURRENT_DEPS=$(grep "${PACKAGE_NAME}" "$REQUIREMENTS_FILE" | sed -n 's/.*\[\([^]]*\)\].*/\1/p')
-        if [ -z "$CURRENT_DEPS" ]; then
-          # No extras bracket found; keep line format simple
-          sed -i.bak "s/${PACKAGE_NAME}==.*/${PACKAGE_NAME}==${BUILT_VERSION}/" "$REQUIREMENTS_FILE"
-        else
-          sed -i.bak "s/${PACKAGE_NAME}\[.*\]==.*/${PACKAGE_NAME}[$CURRENT_DEPS]==${BUILT_VERSION}/" "$REQUIREMENTS_FILE"
-        fi
-        grep "${PACKAGE_NAME}" "$REQUIREMENTS_FILE"
-
-        git config --local user.email "action@github.com"
-        git config --local user.name "GitHub Action"
-        git add "$REQUIREMENTS_FILE"
-        git commit -m "🤖 Auto-bump ${PACKAGE_NAME} to ${BUILT_VERSION}"
-        git push origin HEAD:dv-stage
-
-    - name: Log auto-release skip reason
-      if: github.ref == 'refs/heads/dv-stage' && (steps.check_changes.outputs.has_pipecat_changes == 'false' || steps.decision.outputs.should_release == 'false')
-      run: |
-        if [ "${{ steps.check_changes.outputs.has_pipecat_changes }}" = "false" ]; then
-          echo "⏭️  SKIPPING auto-release: No src/pipecat changes detected"
-        else
-          echo "⏭️  SKIPPING auto-release: ${{ steps.decision.outputs.reason }}"
-        fi
-
-    # Python already set up above
-
-    - name: Install Python dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install requests packaging
-
-    - name: Verify PyPI package availability
-      run: |
-        echo "🔍 Verifying PyPI package availability..."
-        
-        # Get version from remote-requirements.txt
-        PIPECAT_VERSION=$(grep "dv-pipecat-ai" examples/ringg-chatbot/remote-requirements.txt | sed -n 's/.*==\([^]]*\).*/\1/p')
-        echo "📦 Required pipecat version: $PIPECAT_VERSION"
-        
-        # Verify package is available on PyPI with retry logic
-        MAX_ATTEMPTS=12
-        ATTEMPT=1
-        WAIT_TIME=5
-        PACKAGE_AVAILABLE=false
-
-        while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
-          echo "🔍 Attempt $ATTEMPT/$MAX_ATTEMPTS: Checking PyPI for dv-pipecat-ai==$PIPECAT_VERSION"
-
-          if python scripts/check-pypi-package.py dv-pipecat-ai "$PIPECAT_VERSION"; then
-            PACKAGE_AVAILABLE=true
-            echo "✅ PyPI package verification successful!"
-            break
-          else
-            if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
-              echo "❌ FAILED: Package dv-pipecat-ai==$PIPECAT_VERSION not available on PyPI after $MAX_ATTEMPTS attempts"
-              echo "🚨 This usually means:"
-              echo "   1. The auto-release workflow failed to publish"
-              echo "   2. PyPI is experiencing delays"
-              echo "   3. Version mismatch between requirements.txt and PyPI"
-              exit 1
-            else
-              echo "⏳ Package not yet available, waiting ${WAIT_TIME}s before retry..."
-              sleep $WAIT_TIME
-              # Exponential backoff with cap at 30s
-              if [ $WAIT_TIME -lt 30 ]; then
-                WAIT_TIME=$((WAIT_TIME * 2))
-                if [ $WAIT_TIME -gt 30 ]; then WAIT_TIME=30; fi
-              fi
-            fi
-          fi
-          ATTEMPT=$((ATTEMPT + 1))
-        done
-        
-        echo "PIPECAT_VERSION=$PIPECAT_VERSION" >> $GITHUB_ENV
-
-    - name: Authenticate to GCP using Workload Identity Federation
-      id: auth
-      uses: google-github-actions/auth@v2
-      with:
-        workload_identity_provider: projects/623676891410/locations/global/workloadIdentityPools/desivocal-staging-pool/providers/github # TODO: Update for production if needed
-        service_account: gke-githubactions-svc-stage@desivocalprod01.iam.gserviceaccount.com # TODO: Update for production if needed
-
-    - name: Configure gcloud
-      run: |
-        gcloud config set project $PROJECT_ID
-        gcloud auth configure-docker $REGION-docker.pkg.dev --quiet
-
-    - name: Set up Docker Buildx
-      uses: docker/setup-buildx-action@v3
-
-    - name: Build & push image (with GHA cache)
-      uses: docker/build-push-action@v6
-      with:
-        context: ./examples/ringg-chatbot
-        file: ./examples/ringg-chatbot/remote-Dockerfile
-        platforms: linux/${{ github.ref == 'refs/heads/dv-main' && 'arm64' || 'amd64' }}
-        push: true
-        tags: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.IMAGE_NAME }}:${{ env.GITHUB_SHA }}
-        cache-from: type=gha,scope=${{ github.ref == 'refs/heads/dv-main' && 'arm64' || 'amd64' }}
-        cache-to: type=gha,mode=max,scope=${{ github.ref == 'refs/heads/dv-main' && 'arm64' || 'amd64' }}
-        provenance: 'false'
-
-    # - name: Build Docker image
+    # - name: Update remote-requirements.txt with built version and push
+    #   if: github.ref == 'refs/heads/dv-stage' && steps.decision.outputs.should_release == 'true'
+    #   env:
+    #     REQUIREMENTS_FILE: examples/ringg-chatbot/remote-requirements.txt
+    #     PACKAGE_NAME: dv-pipecat-ai
     #   run: |
-    #     cd examples/ringg-chatbot
-    #     docker build -t $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA -f remote-Dockerfile .
+    #     BUILT_VERSION="${{ steps.extract_version.outputs.built_version }}"
+    #     echo "📝 Updating ${REQUIREMENTS_FILE} to ${PACKAGE_NAME}==${BUILT_VERSION} (preserve extras)"
+    #     CURRENT_DEPS=$(grep "${PACKAGE_NAME}" "$REQUIREMENTS_FILE" | sed -n 's/.*\[\([^]]*\)\].*/\1/p')
+    #     if [ -z "$CURRENT_DEPS" ]; then
+    #       # No extras bracket found; keep line format simple
+    #       sed -i.bak "s/${PACKAGE_NAME}==.*/${PACKAGE_NAME}==${BUILT_VERSION}/" "$REQUIREMENTS_FILE"
+    #     else
+    #       sed -i.bak "s/${PACKAGE_NAME}\[.*\]==.*/${PACKAGE_NAME}[$CURRENT_DEPS]==${BUILT_VERSION}/" "$REQUIREMENTS_FILE"
+    #     fi
+    #     grep "${PACKAGE_NAME}" "$REQUIREMENTS_FILE"
 
-    # - name: Push Docker image to Artifact Registry
+    #     git config --local user.email "action@github.com"
+    #     git config --local user.name "GitHub Action"
+    #     git add "$REQUIREMENTS_FILE"
+    #     git commit -m "🤖 Auto-bump ${PACKAGE_NAME} to ${BUILT_VERSION}"
+    #     git push origin HEAD:dv-stage
+
+    # - name: Log auto-release skip reason
+    #   if: github.ref == 'refs/heads/dv-stage' && (steps.check_changes.outputs.has_pipecat_changes == 'false' || steps.decision.outputs.should_release == 'false')
     #   run: |
-    #     docker push $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA
+    #     if [ "${{ steps.check_changes.outputs.has_pipecat_changes }}" = "false" ]; then
+    #       echo "⏭️  SKIPPING auto-release: No src/pipecat changes detected"
+    #     else
+    #       echo "⏭️  SKIPPING auto-release: ${{ steps.decision.outputs.reason }}"
+    #     fi
 
-    - name: Install Helm
-      uses: azure/setup-helm@v4
-      with:
-        version: v3.13.3 # Specify Helm version if needed
+    # # Python already set up above
 
-    - name: Connect to GKE
-      uses: google-github-actions/get-gke-credentials@v2
-      with:
-        cluster_name: ${{ env.CLUSTER }}
-        location: ${{ env.CLUSTER_ZONE }}
+    # - name: Install Python dependencies
+    #   run: |
+    #     python -m pip install --upgrade pip
+    #     pip install requests packaging
 
-    - name: Install KEDA (if not already installed)
-      run: |
-        echo "🔍 Checking if KEDA is already installed..."
+    # - name: Verify PyPI package availability
+    #   run: |
+    #     echo "🔍 Verifying PyPI package availability..."
         
-        # Ensure KEDA Helm repository exists and is up-to-date for both install and upgrade paths
-        if ! helm repo list | grep -q '^kedacore\s'; then
-          helm repo add kedacore https://kedacore.github.io/charts
-        else
-          # Force update in case URL changed or local cache is stale
-          helm repo add kedacore https://kedacore.github.io/charts --force-update
-        fi
-        helm repo update
+    #     # Get version from remote-requirements.txt
+    #     PIPECAT_VERSION=$(grep "dv-pipecat-ai" examples/ringg-chatbot/remote-requirements.txt | sed -n 's/.*==\([^]]*\).*/\1/p')
+    #     echo "📦 Required pipecat version: $PIPECAT_VERSION"
         
-        # Install KEDA if needed
-        if ! kubectl get deployment -n keda keda-operator >/dev/null 2>&1; then
-          echo "🚀 Installing KEDA core..."
+    #     # Verify package is available on PyPI with retry logic
+    #     MAX_ATTEMPTS=12
+    #     ATTEMPT=1
+    #     WAIT_TIME=5
+    #     PACKAGE_AVAILABLE=false
+
+    #     while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
+    #       echo "🔍 Attempt $ATTEMPT/$MAX_ATTEMPTS: Checking PyPI for dv-pipecat-ai==$PIPECAT_VERSION"
+
+    #       if python scripts/check-pypi-package.py dv-pipecat-ai "$PIPECAT_VERSION"; then
+    #         PACKAGE_AVAILABLE=true
+    #         echo "✅ PyPI package verification successful!"
+    #         break
+    #       else
+    #         if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
+    #           echo "❌ FAILED: Package dv-pipecat-ai==$PIPECAT_VERSION not available on PyPI after $MAX_ATTEMPTS attempts"
+    #           echo "🚨 This usually means:"
+    #           echo "   1. The auto-release workflow failed to publish"
+    #           echo "   2. PyPI is experiencing delays"
+    #           echo "   3. Version mismatch between requirements.txt and PyPI"
+    #           exit 1
+    #         else
+    #           echo "⏳ Package not yet available, waiting ${WAIT_TIME}s before retry..."
+    #           sleep $WAIT_TIME
+    #           # Exponential backoff with cap at 30s
+    #           if [ $WAIT_TIME -lt 30 ]; then
+    #             WAIT_TIME=$((WAIT_TIME * 2))
+    #             if [ $WAIT_TIME -gt 30 ]; then WAIT_TIME=30; fi
+    #           fi
+    #         fi
+    #       fi
+    #       ATTEMPT=$((ATTEMPT + 1))
+    #     done
+        
+    #     echo "PIPECAT_VERSION=$PIPECAT_VERSION" >> $GITHUB_ENV
+
+    # - name: Authenticate to GCP using Workload Identity Federation
+    #   id: auth
+    #   uses: google-github-actions/auth@v2
+    #   with:
+    #     workload_identity_provider: projects/623676891410/locations/global/workloadIdentityPools/desivocal-staging-pool/providers/github # TODO: Update for production if needed
+    #     service_account: gke-githubactions-svc-stage@desivocalprod01.iam.gserviceaccount.com # TODO: Update for production if needed
+
+    # - name: Configure gcloud
+    #   run: |
+    #     gcloud config set project $PROJECT_ID
+    #     gcloud auth configure-docker $REGION-docker.pkg.dev --quiet
+
+    # - name: Set up Docker Buildx
+    #   uses: docker/setup-buildx-action@v3
+
+    # - name: Build & push image (with GHA cache)
+    #   uses: docker/build-push-action@v6
+    #   with:
+    #     context: ./examples/ringg-chatbot
+    #     file: ./examples/ringg-chatbot/remote-Dockerfile
+    #     platforms: linux/${{ github.ref == 'refs/heads/dv-main' && 'arm64' || 'amd64' }}
+    #     push: true
+    #     tags: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.IMAGE_NAME }}:${{ env.GITHUB_SHA }}
+    #     cache-from: type=gha,scope=${{ github.ref == 'refs/heads/dv-main' && 'arm64' || 'amd64' }}
+    #     cache-to: type=gha,mode=max,scope=${{ github.ref == 'refs/heads/dv-main' && 'arm64' || 'amd64' }}
+    #     provenance: 'false'
+
+    # # - name: Build Docker image
+    # #   run: |
+    # #     cd examples/ringg-chatbot
+    # #     docker build -t $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA -f remote-Dockerfile .
+
+    # # - name: Push Docker image to Artifact Registry
+    # #   run: |
+    # #     docker push $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA
+
+    # - name: Install Helm
+    #   uses: azure/setup-helm@v4
+    #   with:
+    #     version: v3.13.3 # Specify Helm version if needed
+
+    # - name: Connect to GKE
+    #   uses: google-github-actions/get-gke-credentials@v2
+    #   with:
+    #     cluster_name: ${{ env.CLUSTER }}
+    #     location: ${{ env.CLUSTER_ZONE }}
+
+    # - name: Install KEDA (if not already installed)
+    #   run: |
+    #     echo "🔍 Checking if KEDA is already installed..."
+        
+    #     # Ensure KEDA Helm repository exists and is up-to-date for both install and upgrade paths
+    #     if ! helm repo list | grep -q '^kedacore\s'; then
+    #       helm repo add kedacore https://kedacore.github.io/charts
+    #     else
+    #       # Force update in case URL changed or local cache is stale
+    #       helm repo add kedacore https://kedacore.github.io/charts --force-update
+    #     fi
+    #     helm repo update
+        
+    #     # Install KEDA if needed
+    #     if ! kubectl get deployment -n keda keda-operator >/dev/null 2>&1; then
+    #       echo "🚀 Installing KEDA core..."
           
-          # Install KEDA core (required before HTTP add-on) with 30s HTTP timeout
-          helm install keda kedacore/keda --namespace keda --create-namespace --wait --timeout=5m \
-            --set operator.extraEnvs[0].name=KEDA_HTTP_DEFAULT_TIMEOUT \
-            --set operator.extraEnvs[0].value="30000"
+    #       # Install KEDA core (required before HTTP add-on) with 30s HTTP timeout
+    #       helm install keda kedacore/keda --namespace keda --create-namespace --wait --timeout=5m \
+    #         --set operator.extraEnvs[0].name=KEDA_HTTP_DEFAULT_TIMEOUT \
+    #         --set operator.extraEnvs[0].value="30000"
             
-          echo "✅ KEDA core installation completed with 30s HTTP timeout"
-        else
-          echo "✅ KEDA core already installed"
-          
-          # Update existing KEDA installation to ensure HTTP timeout is set
-          echo "🔄 Updating KEDA configuration to ensure 30s HTTP timeout..."
-          helm upgrade keda kedacore/keda --namespace keda --reuse-values \
-            --set operator.extraEnvs[0].name=KEDA_HTTP_DEFAULT_TIMEOUT \
-            --set operator.extraEnvs[0].value="30000" \
-            --wait --timeout=5m
-          
-          echo "✅ KEDA configuration updated with 30s HTTP timeout"
-        fi
-        
-        # Verify KEDA CRDs are available
-        echo "🔍 Verifying KEDA CRDs..."
-        kubectl get crd | grep keda || {
-          echo "❌ KEDA CRDs not found, waiting for them to be ready..."
-          sleep 30
-          kubectl get crd | grep keda || {
-            echo "❌ KEDA CRDs still not available after waiting"
-            exit 1
-          }
-        }
-        
-        echo "✅ KEDA is ready"
-
-    - name: Install jq (for parsing JSON secrets)
-      run: sudo apt-get update && sudo apt-get install -y jq
-
-    - name: Create/Update GCP Credentials Secret
-      run: |
-        echo "Creating/Updating Kubernetes secret for GCP credentials..."
-        # Create secret with creds.json key from CREDS_JSON content
-        echo "$CREDS_JSON" | kubectl create secret generic ${{ env.HELM_RELEASE_NAME }}-gcp-creds --from-file=creds.json=/dev/stdin --dry-run=client -o yaml | kubectl apply -f - --overwrite
-      env:
-        CREDS_JSON: ${{ env.CREDS_JSON }}
-
-    - name: Create/Update Application Secrets
-      run: |
-        echo "Creating/Updating Kubernetes secret for application environment variables..."
-        # Build the --from-literal arguments dynamically from the JSON object stored in SECRETS_JSON
-        # This creates one key in the secret for each key in the JSON, matching the file structure expected by read_secret
-        LITERAL_ARGS=$(echo "$SECRETS_JSON" | jq -r 'to_entries | .[] | "--from-literal=\(.key)=\(.value)"' | tr '\n' ' ')
-        if [ -z "$LITERAL_ARGS" ]; then
-          echo "SECRETS_JSON is empty or not valid JSON. Skipping secret creation."
-          # Handle error or create empty secret if absolutely required by envFrom (though optional should be fine)
-          # kubectl create secret generic ${{ env.HELM_RELEASE_NAME }}-app-secrets --dry-run=client -o yaml | kubectl apply -f - --overwrite
-        else
-          kubectl create secret generic ${{ env.HELM_RELEASE_NAME }}-app-secrets $LITERAL_ARGS --dry-run=client -o yaml | kubectl apply -f - --overwrite
-        fi
-      env:
-        SECRETS_JSON: ${{ env.SECRETS_JSON }}
-
-    # Old code
-    # - name: Deploy to GKE using Helm
-    #   run: |
-    #     if [ "${{ github.ref }}" == "refs/heads/dv-main" ]; then
-    #       VALUES_FILE="values-prod.yaml"
-    #       echo "Using production values: $VALUES_FILE"
+    #       echo "✅ KEDA core installation completed with 30s HTTP timeout"
     #     else
-    #       VALUES_FILE="values-stage.yaml"
-    #       echo "Using staging values: $VALUES_FILE"
-    #     fi
-
-    #     helm upgrade --install ${{ env.HELM_RELEASE_NAME }} ./k8s/dv-pipecat \
-    #         --set image.repository=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME \
-    #         --set image.tag=$GITHUB_SHA \
-    #         --namespace default \
-    #         -f ./k8s/dv-pipecat/$VALUES_FILE
-    # ---------- DEPLOY ----------
-    # 1) Deploy stage
-    - name: Deploy stage service
-      if: github.ref == 'refs/heads/dv-stage'
-      run: |
-        STAGE_ADMIN_API_KEY=$(echo "$SECRETS_JSON" | jq -r '.ADMIN_API_KEY // empty')
-        if [ -z "$STAGE_ADMIN_API_KEY" ]; then
-          echo "❌ ADMIN_API_KEY not found in SECRETS_JSON"
-          exit 1
-        fi
-        STAGE_CALLING_BACKEND_URL=$(echo "$SECRETS_JSON" | jq -r '.CALLING_BACKEND_URL // empty')
-        if [ -z "$STAGE_CALLING_BACKEND_URL" ]; then
-          echo "❌ CALLING_BACKEND_URL not found in SECRETS_JSON"
-          exit 1
-        fi
-        helm upgrade --install $HELM_RELEASE_NAME ./k8s/dv-pipecat \
-          -f ./k8s/dv-pipecat/values-stage.yaml \
-          --set image.repository=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME \
-          --set image.tag=$GITHUB_SHA \
-          --set ADMIN_API_KEY="${STAGE_ADMIN_API_KEY}" \
-          --set CALLING_BACKEND_URL="${STAGE_CALLING_BACKEND_URL}" \
-          --namespace default
-
-    # 2) **ONLY** when branch is dv-main: deploy/update the CANARY release
-    - name: Deploy canary service
-      if: github.ref == 'refs/heads/dv-main'
-      run: |
-        PROD_ADMIN_API_KEY=$(echo "$SECRETS_JSON" | jq -r '.ADMIN_API_KEY // empty')
-        if [ -z "$PROD_ADMIN_API_KEY" ]; then
-          echo "❌ ADMIN_API_KEY not found in SECRETS_JSON"
-          exit 1
-        fi
-        PROD_CALLING_BACKEND_URL=$(echo "$SECRETS_JSON" | jq -r '.CALLING_BACKEND_URL // empty')
-        if [ -z "$PROD_CALLING_BACKEND_URL" ]; then
-          echo "❌ CALLING_BACKEND_URL not found in SECRETS_JSON"
-          exit 1
-        fi
-        echo "🚀 Deploying canary service..."
-        helm upgrade --install ${HELM_RELEASE_NAME}-canary ./k8s/dv-pipecat \
-          -f ./k8s/dv-pipecat/values-prod.yaml \
-          -f ./k8s/dv-pipecat/values-canary.yaml \
-          --set image.repository=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME \
-          --set image.tag=$GITHUB_SHA \
-          --set ADMIN_API_KEY="${PROD_ADMIN_API_KEY}" \
-          --set CALLING_BACKEND_URL="${PROD_CALLING_BACKEND_URL}" \
-          --namespace default
-
-    # - name: Deployment validation
-    #   run: |
-    #     echo "🔍 Validating deployment..."
-        
-    #     if [ "${{ github.ref }}" == "refs/heads/dv-stage" ]; then
-    #       DEPLOYMENT_NAME="$HELM_RELEASE_NAME"
-    #       ENVIRONMENT="staging"
-    #     else
-    #       DEPLOYMENT_NAME="${HELM_RELEASE_NAME}-canary"
-    #       ENVIRONMENT="production-canary"
+    #       echo "✅ KEDA core already installed"
+          
+    #       # Update existing KEDA installation to ensure HTTP timeout is set
+    #       echo "🔄 Updating KEDA configuration to ensure 30s HTTP timeout..."
+    #       helm upgrade keda kedacore/keda --namespace keda --reuse-values \
+    #         --set operator.extraEnvs[0].name=KEDA_HTTP_DEFAULT_TIMEOUT \
+    #         --set operator.extraEnvs[0].value="30000" \
+    #         --wait --timeout=5m
+          
+    #       echo "✅ KEDA configuration updated with 30s HTTP timeout"
     #     fi
         
-    #     echo "📊 Checking deployment: $DEPLOYMENT_NAME"
+    #     # Verify KEDA CRDs are available
+    #     echo "🔍 Verifying KEDA CRDs..."
+    #     kubectl get crd | grep keda || {
+    #       echo "❌ KEDA CRDs not found, waiting for them to be ready..."
+    #       sleep 30
+    #       kubectl get crd | grep keda || {
+    #         echo "❌ KEDA CRDs still not available after waiting"
+    #         exit 1
+    #       }
+    #     }
         
-    #     # Wait for deployment to be ready
-    #     kubectl rollout status deployment/$DEPLOYMENT_NAME --namespace=default --timeout=300s
-        
-    #     # Check pod status
-    #     READY_PODS=$(kubectl get deployment $DEPLOYMENT_NAME --namespace=default -o jsonpath='{.status.readyReplicas}')
-    #     DESIRED_PODS=$(kubectl get deployment $DEPLOYMENT_NAME --namespace=default -o jsonpath='{.spec.replicas}')
-        
-    #     echo "📈 Pod Status: $READY_PODS/$DESIRED_PODS ready"
-        
-    #     if [ "$READY_PODS" = "$DESIRED_PODS" ] && [ "$READY_PODS" -gt "0" ]; then
-    #       echo "✅ Deployment validation successful for $ENVIRONMENT"
-    #       echo "🎉 All $READY_PODS pods are ready and running"
-          
-    #       # Show running pods
-    #       echo "🔍 Running pods:"
-    #       kubectl get pods -l app.kubernetes.io/name=dv-pipecat --namespace=default
-          
+    #     echo "✅ KEDA is ready"
+
+    # - name: Install jq (for parsing JSON secrets)
+    #   run: sudo apt-get update && sudo apt-get install -y jq
+
+    # - name: Create/Update GCP Credentials Secret
+    #   run: |
+    #     echo "Creating/Updating Kubernetes secret for GCP credentials..."
+    #     # Create secret with creds.json key from CREDS_JSON content
+    #     echo "$CREDS_JSON" | kubectl create secret generic ${{ env.HELM_RELEASE_NAME }}-gcp-creds --from-file=creds.json=/dev/stdin --dry-run=client -o yaml | kubectl apply -f - --overwrite
+    #   env:
+    #     CREDS_JSON: ${{ env.CREDS_JSON }}
+
+    # - name: Create/Update Application Secrets
+    #   run: |
+    #     echo "Creating/Updating Kubernetes secret for application environment variables..."
+    #     # Build the --from-literal arguments dynamically from the JSON object stored in SECRETS_JSON
+    #     # This creates one key in the secret for each key in the JSON, matching the file structure expected by read_secret
+    #     LITERAL_ARGS=$(echo "$SECRETS_JSON" | jq -r 'to_entries | .[] | "--from-literal=\(.key)=\(.value)"' | tr '\n' ' ')
+    #     if [ -z "$LITERAL_ARGS" ]; then
+    #       echo "SECRETS_JSON is empty or not valid JSON. Skipping secret creation."
+    #       # Handle error or create empty secret if absolutely required by envFrom (though optional should be fine)
+    #       # kubectl create secret generic ${{ env.HELM_RELEASE_NAME }}-app-secrets --dry-run=client -o yaml | kubectl apply -f - --overwrite
     #     else
-    #       echo "❌ Deployment validation failed for $ENVIRONMENT"
-    #       echo "🚨 Expected $DESIRED_PODS pods, but only $READY_PODS are ready"
-          
-    #       # Show pod details for debugging
-    #       echo "🔍 Pod details:"
-    #       kubectl get pods -l app.kubernetes.io/name=dv-pipecat --namespace=default
-    #       kubectl describe deployment/$DEPLOYMENT_NAME --namespace=default
-          
+    #       kubectl create secret generic ${{ env.HELM_RELEASE_NAME }}-app-secrets $LITERAL_ARGS --dry-run=client -o yaml | kubectl apply -f - --overwrite
+    #     fi
+    #   env:
+    #     SECRETS_JSON: ${{ env.SECRETS_JSON }}
+
+    # # Old code
+    # # - name: Deploy to GKE using Helm
+    # #   run: |
+    # #     if [ "${{ github.ref }}" == "refs/heads/dv-main" ]; then
+    # #       VALUES_FILE="values-prod.yaml"
+    # #       echo "Using production values: $VALUES_FILE"
+    # #     else
+    # #       VALUES_FILE="values-stage.yaml"
+    # #       echo "Using staging values: $VALUES_FILE"
+    # #     fi
+
+    # #     helm upgrade --install ${{ env.HELM_RELEASE_NAME }} ./k8s/dv-pipecat \
+    # #         --set image.repository=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME \
+    # #         --set image.tag=$GITHUB_SHA \
+    # #         --namespace default \
+    # #         -f ./k8s/dv-pipecat/$VALUES_FILE
+    # # ---------- DEPLOY ----------
+    # # 1) Deploy stage
+    # - name: Deploy stage service
+    #   if: github.ref == 'refs/heads/dv-stage'
+    #   run: |
+    #     STAGE_ADMIN_API_KEY=$(echo "$SECRETS_JSON" | jq -r '.ADMIN_API_KEY // empty')
+    #     if [ -z "$STAGE_ADMIN_API_KEY" ]; then
+    #       echo "❌ ADMIN_API_KEY not found in SECRETS_JSON"
     #       exit 1
     #     fi
+    #     STAGE_CALLING_BACKEND_URL=$(echo "$SECRETS_JSON" | jq -r '.CALLING_BACKEND_URL // empty')
+    #     if [ -z "$STAGE_CALLING_BACKEND_URL" ]; then
+    #       echo "❌ CALLING_BACKEND_URL not found in SECRETS_JSON"
+    #       exit 1
+    #     fi
+    #     helm upgrade --install $HELM_RELEASE_NAME ./k8s/dv-pipecat \
+    #       -f ./k8s/dv-pipecat/values-stage.yaml \
+    #       --set image.repository=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME \
+    #       --set image.tag=$GITHUB_SHA \
+    #       --set ADMIN_API_KEY="${STAGE_ADMIN_API_KEY}" \
+    #       --set CALLING_BACKEND_URL="${STAGE_CALLING_BACKEND_URL}" \
+    #       --namespace default
 
-    # - name: Package version verification
+    # # 2) **ONLY** when branch is dv-main: deploy/update the CANARY release
+    # - name: Deploy canary service
+    #   if: github.ref == 'refs/heads/dv-main'
     #   run: |
-    #     echo "🔍 Verifying deployment readiness..."
-        
-    #     if [ "${{ github.ref }}" == "refs/heads/dv-stage" ]; then
-    #       DEPLOYMENT_NAME="$HELM_RELEASE_NAME"
-    #     else
-    #       DEPLOYMENT_NAME="${HELM_RELEASE_NAME}-canary"
+    #     PROD_ADMIN_API_KEY=$(echo "$SECRETS_JSON" | jq -r '.ADMIN_API_KEY // empty')
+    #     if [ -z "$PROD_ADMIN_API_KEY" ]; then
+    #       echo "❌ ADMIN_API_KEY not found in SECRETS_JSON"
+    #       exit 1
     #     fi
-        
-    #     # Get a pod name from the deployment
-    #     POD_NAME=$(kubectl get pods -l app.kubernetes.io/name=dv-pipecat,app.kubernetes.io/instance=$DEPLOYMENT_NAME --namespace=default -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")
-        
-    #     if [ -n "$POD_NAME" ]; then
-    #       echo "📦 Found running pod: $POD_NAME"
-    #       echo "📊 Expected pipecat version: $PIPECAT_VERSION"
-    #       echo "✅ Deployment verification completed"
-    #     else
-    #       echo "⚠️  Could not find running pod for verification"
+    #     PROD_CALLING_BACKEND_URL=$(echo "$SECRETS_JSON" | jq -r '.CALLING_BACKEND_URL // empty')
+    #     if [ -z "$PROD_CALLING_BACKEND_URL" ]; then
+    #       echo "❌ CALLING_BACKEND_URL not found in SECRETS_JSON"
+    #       exit 1
     #     fi
-
-    # - name: Deployment success notification
-    #   run: |
-    #     if [ "${{ github.ref }}" == "refs/heads/dv-stage" ]; then
-    #       ENVIRONMENT="🔧 Staging"
-    #       NEXT_STEP="Ready for production deployment to dv-main"
-    #     else
-    #       ENVIRONMENT="🚀 Production Canary"
-    #       NEXT_STEP="Ready for promotion to stable production"
-    #     fi
-        
-    #     echo "🎉 DEPLOYMENT SUCCESS!"
-    #     echo "   Environment: $ENVIRONMENT" 
-    #     echo "   Pipecat Version: $PIPECAT_VERSION"
-    #     echo "   Image: $REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$GITHUB_SHA"
-    #     echo "   Next Step: $NEXT_STEP"
-
-    # - name: Deployment failure notification
-    #   if: failure()
-    #   run: |
-    #     echo "❌ DEPLOYMENT FAILED!"
-    #     echo "🚨 The deployment encountered an error. Check the logs above for details."
-        
-    #     # Show recent events for debugging
-    #     echo "🔍 Recent Kubernetes events:"
-    #     kubectl get events --namespace=default --sort-by='.metadata.creationTimestamp' --field-selector type!=Normal | tail -10
-        
-    #     # Show deployment status
-    #     if [ "${{ github.ref }}" == "refs/heads/dv-stage" ]; then
-    #       kubectl describe deployment/$HELM_RELEASE_NAME --namespace=default || true
-    #     else
-    #       kubectl describe deployment/${HELM_RELEASE_NAME}-canary --namespace=default || true
-    #     fi
+    #     echo "🚀 Deploying canary service..."
+    #     helm upgrade --install ${HELM_RELEASE_NAME}-canary ./k8s/dv-pipecat \
+    #       -f ./k8s/dv-pipecat/values-prod.yaml \
+    #       -f ./k8s/dv-pipecat/values-canary.yaml \
+    #       --set image.repository=$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME \
+    #       --set image.tag=$GITHUB_SHA \
+    #       --set ADMIN_API_KEY="${PROD_ADMIN_API_KEY}" \
+    #       --set CALLING_BACKEND_URL="${PROD_CALLING_BACKEND_URL}" \
+    #       --namespace default

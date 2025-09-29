@@ -4,13 +4,6 @@
 # SPDX-License-Identifier: BSD 2-Clause License
 #
 
-"""DTMF aggregation processor for converting keypad input to transcription.
-
-This module provides a frame processor that aggregates DTMF (Dual-Tone Multi-Frequency)
-keypad inputs into meaningful sequences and converts them to transcription frames
-for downstream processing by LLM context aggregators.
-"""
-
 import asyncio
 from typing import Optional
 
@@ -24,7 +17,7 @@ from pipecat.frames.frames import (
     StartFrame,
     TranscriptionFrame,
 )
-from pipecat.processors.frame_processor import FrameDirection, FrameProcessor, FrameProcessorSetup
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.utils.time import time_now_iso8601
 
 
@@ -33,12 +26,16 @@ class DTMFAggregator(FrameProcessor):
 
     The aggregator accumulates digits from InputDTMFFrame instances and flushes
     when:
-
     - Timeout occurs (configurable idle period)
     - Termination digit is received (default: '#')
     - EndFrame or CancelFrame is received
 
     Emits TranscriptionFrame for compatibility with existing LLM context aggregators.
+
+    Args:
+        timeout: Idle timeout in seconds before flushing
+        termination_digit: Digit that triggers immediate flush
+        prefix: Prefix added to DTMF sequence in transcription
     """
 
     def __init__(
@@ -48,14 +45,6 @@ class DTMFAggregator(FrameProcessor):
         prefix: str = "DTMF: ",
         **kwargs,
     ):
-        """Initialize the DTMF aggregator.
-
-        Args:
-            timeout: Idle timeout in seconds before flushing
-            termination_digit: Digit that triggers immediate flush
-            prefix: Prefix added to DTMF sequence in transcription
-            **kwargs: Additional arguments passed to FrameProcessor
-        """
         super().__init__(**kwargs)
         self._aggregation = ""
         self._idle_timeout = timeout
@@ -65,18 +54,7 @@ class DTMFAggregator(FrameProcessor):
         self._digit_event = asyncio.Event()
         self._aggregation_task: Optional[asyncio.Task] = None
 
-    async def cleanup(self) -> None:
-        """Clean up resources."""
-        await super().cleanup()
-        await self._stop_aggregation_task()
-
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
-        """Process incoming frames and handle DTMF aggregation.
-
-        Args:
-            frame: The frame to process.
-            direction: The direction of frame flow in the pipeline.
-        """
         await super().process_frame(frame, direction)
 
         if isinstance(frame, StartFrame):
@@ -105,7 +83,7 @@ class DTMFAggregator(FrameProcessor):
 
         # For first digit, schedule interruption.
         if is_first_digit:
-            await self.push_frame(BotInterruptionFrame(), FrameDirection.UPSTREAM)
+            asyncio.create_task(self._send_interruption_task())
 
         # Check for immediate flush conditions
         if frame.button == self._termination_digit:
@@ -113,6 +91,15 @@ class DTMFAggregator(FrameProcessor):
         else:
             # Signal digit received for timeout handling
             self._digit_event.set()
+
+    async def _send_interruption_task(self):
+        """Send interruption frame safely in a separate task."""
+        try:
+            # Send the interruption frame
+            await self.push_frame(BotInterruptionFrame(), FrameDirection.UPSTREAM)
+        except Exception as e:
+            # Log error but don't propagate
+            print(f"Error sending interruption: {e}")
 
     def _create_aggregation_task(self) -> None:
         """Creates the aggregation task if it hasn't been created yet."""
@@ -132,6 +119,7 @@ class DTMFAggregator(FrameProcessor):
                 await asyncio.wait_for(self._digit_event.wait(), timeout=self._idle_timeout)
                 self._digit_event.clear()
             except asyncio.TimeoutError:
+                self.reset_watchdog()
                 if self._aggregation:
                     await self._flush_aggregation()
 
@@ -149,3 +137,8 @@ class DTMFAggregator(FrameProcessor):
         await self.push_frame(transcription_frame)
 
         self._aggregation = ""
+
+    async def cleanup(self) -> None:
+        """Clean up resources."""
+        await super().cleanup()
+        await self._stop_aggregation_task()

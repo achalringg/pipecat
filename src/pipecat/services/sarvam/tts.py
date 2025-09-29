@@ -605,8 +605,15 @@ class SarvamTTSService(InterruptibleTTSService):
             logger.warning("Service is disconnecting, ignoring text send")
             return
 
+        # Validate text input
+        if not text or not isinstance(text, str) or not text.strip():
+            logger.warning(f"Invalid text input for Sarvam TTS: {repr(text)}")
+            return
+
         if self._websocket and self._websocket.state == State.OPEN:
-            msg = {"type": "text", "data": {"text": text}}
+            msg = {"type": "text", "data": {"text": text.strip()}}
+            logger.info(f"Sarvam TTS: Sending text message: {repr(text.strip())}")
+            logger.debug(f"Sarvam TTS: Full message payload: {msg}")
             await self._websocket.send(json.dumps(msg))
         else:
             logger.warning("WebSocket not ready, cannot send text")
@@ -624,6 +631,11 @@ class SarvamTTSService(InterruptibleTTSService):
             Frame objects including TTSStartedFrame, TTSAudioRawFrame(s), or TTSStoppedFrame.
         """
         logger.debug(f"Generating TTS: [{text}]")
+
+        # Validate text input
+        if not text or not isinstance(text, str) or not text.strip():
+            logger.warning(f"Invalid text input for Sarvam TTS run_tts: {repr(text)}")
+            return
 
         try:
             if not self._websocket or self._websocket.state is State.CLOSED:
