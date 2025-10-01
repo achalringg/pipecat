@@ -199,6 +199,16 @@ def language_to_elevenlabs_language(language: Language) -> Optional[str]:
         # Lithuanian
         Language.LT: "lit",
         Language.LT_LT: "lit",
+        Language.TA: "tam",  # Tamil
+        Language.TA_IN: "tam",  # Tamil
+        Language.TE: "tel",  # Telugu
+        Language.TE_IN: "tel",  # Telugu
+        Language.KN: "kan",  # Kannada
+        Language.KN_IN: "kan",  # Kannada
+        Language.ML: "mal",  # Malayalam
+        Language.ML_IN: "mal",  # Malayalam
+        Language.MR: "mar",  # Marathi
+        Language.MR_IN: "mar",  # Marathi
     }
     return language_map.get(language)
 
