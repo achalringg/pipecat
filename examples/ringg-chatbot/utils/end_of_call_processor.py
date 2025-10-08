@@ -252,6 +252,7 @@ class EndOfCallNoticeProcessor(FrameProcessor):
 
             # Interrupt ongoing bot speech and mute user STT
             try:
+                # TODO: This can cause an issue if Vociemail detector is false, user jus stopped speaking and stt triggers any Transcript frame just after this. So we might need to send interuption frame upstream too.
                 await self.push_frame(STTMuteFrame(mute=True), FrameDirection.UPSTREAM)
                 await self.push_frame(StartInterruptionFrame(), FrameDirection.DOWNSTREAM)
             except Exception as e:
