@@ -1306,6 +1306,20 @@ class SpeechControlParamsFrame(SystemFrame):
     turn_params: Optional[SmartTurnParams] = None
 
 
+@dataclass
+class StartDTMFCaptureFrame(SystemFrame):
+    """System frame indicating the bot is actively collecting DTMF input."""
+
+    pass
+
+
+@dataclass
+class EndDTMFCaptureFrame(SystemFrame):
+    """System frame indicating DTMF collection has finished."""
+
+    pass
+
+
 #
 # Control frames
 #
@@ -1476,7 +1490,7 @@ class STTUpdateSettingsFrame(ServiceUpdateSettingsFrame):
 @dataclass
 class DTMFUpdateSettingsFrame(ServiceUpdateSettingsFrame):
     """Frame for updating DTMF aggregator settings.
-    
+
     Updates DTMF configuration dynamically during conversation flow.
     Settings can include: timeout, digits, end, reset parameters.
     """
