@@ -22,6 +22,8 @@ from pipecat.frames.frames import (
     FunctionCallInProgressFrame,
     FunctionCallResultFrame,
     InputDTMFFrame,
+    LLMFullResponseStartFrame,
+    LLMFullResponseEndFrame,
     StartDTMFCaptureFrame,
     StartFrame,
     StartUserIdleProcessorFrame,
@@ -88,6 +90,7 @@ class UserIdleProcessor(FrameProcessor):
         self._conversation_started = False
         self._idle_task = None
         self._idle_event = asyncio.Event()
+        self._llm_in_progress = False
 
     def _wrap_callback(
         self,
@@ -204,6 +207,18 @@ class UserIdleProcessor(FrameProcessor):
             elif isinstance(frame, StopUserIdleProcessorFrame):
                 self.logger.debug("Stopping Idle Processor")
                 await self._stop()
+            elif isinstance(frame, LLMFullResponseStartFrame):
+                self.logger.debug(
+                    "LLM FullResponseStartFrame received, making llm_in_progress to True"
+                )
+                self._idle_event.set()
+                self._llm_in_progress = True
+            elif isinstance(frame, LLMFullResponseEndFrame):
+                self.logger.debug(
+                    "LLM FullResponseEndFrame received, making llm_in_progress to False"
+                )
+                self._idle_event.set()
+                self._llm_in_progress = False
 
     async def cleanup(self) -> None:
         """Cleans up resources when processor is shutting down."""
@@ -222,7 +237,7 @@ class UserIdleProcessor(FrameProcessor):
             try:
                 await asyncio.wait_for(self._idle_event.wait(), timeout=self._timeout)
             except asyncio.TimeoutError:
-                if not self._interrupted:
+                if not self._interrupted and not self._llm_in_progress:
                     self._retry_count += 1
                     should_continue = await self._callback(self, self._retry_count)
                     if not should_continue:

@@ -318,6 +318,7 @@ class VistaarLLMService(LLMService):
 
             # Start response
             await self.push_frame(LLMFullResponseStartFrame())
+            await self.push_frame(LLMFullResponseStartFrame(), FrameDirection.UPSTREAM)
             await self.start_processing_metrics()
             await self.start_ttfb_metrics()
 
@@ -370,6 +371,7 @@ class VistaarLLMService(LLMService):
             )
             await self.stop_processing_metrics()
             await self.push_frame(LLMFullResponseEndFrame())
+            await self.push_frame(LLMFullResponseEndFrame(), FrameDirection.UPSTREAM)
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         """Process frames for LLM completion requests.
