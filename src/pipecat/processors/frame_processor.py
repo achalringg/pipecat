@@ -12,6 +12,7 @@ management, and frame flow control mechanisms.
 """
 
 import asyncio
+import traceback
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Awaitable, Callable, Coroutine, List, Optional, Sequence, Tuple
@@ -225,6 +226,7 @@ class FrameProcessor(BaseObject):
         self.__should_block_frames = False
         self.__process_event: Optional[asyncio.Event] = None
         self.__process_frame_task: Optional[asyncio.Task] = None
+        self.logger = logger  # Will later be replaced with a bound logger
 
         # To interrupt a pipeline, we push an `InterruptionTaskFrame` upstream.
         # Then we wait for the corresponding `InterruptionFrame` to travel from
@@ -527,7 +529,7 @@ class FrameProcessor(BaseObject):
         """
         self._next = processor
         processor._prev = self
-        logger.debug(f"Linking {self} -> {self._next}")
+        self.logger.debug(f"Linking {self} -> {self._next}")
 
     def get_clock(self) -> BaseClock:
         """Get the clock used by this processor.
@@ -582,7 +584,7 @@ class FrameProcessor(BaseObject):
 
     async def pause_processing_frames(self):
         """Pause processing of queued frames."""
-        logger.trace(f"{self}: pausing frame processing")
+        self.logger.trace(f"{self}: pausing frame processing")
         self.__should_block_frames = True
         if self.__process_event:
             self.__process_event.clear()
@@ -596,13 +598,13 @@ class FrameProcessor(BaseObject):
 
     async def resume_processing_frames(self):
         """Resume processing of queued frames."""
-        logger.trace(f"{self}: resuming frame processing")
+        self.logger.trace(f"{self}: resuming frame processing")
         if self.__process_event:
             self.__process_event.set()
 
     async def resume_processing_system_frames(self):
         """Resume processing of queued system frames."""
-        logger.trace(f"{self}: resuming system frame processing")
+        self.logger.trace(f"{self}: resuming system frame processing")
         if self.__input_event:
             self.__input_event.set()
 
@@ -700,8 +702,11 @@ class FrameProcessor(BaseObject):
         self._enable_metrics = frame.enable_metrics
         self._enable_usage_metrics = frame.enable_usage_metrics
         self._interruption_strategies = frame.interruption_strategies
+        # Extract call_id from StartFrame metadata and set it
+        if frame.metadata and "call_id" in frame.metadata:
+            self.logger = logger.bind(call_id=frame.metadata["call_id"])
+            self._metrics.set_logger(self.logger)
         self._report_only_initial_ttfb = frame.report_only_initial_ttfb
-
         self.__create_process_task()
 
     async def __cancel(self, frame: CancelFrame):
@@ -751,7 +756,9 @@ class FrameProcessor(BaseObject):
                 await self.__cancel_process_task()
                 self.__create_process_task()
         except Exception as e:
-            logger.exception(f"Uncaught exception in {self} when handling _start_interruption: {e}")
+            self.logger.exception(
+                f"Uncaught exception in {self} when handling _start_interruption: {e}"
+            )
             await self.push_error(ErrorFrame(str(e)))
 
     async def __internal_push_frame(self, frame: Frame, direction: FrameDirection):
@@ -764,7 +771,7 @@ class FrameProcessor(BaseObject):
         try:
             timestamp = self._clock.get_time() if self._clock else 0
             if direction == FrameDirection.DOWNSTREAM and self._next:
-                logger.trace(f"Pushing {frame} from {self} to {self._next}")
+                self.logger.trace(f"Pushing {frame} from {self} to {self._next}")
 
                 if self._observer:
                     data = FramePushed(
@@ -777,7 +784,7 @@ class FrameProcessor(BaseObject):
                     await self._observer.on_push_frame(data)
                 await self._next.queue_frame(frame, direction)
             elif direction == FrameDirection.UPSTREAM and self._prev:
-                logger.trace(f"Pushing {frame} upstream from {self} to {self._prev}")
+                self.logger.trace(f"Pushing {frame} upstream from {self} to {self._prev}")
                 if self._observer:
                     data = FramePushed(
                         source=self,
@@ -789,7 +796,10 @@ class FrameProcessor(BaseObject):
                     await self._observer.on_push_frame(data)
                 await self._prev.queue_frame(frame, direction)
         except Exception as e:
-            logger.exception(f"Uncaught exception in {self}: {e}")
+            self.logger.exception(f"Uncaught exception in {self}: {e}")
+            # TODO: Remove this and the import traceback
+            print(f"Issue with {frame.name} -> {direction}: {frame}")
+            traceback.print_exc()
             await self.push_error(ErrorFrame(str(e)))
 
     def _check_started(self, frame: Frame):

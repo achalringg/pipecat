@@ -23,6 +23,7 @@ from pipecat.frames.frames import (
     InterruptionFrame,
     LLMFullResponseEndFrame,
     StartFrame,
+    StartInterruptionFrame,
     TTSAudioRawFrame,
     TTSStartedFrame,
     TTSStoppedFrame,
@@ -605,8 +606,15 @@ class SarvamTTSService(InterruptibleTTSService):
             logger.warning("Service is disconnecting, ignoring text send")
             return
 
+        # Validate text input
+        if not text or not isinstance(text, str) or not text.strip():
+            logger.warning(f"Invalid text input for Sarvam TTS: {repr(text)}")
+            return
+
         if self._websocket and self._websocket.state == State.OPEN:
-            msg = {"type": "text", "data": {"text": text}}
+            msg = {"type": "text", "data": {"text": text.strip()}}
+            logger.info(f"Sarvam TTS: Sending text message: {repr(text.strip())}")
+            logger.debug(f"Sarvam TTS: Full message payload: {msg}")
             await self._websocket.send(json.dumps(msg))
         else:
             logger.warning("WebSocket not ready, cannot send text")

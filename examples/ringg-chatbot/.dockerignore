@@ -1,0 +1,55 @@
+# Git files
+.git/
+.gitignore
+.github/
+
+# Development files
+.vscode/
+.idea/
+*.pyc
+__pycache__/
+.pytest_cache/
+.coverage
+.env
+.env.*
+
+# Documentation
+*.md
+docs/
+tests/
+screenshots/
+
+# Temporary files
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
+
+# Build artifacts
+dist/
+build/
+*.egg-info/
+
+# Audio files that might be large
+*.wav
+*.mp3
+*.mp4
+*.avi
+
+# Cache directories
+node_modules/
+.npm/
+.cache/
+
+# IDE files
+*.swp
+*.swo
+*~
+
+# OS generated files
+.directory
+*.db
+*.sqlite
+
+# Large development assets
+cached_audio_exports/

@@ -27,12 +27,15 @@ from pipecat.frames.frames import (
     InterimTranscriptionFrame,
     InterruptionFrame,
     StartFrame,
+    StartInterruptionFrame,
+    StartDTMFCaptureFrame,
     STTMuteFrame,
     TranscriptionFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
     VADUserStartedSpeakingFrame,
     VADUserStoppedSpeakingFrame,
+    EndDTMFCaptureFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
@@ -58,6 +61,7 @@ class STTMuteStrategy(Enum):
     FUNCTION_CALL = "function_call"
     ALWAYS = "always"
     CUSTOM = "custom"
+    DTMF_CAPTURE = "dtmf_capture"
 
 
 @dataclass
@@ -119,6 +123,8 @@ class STTMuteFilter(FrameProcessor):
         self._bot_is_speaking = False
         self._function_call_in_progress = False
         self._is_muted = False  # Initialize as unmuted, will set state on StartFrame if needed
+        self._voicemail_detection_enabled = False  # Default to False
+        self._dtmf_capture_active = False
 
     @property
     def is_muted(self) -> bool:
@@ -132,7 +138,7 @@ class STTMuteFilter(FrameProcessor):
     async def _handle_mute_state(self, should_mute: bool):
         """Handle STT muting and interruption control state changes."""
         if should_mute != self.is_muted:
-            logger.debug(f"STTMuteFilter {'muting' if should_mute else 'unmuting'}")
+            self.logger.debug(f"STTMuteFilter {'muting' if should_mute else 'unmuting'}")
             self._is_muted = should_mute
             await self.push_frame(STTMuteFrame(mute=should_mute), FrameDirection.UPSTREAM)
             await self.push_frame(STTMuteFrame(mute=should_mute), FrameDirection.DOWNSTREAM)
@@ -164,6 +170,10 @@ class STTMuteFilter(FrameProcessor):
                         if should_mute:
                             return True
 
+                case STTMuteStrategy.DTMF_CAPTURE:
+                    if self._dtmf_capture_active:
+                        return True
+
         return False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
@@ -184,6 +194,10 @@ class STTMuteFilter(FrameProcessor):
 
         # Process frames to determine mute state
         if isinstance(frame, StartFrame):
+            # Set voicemail_detection_enabled from StartFrame.metadata if present
+            self._voicemail_detection_enabled = bool(
+                getattr(frame, "metadata", {}).get("voicemail_detect", False)
+            )
             should_mute = await self._should_mute()
         elif isinstance(frame, FunctionCallInProgressFrame):
             self._function_call_in_progress = True
@@ -199,26 +213,38 @@ class STTMuteFilter(FrameProcessor):
             if not self._first_speech_handled:
                 self._first_speech_handled = True
             should_mute = await self._should_mute()
+            self.logger.debug(f"BotStoppedSpeaking: should mute={should_mute}")
+        elif isinstance(frame, StartDTMFCaptureFrame):
+            self._dtmf_capture_active = True
+            should_mute = await self._should_mute()
+        elif isinstance(frame, EndDTMFCaptureFrame):
+            self._dtmf_capture_active = False
+            should_mute = await self._should_mute()
+        elif isinstance(frame, STTMuteFrame):
+            # TODO: Duplication of frame is actually happening. We get this frame from the downstream and then we again push it downstream. Also we're psuhing is upstream  and again push it upstream in _handle_mute_state.
+            should_mute = frame.mute
 
         # Then push the original frame
-        if isinstance(
-            frame,
-            (
-                InterruptionFrame,
-                VADUserStartedSpeakingFrame,
-                VADUserStoppedSpeakingFrame,
-                UserStartedSpeakingFrame,
-                UserStoppedSpeakingFrame,
-                InputAudioRawFrame,
-                InterimTranscriptionFrame,
-                TranscriptionFrame,
-            ),
-        ):
+        # Conditionally include InputAudioRawFrame in suppression tuple based on voicemail_detection_enabled
+        suppression_types = (
+            InterruptionFrame,
+            StartInterruptionFrame,
+            VADUserStartedSpeakingFrame,
+            VADUserStoppedSpeakingFrame,
+            UserStartedSpeakingFrame,
+            UserStoppedSpeakingFrame,
+            InterimTranscriptionFrame,
+            TranscriptionFrame,
+        )
+        if not self._voicemail_detection_enabled:
+            suppression_types = suppression_types + (InputAudioRawFrame,)
+
+        if isinstance(frame, suppression_types):
             # Only pass VAD-related frames when not muted
             if not self.is_muted:
                 await self.push_frame(frame, direction)
             else:
-                logger.trace(f"{frame.__class__.__name__} suppressed - STT currently muted")
+                self.logger.trace(f"{frame.__class__.__name__} suppressed - STT currently muted")
         else:
             # Pass all other frames through
             await self.push_frame(frame, direction)

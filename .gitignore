@@ -6,8 +6,8 @@ venv
 .venv
 /.idea
 #*#
-
-# Distribution / Packaging
+# data/
+# Distribution / packaging
 .Python
 build/
 develop-eggs/
@@ -31,6 +31,10 @@ MANIFEST
 fly.toml
 
 # Examples
+examples/ringg-chatbot/creds.json
+pipecat/examples/ringg-chatbot/creds.json
+examples/telnyx-chatbot/templates/streams.xml
+examples/twilio-chatbot/templates/streams.xml
 examples/**/node_modules/
 examples/**/.expo/
 examples/**/dist/
@@ -42,13 +46,20 @@ examples/**/*.key
 examples/**/*.mobileprovision
 examples/**/*.orig.*
 examples/**/web-build/
-
+examples/**/.env.*
 # macOS
 .DS_Store
 
 # Documentation
 docs/api/_build/
 docs/api/api
+memory-bank/
+
+# Logs
+logs/*
+
+# Repomix
+repomix*
 
 # uv
 .python-version

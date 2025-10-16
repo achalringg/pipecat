@@ -1341,6 +1341,20 @@ class SpeechControlParamsFrame(SystemFrame):
     turn_params: Optional[SmartTurnParams] = None
 
 
+@dataclass
+class StartDTMFCaptureFrame(SystemFrame):
+    """System frame indicating the bot is actively collecting DTMF input."""
+
+    pass
+
+
+@dataclass
+class EndDTMFCaptureFrame(SystemFrame):
+    """System frame indicating DTMF collection has finished."""
+
+    pass
+
+
 #
 # Task frames
 #
@@ -1606,7 +1620,18 @@ class STTUpdateSettingsFrame(ServiceUpdateSettingsFrame):
 
 
 @dataclass
-class VADParamsUpdateFrame(ControlFrame):
+class DTMFUpdateSettingsFrame(ServiceUpdateSettingsFrame):
+    """Frame for updating DTMF aggregator settings.
+
+    Updates DTMF configuration dynamically during conversation flow.
+    Settings can include: timeout, digits, end, reset parameters.
+    """
+
+    pass
+
+
+@dataclass
+class VADParamsUpdateFrame(SystemFrame):
     """Frame for updating VAD parameters.
 
     A control frame containing a request to update VAD params. Intended
@@ -1681,7 +1706,48 @@ class MixerEnableFrame(MixerControlFrame):
 class ServiceSwitcherFrame(ControlFrame):
     """A base class for frames that affect ServiceSwitcher behavior."""
 
+
+@dataclass
+class StartUserIdleProcessorFrame(SystemFrame):
+    """Frame to start the UserIdleProcessor monitoring."""
+
+
+@dataclass
+class StopUserIdleProcessorFrame(SystemFrame):
+    """Frame to stop the UserIdleProcessor monitoring."""
+
     pass
+
+
+@dataclass
+class ResetUserIdleProcessorFrame(SystemFrame):
+    """Frame signalling the UserIdleProcessor to treat the user as active again.
+
+    Parameters:
+        text: Optional transcription text that triggered the reset.
+        is_final: Whether the transcription was marked final by STT.
+    """
+
+    text: str = ""
+    is_final: bool = False
+
+
+@dataclass
+class WaitForDTMFFrame(ControlFrame):
+    """Frame to stop the UserIdleProcessor monitoring."""
+
+    pass
+
+
+@dataclass
+class CallTransferFrame(ControlFrame):
+    """Frame to request call transfer to another number/destination.
+
+    Parameters:
+        target: The phone number or destination to transfer the call to.
+    """
+
+    target: str
 
 
 @dataclass

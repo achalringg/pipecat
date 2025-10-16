@@ -12,6 +12,7 @@ LLM processing, and text-to-speech components in conversational AI pipelines.
 """
 
 import asyncio
+import time
 from abc import abstractmethod
 from dataclasses import dataclass
 from typing import Dict, List, Literal, Optional, Set
@@ -440,6 +441,10 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
 
         self._aggregation_event = asyncio.Event()
         self._aggregation_task = None
+        self._last_llm_response_start_time = 0
+        self._latest_final_transcript = ""
+        self._last_user_speaking_time = 0
+        self._last_aggregation_push_time = 0
 
     async def reset(self):
         """Reset the aggregation state and interruption strategies."""
@@ -464,6 +469,8 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
             frame: The frame to process.
             direction: The direction of frame flow in the pipeline.
         """
+        if isinstance(frame, StartInterruptionFrame):
+            self.logger.debug("Received StartInterruptionFrame")
         await super().process_frame(frame, direction)
 
         if isinstance(frame, StartFrame):
@@ -508,6 +515,10 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
             self.set_tools(frame.tools)
         elif isinstance(frame, LLMSetToolChoiceFrame):
             self.set_tool_choice(frame.tool_choice)
+        elif isinstance(frame, LLMFullResponseStartFrame):
+            self._last_llm_response_start_time = time.time()
+            self.logger.debug(f"Received LLMFullResponseStartFrame")
+            self._latest_final_transcript = ""
         elif isinstance(frame, SpeechControlParamsFrame):
             self._vad_params = frame.vad_params
             self._turn_params = frame.turn_params
@@ -521,25 +532,35 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         await self.reset()
         await self.handle_aggregation(aggregation)
         frame = OpenAILLMContextFrame(self._context)
+        self.logger.debug("Pushing aggregation frame:")
         await self.push_frame(frame)
+        self.logger.debug("Pushed aggregation frame:")
+        self._last_aggregation_push_time = time.time()
 
-    async def push_aggregation(self):
+    async def push_aggregation(self, trigger_interruption: bool = False):
         """Push the current aggregation based on interruption strategies and conditions."""
         if len(self._aggregation) > 0:
             if self.interruption_strategies and self._bot_speaking:
                 should_interrupt = await self._should_interrupt_based_on_strategies()
 
                 if should_interrupt:
-                    logger.debug(
+                    self.logger.debug(
                         "Interruption conditions met - pushing interruption and aggregation"
                     )
                     await self.push_interruption_task_frame_and_wait()
                     await self._process_aggregation()
                 else:
-                    logger.debug("Interruption conditions not met - not pushing aggregation")
+                    self.logger.debug("Interruption conditions not met - not pushing aggregation")
                     # Don't process aggregation, just reset it
                     await self.reset()
             else:
+                if trigger_interruption:
+                    self.logger.debug(
+                        "Triggering interruption - pushing BotInterruptionFrame and aggregation"
+                    )
+                    # await self.push_frame(BotInterruptionFrame(), FrameDirection.UPSTREAM)
+                    await self.push_frame(StartInterruptionFrame(), FrameDirection.DOWNSTREAM)
+                    self.logger.debug("Pushed BotInterruptionFrame")
                 # No interruption config - normal behavior (always push aggregation)
                 await self._process_aggregation()
         # Handles the case where both the user and the bot are not speaking,
@@ -549,7 +570,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         # is received, this safeguard ensures
         # the bot doesn't hang indefinitely while waiting to speak again.
         elif not self._seen_interim_results and self._was_bot_speaking and not self._bot_speaking:
-            logger.warning("User stopped speaking but no new aggregation received.")
+            self.logger.warning("User stopped speaking but no new aggregation received.")
             # Resetting it so we don't trigger this twice
             self._was_bot_speaking = False
             # TODO: we are not enabling this for now, due to some STT services which can take as long as 2 seconds two return a transcription
@@ -597,6 +618,11 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
             await s.append_audio(frame.audio, frame.sample_rate)
 
     async def _handle_user_started_speaking(self, frame: UserStartedSpeakingFrame):
+        if len(self._aggregation) > 0:
+            self.logger.debug(f"Dropping {self._aggregation}")
+            self._aggregation = ""
+        self._latest_final_transcript = ""
+        self._last_user_speaking_time = time.time()
         self._user_speaking = True
         self._waiting_for_aggregation = True
         self._was_bot_speaking = self._bot_speaking
@@ -604,10 +630,11 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         # If we get a non-emulated UserStartedSpeakingFrame but we are in the
         # middle of emulating VAD, let's stop emulating VAD (i.e. don't send the
         # EmulateUserStoppedSpeakingFrame).
-        if not frame.emulated and self._emulating_vad:
-            self._emulating_vad = False
+        # if not frame.emulated and self._emulating_vad:
+        #     self._emulating_vad = False
 
     async def _handle_user_stopped_speaking(self, _: UserStoppedSpeakingFrame):
+        self._last_user_speaking_time = time.time()
         self._user_speaking = False
         # We just stopped speaking. Let's see if there's some aggregation to
         # push. If the last thing we saw is an interim transcription, let's wait
@@ -615,12 +642,14 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         if len(self._aggregation) > 0:
             if not self._seen_interim_results:
                 await self.push_aggregation()
+            else:
+                self.logger.debug("Interim Transcript in progress")
         # Handles the case where both the user and the bot are not speaking,
         # and the bot was previously speaking before the user interruption.
-        # So in this case we are resetting the aggregation timer
-        elif not self._seen_interim_results and self._was_bot_speaking and not self._bot_speaking:
-            # Reset aggregation timer.
-            self._aggregation_event.set()
+        # So in this case we are resetting the aggregation timer. We have commented this.
+        # elif not self._seen_interim_results and self._was_bot_speaking and not self._bot_speaking:
+        # Reset aggregation timer.
+        # self._aggregation_event.set()
 
     async def _handle_bot_started_speaking(self, _: BotStartedSpeakingFrame):
         self._bot_speaking = True
@@ -638,15 +667,58 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         self._aggregation += f" {text}" if self._aggregation else text
         # We just got a final result, so let's reset interim results.
         self._seen_interim_results = False
-        # Reset aggregation timer.
-        self._aggregation_event.set()
 
+        # New aggregation push logic
+        if not self._user_speaking:
+            time_since_stopped = time.time() - self._last_user_speaking_time
+            should_push = False
+            should_interrupt = False
+
+            # Condition 1: Not user speaking and time since stopped < 1 second
+            if time_since_stopped < 1.0 and self._latest_final_transcript != text:
+                self.logger.debug(
+                    f"Pushing aggregation: User stopped speaking {time_since_stopped:.2f}s ago (< 1s)."
+                )
+                # That means that the aggregation push happened less than 1 second ago, so let's interrupt
+                if time.time() - self._last_aggregation_push_time < 1.0:
+                    should_interrupt = True
+                should_push = True
+            # Condition 2: Not user speaking, not bot speaking, and time since stopped < 3 seconds
+            elif (
+                not self._bot_speaking
+                and time_since_stopped < 3.0
+                and time.time() - self._last_llm_response_start_time > 3.0
+                and self._latest_final_transcript != text
+            ):
+                self.logger.debug(
+                    f"Pushing aggregation: User stopped speaking {time_since_stopped:.2f}s ago (< 3s) and bot is silent."
+                )
+                # That means that the aggregation push happened less than 1 second ago, so let's interrupt
+                if time.time() - self._last_aggregation_push_time < 3.0:
+                    should_interrupt = True
+                should_push = True
+            # Optional: Keep the metadata override
+            elif frame.metadata.get("push_aggregation", False):
+                self.logger.debug("Pushing aggregation due to frame metadata flag.")
+                should_push = True
+
+            if should_push:
+                if should_interrupt:
+                    # If there is only one word, dont interrupt. Drop that.
+                    if len(self._aggregation.split()) > 1:
+                        await self.push_aggregation(should_interrupt)
+                else:
+                    await self.push_aggregation()
+        self._latest_final_transcript = text
+
+    # This is for the case where you get an interim transcription (with a valid text) but never end up getting the final transcription.I've never seen empty transcriptions. We actually check for that in the Deepgram STT service here https://github.com/pipecat-ai/pipecat/blob/main/src/pipecat/services/deepgram.py#L262. So never do self._aggregation_event.set() here
     async def _handle_interim_transcription(self, _: InterimTranscriptionFrame):
         self._seen_interim_results = True
 
     def _create_aggregation_task(self):
-        if not self._aggregation_task:
-            self._aggregation_task = self.create_task(self._aggregation_task_handler())
+        pass
+        # if not self._aggregation_task:
+        #     self._aggregation_task = self.create_task(self._aggregation_task_handler())
 
     async def _cancel_aggregation_task(self):
         if self._aggregation_task:
@@ -910,23 +982,23 @@ class LLMAssistantContextAggregator(LLMContextResponseAggregator):
 
     async def _handle_function_calls_started(self, frame: FunctionCallsStartedFrame):
         function_names = [f"{f.function_name}:{f.tool_call_id}" for f in frame.function_calls]
-        logger.debug(f"{self} FunctionCallsStartedFrame: {function_names}")
+        self.logger.debug(f"{self} FunctionCallsStartedFrame: {function_names}")
         for function_call in frame.function_calls:
             self._function_calls_in_progress[function_call.tool_call_id] = None
 
     async def _handle_function_call_in_progress(self, frame: FunctionCallInProgressFrame):
-        logger.debug(
+        self.logger.debug(
             f"{self} FunctionCallInProgressFrame: [{frame.function_name}:{frame.tool_call_id}]"
         )
         await self.handle_function_call_in_progress(frame)
         self._function_calls_in_progress[frame.tool_call_id] = frame
 
     async def _handle_function_call_result(self, frame: FunctionCallResultFrame):
-        logger.debug(
+        self.logger.debug(
             f"{self} FunctionCallResultFrame: [{frame.function_name}:{frame.tool_call_id}]"
         )
         if frame.tool_call_id not in self._function_calls_in_progress:
-            logger.warning(
+            self.logger.warning(
                 f"FunctionCallResultFrame tool_call_id [{frame.tool_call_id}] is not running"
             )
             return
@@ -964,7 +1036,7 @@ class LLMAssistantContextAggregator(LLMContextResponseAggregator):
             task.add_done_callback(self._context_updated_task_finished)
 
     async def _handle_function_call_cancel(self, frame: FunctionCallCancelFrame):
-        logger.debug(
+        self.logger.debug(
             f"{self} FunctionCallCancelFrame: [{frame.function_name}:{frame.tool_call_id}]"
         )
         if frame.tool_call_id not in self._function_calls_in_progress:
@@ -975,12 +1047,12 @@ class LLMAssistantContextAggregator(LLMContextResponseAggregator):
             del self._function_calls_in_progress[frame.tool_call_id]
 
     async def _handle_user_image_frame(self, frame: UserImageRawFrame):
-        logger.debug(
+        self.logger.debug(
             f"{self} UserImageRawFrame: [{frame.request.function_name}:{frame.request.tool_call_id}]"
         )
 
         if frame.request.tool_call_id not in self._function_calls_in_progress:
-            logger.warning(
+            self.logger.warning(
                 f"UserImageRawFrame tool_call_id [{frame.request.tool_call_id}] is not running"
             )
             return

@@ -45,6 +45,7 @@ class FrameProcessorMetrics(BaseObject):
         self._start_processing_time = 0
         self._last_ttfb_time = 0
         self._should_report_ttfb = True
+        self._logger = logger
 
     async def setup(self, task_manager: BaseTaskManager):
         """Set up the metrics collector with a task manager.
@@ -91,6 +92,10 @@ class FrameProcessorMetrics(BaseObject):
         """Get the model name from core metrics data."""
         return self._core_metrics_data.model
 
+    def set_logger(self, logger_instance):
+        """Set a custom logger instance for this metrics processor."""
+        self._logger = logger_instance
+
     def set_core_metrics_data(self, data: MetricsData):
         """Set the core metrics data for this collector.
 
@@ -128,7 +133,7 @@ class FrameProcessorMetrics(BaseObject):
             return None
 
         self._last_ttfb_time = time.time() - self._start_ttfb_time
-        logger.debug(f"{self._processor_name()} TTFB: {self._last_ttfb_time}")
+        self._logger.debug(f"{self._processor_name()} TTFB: {self._last_ttfb_time}")
         ttfb = TTFBMetricsData(
             processor=self._processor_name(), value=self._last_ttfb_time, model=self._model_name()
         )
@@ -149,7 +154,7 @@ class FrameProcessorMetrics(BaseObject):
             return None
 
         value = time.time() - self._start_processing_time
-        logger.debug(f"{self._processor_name()} processing time: {value}")
+        self._logger.debug(f"{self._processor_name()} processing time: {value}")
         processing = ProcessingMetricsData(
             processor=self._processor_name(), value=value, model=self._model_name()
         )
@@ -170,7 +175,7 @@ class FrameProcessorMetrics(BaseObject):
             logstr += f", cache read input tokens: {tokens.cache_read_input_tokens}"
         if tokens.reasoning_tokens:
             logstr += f", reasoning tokens: {tokens.reasoning_tokens}"
-        logger.debug(logstr)
+        self._logger.debug(logstr)
         value = LLMUsageMetricsData(
             processor=self._processor_name(), model=self._model_name(), value=tokens
         )
@@ -188,5 +193,5 @@ class FrameProcessorMetrics(BaseObject):
         characters = TTSUsageMetricsData(
             processor=self._processor_name(), model=self._model_name(), value=len(text)
         )
-        logger.debug(f"{self._processor_name()} usage characters: {characters.value}")
+        self._logger.debug(f"{self._processor_name()} usage characters: {characters.value}")
         return MetricsFrame(data=[characters])

@@ -15,6 +15,7 @@ from loguru import logger
 
 from pipecat.frames.frames import (
     AudioRawFrame,
+    BotStoppedSpeakingFrame,
     ErrorFrame,
     Frame,
     StartFrame,
@@ -60,6 +61,9 @@ class STTService(AIService):
         self._settings: Dict[str, Any] = {}
         self._tracing_enabled: bool = False
         self._muted: bool = False
+        # Custom fields from ai_services.py for voicemail and first speech handling
+        self._first_speech_handled: bool = False
+        self._voicemail_detect: bool = False
         self._user_id: str = ""
 
     @property
@@ -119,20 +123,24 @@ class STTService(AIService):
         """
         await super().start(frame)
         self._sample_rate = self._init_sample_rate or frame.audio_in_sample_rate
+        if hasattr(frame, "metadata") and "voicemail_detect" in frame.metadata:
+            self._voicemail_detect = frame.metadata["voicemail_detect"]
         self._tracing_enabled = frame.enable_tracing
 
     async def _update_settings(self, settings: Mapping[str, Any]):
-        logger.info(f"Updating STT settings: {self._settings}")
+        self.logger.info(f"Updating STT settings: {self._settings}")
         for key, value in settings.items():
-            if key in self._settings:
-                logger.info(f"Updating STT setting {key} to: [{value}]")
+            if key == "language":  # Add specific handling for language
+                self.logger.info(f"Updating STT language setting to: [{value}]")
+                await self.set_language(value)
+                self._settings["language"] = value
+            elif key in self._settings:
+                self.logger.info(f"Updating STT setting {key} to: [{value}]")
                 self._settings[key] = value
-                if key == "language":
-                    await self.set_language(value)
             elif key == "model":
                 self.set_model_name(value)
             else:
-                logger.warning(f"Unknown setting for STT service: {key}")
+                self.logger.warning(f"Unknown setting for STT service: {key}")
 
     async def process_audio_frame(self, frame: AudioRawFrame, direction: FrameDirection):
         """Process an audio frame for speech recognition.
@@ -146,7 +154,9 @@ class STTService(AIService):
             frame: The audio frame to process.
             direction: The direction of frame processing.
         """
-        if self._muted:
+        # Only process audio if not muted, unless voicemail_detect is enabled and first speech not handled.
+        # If first speech is handled, we dont need to worry anymore.
+        if self._muted and ((not self._voicemail_detect) or self._first_speech_handled):
             return
 
         # UserAudioRawFrame contains a user_id (e.g. Daily, Livekit)
@@ -185,7 +195,12 @@ class STTService(AIService):
             await self._update_settings(frame.settings)
         elif isinstance(frame, STTMuteFrame):
             self._muted = frame.mute
-            logger.debug(f"STT service {'muted' if frame.mute else 'unmuted'}")
+            self.logger.debug(f"STT service {'muted' if frame.mute else 'unmuted'}")
+            await self.push_frame(frame, direction)
+        elif isinstance(frame, BotStoppedSpeakingFrame):
+            if not self._first_speech_handled:
+                self._first_speech_handled = True
+            await self.push_frame(frame, direction)
         else:
             await self.push_frame(frame, direction)
 

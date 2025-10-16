@@ -135,7 +135,13 @@ class SileroVADAnalyzer(VADAnalyzer):
     with automatic model state management and periodic resets.
     """
 
-    def __init__(self, *, sample_rate: Optional[int] = None, params: Optional[VADParams] = None):
+    def __init__(
+        self,
+        *,
+        sample_rate: Optional[int] = None,
+        params: Optional[VADParams] = None,
+        model_name: Optional[str] = None,
+    ):
         """Initialize the Silero VAD analyzer.
 
         Args:
@@ -146,7 +152,7 @@ class SileroVADAnalyzer(VADAnalyzer):
 
         logger.debug("Loading Silero VAD model...")
 
-        model_name = "silero_vad.onnx"
+        model_name = model_name or "silero_vad.onnx"
         package_path = "pipecat.audio.vad.data"
 
         try:
@@ -166,7 +172,7 @@ class SileroVADAnalyzer(VADAnalyzer):
 
         self._last_reset_time = 0
 
-        logger.debug("Loaded Silero VAD")
+        logger.debug(f"Loaded Silero VAD {model_file_path}")
 
     #
     # VADAnalyzer

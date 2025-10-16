@@ -550,7 +550,7 @@ class SpeechmaticsSTTService(STTService):
 
             @self._client.on(ServerMessageType.END_OF_UTTERANCE)
             def _evt_on_end_of_utterance(message: dict[str, Any]):
-                logger.debug("End of utterance received from STT")
+                self.logger.debug("End of utterance received from STT")
                 asyncio.run_coroutine_threadsafe(
                     self._handle_end_of_utterance(), self.get_event_loop()
                 )
@@ -584,11 +584,11 @@ class SpeechmaticsSTTService(STTService):
     async def _disconnect(self) -> None:
         """Disconnect from the STT service."""
         # Disconnect the client
-        logger.debug(f"{self} Disconnecting from Speechmatics STT service")
+        self.logger.debug(f"{self} Disconnecting from Speechmatics STT service")
         try:
             if self._client:
                 await asyncio.wait_for(self._client.close(), timeout=5.0)
-                logger.debug(f"{self} Disconnected from Speechmatics STT service")
+                self.logger.debug(f"{self} Disconnected from Speechmatics STT service")
         except asyncio.TimeoutError:
             logger.warning(f"{self} Timeout while closing Speechmatics client connection")
         except Exception as e:
@@ -773,7 +773,7 @@ class SpeechmaticsSTTService(STTService):
             ]
 
             # Log transcript(s)
-            logger.debug(f"Finalized transcript: {[f.text for f in downstream_frames]}")
+            self.logger.debug(f"Finalized transcript: {[f.text for f in downstream_frames]}")
 
         # Return as interim results (unformatted)
         else:
@@ -990,6 +990,22 @@ def _language_to_speechmatics_language(language: Language) -> str:
     # List of supported input languages
     BASE_LANGUAGES = {
         Language.AR: "ar",
+        Language.AR_AE: "ar",
+        Language.AR_BH: "ar",
+        Language.AR_DZ: "ar",
+        Language.AR_EG: "ar",
+        Language.AR_IQ: "ar",
+        Language.AR_JO: "ar",
+        Language.AR_KW: "ar",
+        Language.AR_LB: "ar",
+        Language.AR_LY: "ar",
+        Language.AR_MA: "ar",
+        Language.AR_OM: "ar",
+        Language.AR_QA: "ar",
+        Language.AR_SA: "ar",
+        Language.AR_SY: "ar",
+        Language.AR_TN: "ar",
+        Language.AR_YE: "ar",
         Language.BA: "ba",
         Language.EU: "eu",
         Language.BE: "be",

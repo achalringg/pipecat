@@ -276,7 +276,7 @@ class BaseOpenAILLMService(LLMService):
     async def _stream_chat_completions_specific_context(
         self, context: OpenAILLMContext
     ) -> AsyncStream[ChatCompletionChunk]:
-        logger.debug(
+        self.logger.debug(
             f"{self}: Generating chat from LLM-specific context {context.get_messages_for_logging()}"
         )
 
@@ -429,13 +429,18 @@ class BaseOpenAILLMService(LLMService):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         """Process frames for LLM completion requests.
 
-        Handles OpenAILLMContextFrame, LLMContextFrame, LLMMessagesFrame,
-        and LLMUpdateSettingsFrame to trigger LLM completions and manage
-        settings.
+                Handles OpenAILLMContextFrame, LLMContextFrame, LLMMessagesFrame,
+        <<<<<<< HEAD
+                and LLMUpdateSettingsFrame to trigger LLM completions and manage
+                settings.
+        =======
+                VisionImageRawFrame, and LLMUpdateSettingsFrame to trigger LLM
+                completions and manage settings.
+        >>>>>>> dv-stage
 
-        Args:
-            frame: The frame to process.
-            direction: The direction of frame processing.
+                Args:
+                    frame: The frame to process.
+                    direction: The direction of frame processing.
         """
         await super().process_frame(frame, direction)
 

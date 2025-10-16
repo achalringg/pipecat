@@ -48,7 +48,8 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.transports.base_transport import TransportParams
 from pipecat.utils.time import nanoseconds_to_seconds
 
-BOT_VAD_STOP_SECS = 0.35
+# TODO: When we use GeminiMultimodalLiveLLMService, we need to change this to 0.35 but that creates issue for faster TTS.
+BOT_VAD_STOP_SECS = 0.30
 
 
 class BaseOutputTransport(FrameProcessor):
@@ -602,7 +603,7 @@ class BaseOutputTransport(FrameProcessor):
         async def _bot_started_speaking(self):
             """Handle bot started speaking event."""
             if not self._bot_speaking:
-                logger.debug(
+                self._transport.logger.debug(
                     f"Bot{f' [{self._destination}]' if self._destination else ''} started speaking"
                 )
 
@@ -618,7 +619,7 @@ class BaseOutputTransport(FrameProcessor):
         async def _bot_stopped_speaking(self):
             """Handle bot stopped speaking event."""
             if self._bot_speaking:
-                logger.debug(
+                self._transport.logger.debug(
                     f"Bot{f' [{self._destination}]' if self._destination else ''} stopped speaking"
                 )
 

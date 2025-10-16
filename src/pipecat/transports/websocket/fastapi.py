@@ -40,7 +40,7 @@ from pipecat.transports.base_transport import BaseTransport, TransportParams
 
 try:
     from fastapi import WebSocket
-    from starlette.websockets import WebSocketState
+    from starlette.websockets import WebSocketDisconnect, WebSocketState
 except ModuleNotFoundError as e:
     logger.error(f"Exception: {e}")
     logger.error(
@@ -97,6 +97,7 @@ class FastAPIWebsocketClient:
         self._is_binary = is_binary
         self._callbacks = callbacks
         self._leave_counter = 0
+        self._conversation_id = None
 
     async def setup(self, _: StartFrame):
         """Set up the WebSocket client.
@@ -105,6 +106,8 @@ class FastAPIWebsocketClient:
             _: The start frame (unused).
         """
         self._leave_counter += 1
+        if _.metadata and "call_id" in _.metadata:
+            self._conversation_id = _.metadata["call_id"]
 
     def receive(self) -> typing.AsyncIterator[bytes | str]:
         """Get an async iterator for receiving WebSocket messages.
@@ -127,16 +130,25 @@ class FastAPIWebsocketClient:
                 else:
                     await self._websocket.send_text(data)
         except Exception as e:
-            logger.error(
-                f"{self} exception sending data: {e.__class__.__name__} ({e}), application_state: {self._websocket.application_state}"
-            )
+            if isinstance(e, WebSocketDisconnect):
+                logger.warning(
+                    f"{self} WebSocket disconnected during send: {e}, application_state: {self._websocket.application_state}",
+                    call_id=self._conversation_id,
+                )
+            else:
+                logger.error(
+                    f"{self} exception sending data: {e.__class__.__name__} ({e}), application_state: {self._websocket.application_state}",
+                    call_id=self._conversation_id,
+                )
             # For some reason the websocket is disconnected, and we are not able to send data
             # So let's properly handle it and disconnect the transport if it is not already disconnecting
             if (
                 self._websocket.application_state == WebSocketState.DISCONNECTED
                 and not self.is_closing
             ):
-                logger.warning("Closing already disconnected websocket!")
+                logger.warning(
+                    "Closing already disconnected websocket!", call_id=self._conversation_id
+                )
                 self._closing = True
 
     async def disconnect(self):
