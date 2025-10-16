@@ -792,7 +792,7 @@ def initialize_tts_service(
         if is_chirp_or_journey:
             voice = f"{str(language_to_google_tts_language(Language(language))).lower()}-{str(voice).lower()}"
             input_params = GoogleTTSService.InputParams(
-                language=Language(language), rate=float(google_speed)
+                language=Language(language), speaking_rate=float(google_speed)
             )
             tts = GoogleTTSService(
                 credentials_path=kwargs.get("google_credentials_path"),

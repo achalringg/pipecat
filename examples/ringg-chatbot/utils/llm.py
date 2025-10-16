@@ -35,9 +35,9 @@ def initialize_llm_service(llm_provider, llm_model, temperature, **kwargs):
         project_id = cred_info.get("project_id")
         llm = GoogleVertexLLMService(
             credentials_path="creds.json",
+            project_id=project_id,
+            location="global",
             params=GoogleVertexLLMService.InputParams(
-                project_id=project_id,
-                location="global",
                 temperature=temperature,
                 extra={"extra_body": {"google": {"thinking_config": {"thinking_budget": 0}}}},
             ),
@@ -78,7 +78,7 @@ def initialize_llm_service(llm_provider, llm_model, temperature, **kwargs):
         else:
             azure_llm_config["endpoint"] = api_config.AZURE_CHATGPT_ENDPOINT
             azure_llm_config["api_key"] = api_config.AZURE_CHATGPT_API_KEY
-            
+
         llm = AzureLLMService(**azure_llm_config)
     elif llm_provider == "vistaar":
         # Extract Vistaar-specific parameters from kwargs, assured that we are getting in kwargs

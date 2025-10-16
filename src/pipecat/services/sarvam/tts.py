@@ -20,6 +20,7 @@ from pipecat.frames.frames import (
     EndFrame,
     ErrorFrame,
     Frame,
+    InterruptionFrame,
     LLMFullResponseEndFrame,
     StartFrame,
     StartInterruptionFrame,
@@ -455,7 +456,7 @@ class SarvamTTSService(InterruptibleTTSService):
             direction: The direction to push the frame.
         """
         await super().push_frame(frame, direction)
-        if isinstance(frame, (TTSStoppedFrame, StartInterruptionFrame)):
+        if isinstance(frame, (TTSStoppedFrame, InterruptionFrame)):
             self._started = False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
@@ -631,11 +632,6 @@ class SarvamTTSService(InterruptibleTTSService):
             Frame objects including TTSStartedFrame, TTSAudioRawFrame(s), or TTSStoppedFrame.
         """
         logger.debug(f"Generating TTS: [{text}]")
-
-        # Validate text input
-        if not text or not isinstance(text, str) or not text.strip():
-            logger.warning(f"Invalid text input for Sarvam TTS run_tts: {repr(text)}")
-            return
 
         try:
             if not self._websocket or self._websocket.state is State.CLOSED:

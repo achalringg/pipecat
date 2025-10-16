@@ -8,8 +8,9 @@ import sys
 
 from pipecat.services import DeprecatedModuleProxy
 
+from .stt import *
 from .tts import *
 from .stt import *
 # Old
 
-sys.modules[__name__] = DeprecatedModuleProxy(globals(), "elevenlabs", "elevenlabs.tts")
+sys.modules[__name__] = DeprecatedModuleProxy(globals(), "elevenlabs", "elevenlabs.[stt,tts]")
