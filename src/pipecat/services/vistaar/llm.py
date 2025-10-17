@@ -464,3 +464,7 @@ class VistaarLLMService(LLMService):
             await self.cancel_task(self._interim_task)
             self._interim_task = None
             logger.debug(message)
+
+    def can_generate_metrics(self) -> bool:
+        """Check if this service can generate processing metrics."""
+        return True
