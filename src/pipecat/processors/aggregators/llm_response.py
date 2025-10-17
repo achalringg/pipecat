@@ -516,11 +516,6 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
             self.set_tools(frame.tools)
         elif isinstance(frame, LLMSetToolChoiceFrame):
             self.set_tool_choice(frame.tool_choice)
-        elif isinstance(frame, LLMFullResponseStartFrame):
-            self._last_llm_response_start_time = time.time()
-            self.logger.debug(f"Received LLMFullResponseStartFrame")
-            self._latest_final_transcript = ""
-            await self.push_frame(frame, direction)
         elif isinstance(frame, SpeechControlParamsFrame):
             self._vad_params = frame.vad_params
             self._turn_params = frame.turn_params
@@ -689,7 +684,6 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
             elif (
                 not self._bot_speaking
                 and time_since_stopped < 3.0
-                and time.time() - self._last_llm_response_start_time > 3.0
                 and self._latest_final_transcript != text
             ):
                 self.logger.debug(
