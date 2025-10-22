@@ -12,6 +12,7 @@ from typing import (
     Any,
     AsyncGenerator,
     AsyncIterator,
+    Callable,
     Dict,
     List,
     Mapping,
@@ -127,6 +128,7 @@ class TTSService(AIService):
 
                 .. deprecated:: 0.0.59
                     Use `text_filters` instead, which allows multiple filters.
+            text_formatter: Optional callable receiving text and language code, returning formatted text.
 
             transport_destination: Destination for generated audio frames.
             **kwargs: Additional arguments passed to the parent AIService.
