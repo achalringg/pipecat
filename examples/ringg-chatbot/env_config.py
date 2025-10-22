@@ -92,7 +92,7 @@ if os.path.isdir(SECRETS_DIR):
         "ASTERISK_ARI_USER",
         "ASTERISK_ARI_PASS",
         "ASTERISK_ARI_APP",
-        "SARVAM_API_KEY",
+        "SARVAM_API_KEY"
     ]
     loaded_secrets_count = 0
     for secret_name in secrets_to_read:
