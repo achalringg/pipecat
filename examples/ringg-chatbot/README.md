@@ -24,6 +24,7 @@ On the root folder. run the following commands:
   - [Usage](#usage)
 - [Make sure ENVIRONMENT=development in your .env](#make-sure-environmentdevelopment-in-your-env)
 - [Visit: http://localhost:8765/client/](#visit-httplocalhost8765client)
+  - [End-of-Call Notice (pre-hangup announcement)](#end-of-call-notice-pre-hangup-announcement)
 
 ## Features
 
@@ -105,6 +106,8 @@ To start a call, simply make a call to your Twilio phone number. The webhook URL
 5. To use local: pip install --editable ".[daily,cartesia,openai,silero,deepgram,azure,elevenlabs,google,soundfile]" -> This should be run in the root dir
 6. cd examples/ringg-chatbot
 7. python server.py
+Note: Setup a prehook for formatting the code. This needs to be done once when you setup the repo.
+pip install pre-commit && pre-commit install
 
 #To convert mp3 to pcm for fillers[Not required anymore]:
 ffmpeg -i examples/ringg-chatbot/fillers/en-IN-RehaanNeural/en_got_it.mp3 -acodec pcm_s16le -ar 8000 -ac 1 -f s16le examples/ringg-chatbot/fillers/en-IN-RehaanNeural/en_got_it.pcm
@@ -117,6 +120,10 @@ rm -rf dist/
 python -m build
 twine upload dist/*
 But before that make sure you have access to the pypi dv account.
+Update:(22-Oct-2025):
+1. If you merge to dv-stage, if there are any changes in src/pipecat, a new version is released automatically.
+2. If you merge directly to dv-main, auto release won't work. There's a github action called "force_push_to_pypi" that will release the version. Type the branch name as dv-main in the box.
+
 
 
   To test locally on your browser:
