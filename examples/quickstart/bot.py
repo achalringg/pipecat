@@ -23,6 +23,7 @@ import os
 
 from dotenv import load_dotenv
 from loguru import logger
+from pipecat.frames.frames import LLMRunFrame
 
 print("🚀 Starting Pipecat bot...")
 print("⏳ Loading models and imports (20 seconds, first run only)\n")

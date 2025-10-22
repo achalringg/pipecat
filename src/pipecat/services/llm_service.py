@@ -301,6 +301,7 @@ class LLMService(AIService):
         for function_name, entry in self._functions.items():
             if entry.cancel_on_interruption:
                 await self._cancel_function_call(function_name)
+        # logger.info("in LLM Interruptions handled")
 
     def register_function(
         self,
@@ -544,7 +545,7 @@ class LLMService(AIService):
         else:
             return
 
-        logger.debug(
+        self.logger.debug(
             f"{self} Calling function [{runner_item.function_name}:{runner_item.tool_call_id}] with arguments {runner_item.arguments}"
         )
 
@@ -650,6 +651,7 @@ class LLMService(AIService):
 
                 frame = FunctionCallCancelFrame(function_name=name, tool_call_id=tool_call_id)
                 await self.push_frame(frame)
+                await self.push_frame(frame, FrameDirection.UPSTREAM)
 
                 cancelled_tasks.add(task)
 

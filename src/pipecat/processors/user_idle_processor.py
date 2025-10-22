@@ -10,13 +10,23 @@ import asyncio
 import inspect
 from typing import Awaitable, Callable, Union
 
+from loguru import logger
+
 from pipecat.frames.frames import (
     BotSpeakingFrame,
     CancelFrame,
+    EndDTMFCaptureFrame,
     EndFrame,
     Frame,
     FunctionCallInProgressFrame,
     FunctionCallResultFrame,
+    InputDTMFFrame,
+    LLMFullResponseStartFrame,
+    LLMFullResponseEndFrame,
+    StartDTMFCaptureFrame,
+    StartFrame,
+    StartUserIdleProcessorFrame,
+    StopUserIdleProcessorFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
 )
@@ -74,9 +84,12 @@ class UserIdleProcessor(FrameProcessor):
         self._timeout = timeout
         self._retry_count = 0
         self._interrupted = False
+        self._function_call_active = False
+        self._dtmf_capture_active = False
         self._conversation_started = False
         self._idle_task = None
         self._idle_event = asyncio.Event()
+        self._llm_in_progress = False
 
     def _wrap_callback(
         self,
@@ -124,8 +137,10 @@ class UserIdleProcessor(FrameProcessor):
     async def _stop(self) -> None:
         """Stops and cleans up the idle monitoring task."""
         if self._idle_task:
+            self.logger.debug("Stopping idle task")
             await self.cancel_task(self._idle_task)
             self._idle_task = None
+            self.logger.debug("Idle task stopped")
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         """Processes incoming frames and manages idle monitoring state.
@@ -138,10 +153,10 @@ class UserIdleProcessor(FrameProcessor):
 
         # Check for end frames before processing
         if isinstance(frame, (EndFrame, CancelFrame)):
-            # Stop the idle task, if it exists
-            await self._stop()
             # Push the frame down the pipeline
             await self.push_frame(frame, direction)
+            # Stop the idle task, if it exists
+            await self._stop()
             return
 
         await self.push_frame(frame, direction)
@@ -165,18 +180,51 @@ class UserIdleProcessor(FrameProcessor):
                 self._idle_event.set()
             elif isinstance(frame, BotSpeakingFrame):
                 self._idle_event.set()
+            elif isinstance(frame, InputDTMFFrame):
+                self._idle_event.set()
             elif isinstance(frame, FunctionCallInProgressFrame):
                 # Function calls can take longer than the timeout, so we want to prevent idle callbacks
+                self._function_call_active = True
                 self._interrupted = True
                 self._idle_event.set()
             elif isinstance(frame, FunctionCallResultFrame):
-                self._interrupted = False
+                self._function_call_active = False
+                self._interrupted = self._dtmf_capture_active
                 self._idle_event.set()
+            elif isinstance(frame, StartDTMFCaptureFrame):
+                self._dtmf_capture_active = True
+                self._interrupted = True
+                self._idle_event.set()
+            elif isinstance(frame, EndDTMFCaptureFrame):
+                self._dtmf_capture_active = False
+                self._interrupted = self._function_call_active
+                self._idle_event.set()
+            elif isinstance(frame, StartUserIdleProcessorFrame):
+                if not self._idle_task:
+                    self.logger.debug("Starting Idle Processor")
+                    self._create_idle_task()
+            elif isinstance(frame, StopUserIdleProcessorFrame):
+                self.logger.debug("Stopping Idle Processor")
+                await self._stop()
+            elif isinstance(frame, LLMFullResponseStartFrame):
+                self.logger.debug(
+                    "LLM FullResponseStartFrame received, making llm_in_progress to True"
+                )
+                self._idle_event.set()
+                self._llm_in_progress = True
+            elif isinstance(frame, LLMFullResponseEndFrame):
+                self.logger.debug(
+                    "LLM FullResponseEndFrame received, making llm_in_progress to False"
+                )
+                self._idle_event.set()
+                self._llm_in_progress = False
 
     async def cleanup(self) -> None:
         """Cleans up resources when processor is shutting down."""
         await super().cleanup()
+        self.logger.debug("Cleaning up")
         if self._idle_task:  # Only stop if task exists
+            self.logger.debug("Idle task exists")
             await self._stop()
 
     async def _idle_task_handler(self) -> None:
@@ -189,7 +237,7 @@ class UserIdleProcessor(FrameProcessor):
             try:
                 await asyncio.wait_for(self._idle_event.wait(), timeout=self._timeout)
             except asyncio.TimeoutError:
-                if not self._interrupted:
+                if not self._interrupted and not self._llm_in_progress:
                     self._retry_count += 1
                     running = await self._callback(self, self._retry_count)
             finally:

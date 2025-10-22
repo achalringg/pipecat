@@ -21,6 +21,8 @@ from pipecat.services.llm_service import FunctionCallFromLLM
 # Suppress gRPC fork warnings
 os.environ["GRPC_ENABLE_FORK_SUPPORT"] = "false"
 
+import uuid
+
 from loguru import logger
 
 from pipecat.frames.frames import LLMTextFrame
@@ -121,7 +123,11 @@ class GoogleLLMOpenAIBetaService(OpenAILLMService):
                 # yield a frame containing the function name and the arguments.
                 logger.debug(f"Tool call: {chunk.choices[0].delta.tool_calls}")
                 tool_call = chunk.choices[0].delta.tool_calls[0]
-                if tool_call.index != func_idx:
+                if tool_call.id:
+                    tool_call_id = tool_call.id
+                elif not tool_call_id:
+                    tool_call_id = f"call_{uuid.uuid4()}"
+                if tool_call.index is not None and tool_call.index != func_idx:
                     functions_list.append(function_name)
                     arguments_list.append(arguments)
                     tool_id_list.append(tool_call_id)
@@ -131,7 +137,7 @@ class GoogleLLMOpenAIBetaService(OpenAILLMService):
                     func_idx += 1
                 if tool_call.function and tool_call.function.name:
                     function_name += tool_call.function.name
-                    tool_call_id = tool_call.id
+                    # tool_call_id = tool_call.id Note: We have removed this
                 if tool_call.function and tool_call.function.arguments:
                     # Keep iterating through the response to collect all the argument fragments
                     arguments += tool_call.function.arguments

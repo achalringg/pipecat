@@ -12,6 +12,7 @@ comprehensive monitoring and cleanup capabilities.
 """
 
 import asyncio
+import traceback
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Coroutine, Dict, Optional, Sequence
@@ -111,10 +112,11 @@ class TaskManager(BaseTaskManager):
 
     """
 
-    def __init__(self) -> None:
+    def __init__(self, conversation_id: Optional[str] = None) -> None:
         """Initialize the task manager with empty task registry."""
         self._tasks: Dict[str, TaskData] = {}
         self._params: Optional[TaskManagerParams] = None
+        self._conversation_id = conversation_id
 
     def setup(self, params: TaskManagerParams):
         """Initialize the task manager with configuration parameters.
@@ -162,7 +164,14 @@ class TaskManager(BaseTaskManager):
                 # Re-raise the exception to ensure the task is cancelled.
                 raise
             except Exception as e:
-                logger.exception(f"{name}: unexpected exception: {e}")
+                logger.exception(
+                    f"{name}: unexpected exception: {e}", call_id=self._conversation_id
+                )
+                # Print the entire traceback
+                print(
+                    f"Failure in task_manager \n for: {self._conversation_id} and task name: {name}"
+                )
+                traceback.print_exc()
 
         if not self._params:
             raise Exception("TaskManager is not setup: unable to get event loop")

@@ -245,7 +245,7 @@ class PipelineTask(BasePipelineTask):
 
         # This task maneger will handle all the asyncio tasks created by this
         # PipelineTask and its frame processors.
-        self._task_manager = task_manager or TaskManager()
+        self._task_manager = task_manager or TaskManager(conversation_id)
 
         # This queue is the queue used to push frames to the pipeline.
         self._push_queue = asyncio.Queue()
@@ -473,7 +473,7 @@ class PipelineTask(BasePipelineTask):
     async def _cancel(self):
         """Internal cancellation logic for the pipeline task."""
         if not self._cancelled:
-            logger.debug(f"Cancelling pipeline task {self}")
+            logger.debug(f"Canceling pipeline task {self}", call_id=self._conversation_id)
             self._cancelled = True
             await self.queue_frame(CancelFrame())
 
@@ -760,7 +760,8 @@ class PipelineTask(BasePipelineTask):
                 self._heartbeat_queue.task_done()
             except asyncio.TimeoutError:
                 logger.warning(
-                    f"{self}: heartbeat frame not received for more than {wait_time} seconds"
+                    f"{self}: heartbeat frame not received for more than {wait_time} seconds",
+                    call_id=self._conversation_id,
                 )
 
     async def _idle_monitor_handler(self):
@@ -815,7 +816,10 @@ class PipelineTask(BasePipelineTask):
         logger.warning("Idle timeout detected.")
         await self._call_event_handler("on_idle_timeout")
         if self._cancel_on_idle_timeout:
-            logger.warning(f"Idle pipeline detected, cancelling pipeline task...")
+            logger.warning(
+                f"Idle pipeline detected, cancelling pipeline task...",
+                call_id=self._conversation_id,
+            )
             await self.cancel()
             return False
         return True
@@ -824,4 +828,4 @@ class PipelineTask(BasePipelineTask):
         """Log any dangling tasks that haven't been properly cleaned up."""
         tasks = [t.get_name() for t in self._task_manager.current_tasks()]
         if tasks:
-            logger.warning(f"Dangling tasks detected: {tasks}")
+            logger.warning(f"Dangling tasks detected: {tasks}", call_id=self._conversation_id)

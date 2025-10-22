@@ -68,7 +68,7 @@ class PipelineRunner(BaseObject):
         Args:
             task: The pipeline task to execute.
         """
-        logger.debug(f"Runner {self} started running {task}")
+        logger.debug(f"Runner {self} started running {task}", call_id=task._conversation_id)
         self._tasks[task.name] = task
 
         # PipelineTask handles asyncio.CancelledError to shutdown the pipeline
@@ -92,7 +92,7 @@ class PipelineRunner(BaseObject):
         if self._force_gc:
             self._gc_collect()
 
-        logger.debug(f"Runner {self} finished running {task}")
+        logger.debug(f"Runner {self} finished running {task}", call_id=task._conversation_id)
 
     async def stop_when_done(self):
         """Schedule all running tasks to stop when their current processing is complete."""

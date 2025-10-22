@@ -133,7 +133,7 @@ class BaseInputTransport(FrameProcessor):
         Args:
             enabled: Whether to start audio streaming immediately on transport start.
         """
-        logger.debug(f"Enabling audio on start. {enabled}")
+        self.logger.debug(f"Enabling audio on start. {enabled}")
         self._params.audio_in_stream_on_start = enabled
 
     async def start_audio_in_streaming(self):
@@ -292,10 +292,10 @@ class BaseInputTransport(FrameProcessor):
             await self._handle_bot_stopped_speaking(frame)
             await self.push_frame(frame, direction)
         elif isinstance(frame, EmulateUserStartedSpeakingFrame):
-            logger.debug("Emulating user started speaking")
+            self.logger.debug("Emulating user started speaking")
             await self._handle_user_interruption(VADState.SPEAKING, emulated=True)
         elif isinstance(frame, EmulateUserStoppedSpeakingFrame):
-            logger.debug("Emulating user stopped speaking")
+            self.logger.debug("Emulating user stopped speaking")
             await self._handle_user_interruption(VADState.QUIET, emulated=True)
         # All other system frames
         elif isinstance(frame, SystemFrame):
@@ -332,7 +332,7 @@ class BaseInputTransport(FrameProcessor):
     async def _handle_user_interruption(self, vad_state: VADState, emulated: bool = False):
         """Handle user interruption events based on speaking state."""
         if vad_state == VADState.SPEAKING:
-            logger.debug("User started speaking")
+            self.logger.debug("User started speaking")
             self._user_speaking = True
 
             upstream_frame = UserStartedSpeakingFrame(emulated=emulated)
@@ -351,12 +351,12 @@ class BaseInputTransport(FrameProcessor):
             if should_push_immediate_interruption and self.interruptions_allowed:
                 await self.push_interruption_task_frame_and_wait()
             elif self.interruption_strategies and self._bot_speaking:
-                logger.debug(
+                self.logger.debug(
                     "User started speaking while bot is speaking with interruption config - "
                     "deferring interruption to aggregator"
                 )
         elif vad_state == VADState.QUIET:
-            logger.debug("User stopped speaking")
+            self.logger.debug("User stopped speaking")
             self._user_speaking = False
 
             upstream_frame = UserStoppedSpeakingFrame(emulated=emulated)
@@ -489,7 +489,7 @@ class BaseInputTransport(FrameProcessor):
                 self._audio_in_queue.task_done()
             except asyncio.TimeoutError:
                 if self._user_speaking:
-                    logger.warning(
+                    self.logger.warning(
                         "Forcing user stopped speaking due to timeout receiving audio frame!"
                     )
                     vad_state = VADState.QUIET

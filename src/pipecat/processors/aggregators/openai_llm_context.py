@@ -203,7 +203,12 @@ class OpenAILLMContext:
             if "mime_type" in msg and msg["mime_type"].startswith("image/"):
                 msg["data"] = "..."
             msgs.append(msg)
-        return msgs
+
+        # Remove the first message if it's a system message and there are messages
+        if len(msgs) > 0 and msgs[0].get("role") == "system":
+            msgs.pop(0)
+
+        return json.dumps(msgs, ensure_ascii=False)
 
     def from_standard_message(self, message):
         """Convert from OpenAI message format to OpenAI message format (passthrough).

@@ -164,6 +164,10 @@ def build_elevenlabs_voice_settings(
         if key in settings and settings[key] is not None:
             voice_settings[key] = settings[key]
 
+    if (speed := settings.get("speed")) is not None:
+        # Clamp the speed to be within the accepted range [0.7, 1.2].
+        voice_settings["speed"] = max(0.7, min(speed, 1.2))
+
     return voice_settings or None
 
 
@@ -374,7 +378,7 @@ class ElevenLabsTTSService(AudioContextWordTTSService):
             model: The model name to use for synthesis.
         """
         await super().set_model(model)
-        logger.info(f"Switching TTS model to: [{model}]")
+        self.logger.info(f"Switching TTS model to: [{model}]")
         await self._disconnect()
         await self._connect()
 
@@ -409,6 +413,7 @@ class ElevenLabsTTSService(AudioContextWordTTSService):
             )
             await self._disconnect()
             await self._connect()
+            self.logger.info(f"Switching TTS voice to: [{self._voice_id}]")
         elif voice_settings_changed and self._context_id:
             # Voice settings can be updated by closing current context
             # so new one gets created with updated voice settings
@@ -455,7 +460,7 @@ class ElevenLabsTTSService(AudioContextWordTTSService):
         """Flush any pending audio and finalize the current context."""
         if not self._context_id or not self._websocket:
             return
-        logger.trace(f"{self}: flushing audio")
+        self.logger.trace(f"{self}: flushing audio")
         msg = {"context_id": self._context_id, "flush": True}
         await self._websocket.send(json.dumps(msg))
 
@@ -497,7 +502,7 @@ class ElevenLabsTTSService(AudioContextWordTTSService):
             if self._websocket and self._websocket.state is State.OPEN:
                 return
 
-            logger.debug("Connecting to ElevenLabs")
+            self.logger.debug("Connecting to ElevenLabs")
 
             voice_id = self._voice_id
             model = self.model_name
@@ -517,9 +522,9 @@ class ElevenLabsTTSService(AudioContextWordTTSService):
             language = self._settings["language"]
             if model in ELEVENLABS_MULTILINGUAL_MODELS and language is not None:
                 url += f"&language_code={language}"
-                logger.debug(f"Using language code: {language}")
+                self.logger.debug(f"Using language code: {language}")
             elif language is not None:
-                logger.warning(
+                self.logger.warning(
                     f"Language code [{language}] not applied. Language codes can only be used with multilingual models: {', '.join(sorted(ELEVENLABS_MULTILINGUAL_MODELS))}"
                 )
 
@@ -530,7 +535,7 @@ class ElevenLabsTTSService(AudioContextWordTTSService):
 
             await self._call_event_handler("on_connected")
         except Exception as e:
-            logger.error(f"{self} initialization error: {e}")
+            self.logger.error(f"{self} initialization error: {e}")
             self._websocket = None
             await self._call_event_handler("on_connection_error", f"{e}")
 
@@ -539,14 +544,14 @@ class ElevenLabsTTSService(AudioContextWordTTSService):
             await self.stop_all_metrics()
 
             if self._websocket:
-                logger.debug("Disconnecting from ElevenLabs")
+                self.logger.debug("Disconnecting from ElevenLabs")
                 # Close all contexts and the socket
                 if self._context_id:
                     await self._websocket.send(json.dumps({"close_socket": True}))
                 await self._websocket.close()
                 logger.debug("Disconnected from ElevenLabs")
         except Exception as e:
-            logger.error(f"{self} error closing websocket: {e}")
+            self.logger.error(f"{self} error closing websocket: {e}")
         finally:
             self._started = False
             self._context_id = None
@@ -670,7 +675,7 @@ class ElevenLabsTTSService(AudioContextWordTTSService):
                         logger.trace("Sending keepalive without context")
                     await self._websocket.send(json.dumps(keepalive_message))
             except websockets.ConnectionClosed as e:
-                logger.warning(f"{self} keepalive error: {e}")
+                self.logger.warning(f"{self} keepalive error: {e}")
                 break
 
     async def _send_text(self, text: str):
@@ -689,11 +694,12 @@ class ElevenLabsTTSService(AudioContextWordTTSService):
         Yields:
             Frame: Audio frames containing the synthesized speech.
         """
-        logger.debug(f"{self}: Generating TTS [{text}]")
+        self.logger.debug(f"{self}: Generating TTS [{text}]")
 
         try:
             if not self._websocket or self._websocket.state is State.CLOSED:
                 await self._connect()
+                self.logger.debug("Connected to ElevenLabs")
 
             try:
                 if not self._started:
@@ -726,13 +732,13 @@ class ElevenLabsTTSService(AudioContextWordTTSService):
                 else:
                     await self._send_text(text)
             except Exception as e:
-                logger.error(f"{self} error sending message: {e}")
+                self.logger.error(f"{self} error sending message: {e}")
                 yield TTSStoppedFrame()
                 self._started = False
                 return
             yield None
         except Exception as e:
-            logger.error(f"{self} exception: {e}")
+            self.logger.error(f"{self} exception: {e}")
 
 
 class ElevenLabsHttpTTSService(WordTTSService):
@@ -970,7 +976,7 @@ class ElevenLabsHttpTTSService(WordTTSService):
         Yields:
             Frame: Audio and control frames containing the synthesized speech.
         """
-        logger.debug(f"{self}: Generating TTS [{text}]")
+        self.logger.debug(f"{self}: Generating TTS [{text}]")
 
         # Use the with-timestamps endpoint
         url = f"{self._base_url}/v1/text-to-speech/{self._voice_id}/stream/with-timestamps"
@@ -993,9 +999,9 @@ class ElevenLabsHttpTTSService(WordTTSService):
         language = self._settings["language"]
         if self._model_name in ELEVENLABS_MULTILINGUAL_MODELS and language:
             payload["language_code"] = language
-            logger.debug(f"Using language code: {language}")
+            self.logger.debug(f"Using language code: {language}")
         elif language:
-            logger.warning(
+            self.logger.warning(
                 f"Language code [{language}] not applied. Language codes can only be used with multilingual models: {', '.join(sorted(ELEVENLABS_MULTILINGUAL_MODELS))}"
             )
 
@@ -1011,6 +1017,8 @@ class ElevenLabsHttpTTSService(WordTTSService):
         if self._settings["optimize_streaming_latency"] is not None:
             params["optimize_streaming_latency"] = self._settings["optimize_streaming_latency"]
 
+        self.logger.debug(f"ElevenLabs request - payload: {payload}, params: {params}")
+
         try:
             await self.start_ttfb_metrics()
 
@@ -1019,7 +1027,7 @@ class ElevenLabsHttpTTSService(WordTTSService):
             ) as response:
                 if response.status != 200:
                     error_text = await response.text()
-                    logger.error(f"{self} error: {error_text}")
+                    self.logger.error(f"{self} error: {error_text}")
                     yield ErrorFrame(error=f"ElevenLabs API error: {error_text}")
                     return
 
@@ -1091,7 +1099,7 @@ class ElevenLabsHttpTTSService(WordTTSService):
                     self._previous_text = text
 
         except Exception as e:
-            logger.error(f"Error in run_tts: {e}")
+            self.logger.error(f"Error in run_tts: {e}")
             yield ErrorFrame(error=str(e))
         finally:
             await self.stop_ttfb_metrics()
