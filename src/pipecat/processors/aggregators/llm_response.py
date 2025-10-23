@@ -48,6 +48,7 @@ from pipecat.frames.frames import (
     LLMTextFrame,
     OpenAILLMContextAssistantTimestampFrame,
     SpeechControlParamsFrame,
+    StartInterruptionFrame,
     StartFrame,
     TextFrame,
     TranscriptionFrame,
