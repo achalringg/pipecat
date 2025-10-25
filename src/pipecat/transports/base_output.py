@@ -84,6 +84,7 @@ class BaseOutputTransport(FrameProcessor):
         # us to send multiple streams at the same time if the transport allows
         # it.
         self._media_senders: Dict[Any, "BaseOutputTransport.MediaSender"] = {}
+        self._register_event_handler("on_output_terminated")
 
     @property
     def sample_rate(self) -> int:
@@ -301,10 +302,12 @@ class BaseOutputTransport(FrameProcessor):
             await self.start(frame)
         elif isinstance(frame, EndFrame):
             await self.stop(frame)
+            await self._call_event_handler("on_output_terminated", frame)
             # Keep pushing EndFrame down so all the pipeline stops nicely.
             await self.push_frame(frame, direction)
         elif isinstance(frame, CancelFrame):
             await self.cancel(frame)
+            await self._call_event_handler("on_output_terminated", frame)
             await self.push_frame(frame, direction)
         elif isinstance(frame, InterruptionFrame):
             await self.push_frame(frame, direction)
