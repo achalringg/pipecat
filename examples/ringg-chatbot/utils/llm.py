@@ -87,6 +87,9 @@ def initialize_llm_service(llm_provider, llm_model, temperature, **kwargs):
         session_id = kwargs.pop("session_id")
         base_url = kwargs.pop("base_url")
         pre_query_response_phrases = kwargs.pop("pre_query_response_phrases", [])
+        phone_number = kwargs.pop("phone_number", "")
+        redis_client = kwargs.pop("redis_client", None)
+        jwt_private_key = kwargs.pop("jwt_private_key", None)
 
         llm = VistaarLLMService(
             base_url=base_url,
@@ -95,7 +98,10 @@ def initialize_llm_service(llm_provider, llm_model, temperature, **kwargs):
                 target_lang=target_lang,
                 session_id=session_id,
                 pre_query_response_phrases=pre_query_response_phrases,
+                phone_number=phone_number,
             ),
+            redis_client=redis_client,
+            jwt_private_key=jwt_private_key,
             **kwargs,
         )
     else:  # Default to OpenAILLMService if llm_provider is not groq
