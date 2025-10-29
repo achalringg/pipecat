@@ -451,12 +451,14 @@ class TranscriptionMessage:
         content: The message content/text.
         user_id: Optional identifier for the user.
         timestamp: Optional timestamp when the message was created.
+        message_id: Optional unique identifier for tracking and dropping messages.
     """
 
     role: Literal["user", "assistant"]
     content: str
     user_id: Optional[str] = None
     timestamp: Optional[str] = None
+    message_id: Optional[int] = None
 
 
 @dataclass
@@ -508,6 +510,17 @@ class TranscriptionUpdateFrame(DataFrame):
     def __str__(self):
         pts = format_pts(self.pts)
         return f"{self.name}(pts: {pts}, messages: {len(self.messages)})"
+
+
+@dataclass
+class TranscriptDropFrame(DataFrame):
+    """Frame indicating previously emitted transcript chunks should be discarded.
+
+    Parameters:
+        transcript_ids: List of frame/message identifiers to drop.
+    """
+
+    transcript_ids: List[int]
 
 
 @dataclass
