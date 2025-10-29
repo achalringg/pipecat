@@ -451,6 +451,7 @@ class TranscriptionMessage:
         content: The message content/text.
         user_id: Optional identifier for the user.
         timestamp: Optional timestamp when the message was created.
+        message_id: Optional unique identifier for tracking and dropping messages.
     """
 
     role: Literal["user", "assistant"]

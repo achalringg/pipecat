@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import AsyncGenerator, Dict, Optional
 
 import httpx
+from env_config import api_config
 from loguru import logger
 
 from pipecat.frames.frames import (
@@ -22,6 +23,10 @@ from pipecat.frames.frames import (
     LLMMessagesFrame,
     LLMTextFrame,
     LLMUpdateSettingsFrame,
+)
+from pipecat.processors.aggregators.llm_response import (
+    LLMAssistantAggregatorParams,
+    LLMUserAggregatorParams,
 )
 from pipecat.processors.aggregators.openai_llm_context import (
     OpenAILLMContext,
@@ -34,11 +39,6 @@ from pipecat.services.openai.llm import (
     OpenAIContextAggregatorPair,
     OpenAIUserContextAggregator,
 )
-from pipecat.processors.aggregators.llm_response import (
-    LLMAssistantAggregatorParams,
-    LLMUserAggregatorParams,
-)
-from env_config import api_config
 from pipecat.utils.redis import create_async_redis_client
 
 
@@ -96,11 +96,10 @@ class SalesforceAgentLLMService(LLMService):
         # Initialize parent LLM service
         super().__init__(**kwargs)
         self._agent_id = agent_id
-        self._org_domain = org_domain 
+        self._org_domain = org_domain
         self._client_id = client_id
         self._client_secret = client_secret
         self._api_host = api_host
-
 
         # Validate required environment variables
         required_vars = {
@@ -145,7 +144,6 @@ class SalesforceAgentLLMService(LLMService):
         )
 
         self._schedule_session_warmup()
-        
 
     async def __aenter__(self):
         """Async context manager entry."""
@@ -237,7 +235,7 @@ class SalesforceAgentLLMService(LLMService):
             return
 
         ttl_seconds = 3600  # Default fallback
-        
+
         # Try to get expiration from expires_in parameter first
         if expires_in is not None:
             try:
@@ -246,7 +244,7 @@ class SalesforceAgentLLMService(LLMService):
             except (TypeError, ValueError):
                 logger.debug("Unable to parse expires_in parameter")
                 expires_in = None
-        
+
         # If no expires_in available, use default TTL
         if expires_in is None:
             logger.debug("No expiration info found, using default TTL")
@@ -271,7 +269,7 @@ class SalesforceAgentLLMService(LLMService):
 
     async def _get_access_token(self, *, force_refresh: bool = False) -> str:
         """Get OAuth access token using client credentials.
-        
+
         Args:
             force_refresh: If True, skip cache and fetch fresh token from Salesforce.
         """
@@ -301,15 +299,15 @@ class SalesforceAgentLLMService(LLMService):
 
     async def _make_authenticated_request(self, method: str, url: str, **kwargs):
         """Make an authenticated HTTP request with automatic token refresh on auth errors.
-        
+
         Args:
             method: HTTP method (GET, POST, DELETE, etc.)
             url: Request URL
             **kwargs: Additional arguments passed to httpx request
-            
+
         Returns:
             httpx.Response: The HTTP response
-            
+
         Raises:
             Exception: If request fails after token refresh attempt
         """
@@ -318,7 +316,7 @@ class SalesforceAgentLLMService(LLMService):
         headers = kwargs.get("headers", {})
         headers["Authorization"] = f"Bearer {access_token}"
         kwargs["headers"] = headers
-        
+
         try:
             response = await self._http_client.request(method, url, **kwargs)
             response.raise_for_status()
@@ -326,14 +324,16 @@ class SalesforceAgentLLMService(LLMService):
         except httpx.HTTPStatusError as e:
             # If authentication error, clear cache and retry with fresh token
             if e.response.status_code in (401, 403):
-                logger.warning(f"Salesforce authentication error ({e.response.status_code}), refreshing token")
+                logger.warning(
+                    f"Salesforce authentication error ({e.response.status_code}), refreshing token"
+                )
                 await self._clear_cached_access_token()
-                
+
                 # Retry with fresh token
                 fresh_token = await self._get_access_token(force_refresh=True)
                 headers["Authorization"] = f"Bearer {fresh_token}"
                 kwargs["headers"] = headers
-                
+
                 response = await self._http_client.request(method, url, **kwargs)
                 response.raise_for_status()
                 return response
@@ -359,9 +359,7 @@ class SalesforceAgentLLMService(LLMService):
 
         try:
             response = await self._make_authenticated_request(
-                "POST", session_url, 
-                headers={"Content-Type": "application/json"}, 
-                json=payload
+                "POST", session_url, headers={"Content-Type": "application/json"}, json=payload
             )
             session_data = response.json()
             session_id = session_data["sessionId"]
@@ -419,8 +417,7 @@ class SalesforceAgentLLMService(LLMService):
                 # End the session via API
                 url = f"{self._api_host}/einstein/ai-agent/v1/sessions/{session_id}"
                 await self._make_authenticated_request(
-                    "DELETE", url,
-                    headers={"x-session-end-reason": "UserRequest"}
+                    "DELETE", url, headers={"x-session-end-reason": "UserRequest"}
                 )
             except Exception as e:
                 logger.warning(f"Failed to end session {session_id}: {e}")
@@ -431,32 +428,32 @@ class SalesforceAgentLLMService(LLMService):
 
     def _extract_user_message(self, context: OpenAILLMContext) -> str:
         """Extract the last user message from context.
-        
+
         Similar to Vistaar pattern - extract only the most recent user message.
-        
+
         Args:
             context: The OpenAI LLM context containing messages.
-            
+
         Returns:
             The last user message as a string.
         """
         messages = context.get_messages()
-        
+
         # Find the last user message (iterate in reverse for efficiency)
         for message in reversed(messages):
             if message.get("role") == "user":
                 content = message.get("content", "")
-                
+
                 # Handle content that might be a list (for multimodal messages)
                 if isinstance(content, list):
                     text_parts = [
                         item.get("text", "") for item in content if item.get("type") == "text"
                     ]
                     content = " ".join(text_parts)
-                
+
                 if isinstance(content, str):
                     return content.strip()
-        
+
         return ""
 
     def _generate_sequence_id(self) -> int:
@@ -464,7 +461,9 @@ class SalesforceAgentLLMService(LLMService):
         self._sequence_counter += 1
         return self._sequence_counter
 
-    async def _stream_salesforce_response(self, session_id: str, user_message: str) -> AsyncGenerator[str, None]:
+    async def _stream_salesforce_response(
+        self, session_id: str, user_message: str
+    ) -> AsyncGenerator[str, None]:
         """Stream response from Salesforce Agent API."""
         url = f"{self._api_host}/einstein/ai-agent/v1/sessions/{session_id}/messages/stream"
 
@@ -472,15 +471,9 @@ class SalesforceAgentLLMService(LLMService):
             "message": {
                 "sequenceId": self._generate_sequence_id(),
                 "type": "Text",
-                "text": user_message
+                "text": user_message,
             },
-            "variables": [
-                {
-                    "name": "$Context.EndUserLanguage",
-                    "type": "Text",
-                    "value": "en_US"
-                }
-            ]
+            "variables": [{"name": "$Context.EndUserLanguage", "type": "Text", "value": "en_US"}],
         }
 
         # First attempt with current token
@@ -493,9 +486,11 @@ class SalesforceAgentLLMService(LLMService):
 
         try:
             logger.info(f"🌐 Salesforce API request: {user_message[:50]}...")
-            async with self._http_client.stream("POST", url, headers=headers, json=message_data) as response:
+            async with self._http_client.stream(
+                "POST", url, headers=headers, json=message_data
+            ) as response:
                 response.raise_for_status()
-                
+
                 async for line in response.aiter_lines():
                     if not line:
                         continue
@@ -525,17 +520,23 @@ class SalesforceAgentLLMService(LLMService):
         except httpx.HTTPStatusError as e:
             # If authentication error, retry with fresh token
             if e.response.status_code in (401, 403):
-                logger.warning(f"Salesforce streaming authentication error ({e.response.status_code}), refreshing token")
+                logger.warning(
+                    f"Salesforce streaming authentication error ({e.response.status_code}), refreshing token"
+                )
                 await self._clear_cached_access_token()
-                
+
                 # Retry with fresh token
                 fresh_token = await self._get_access_token(force_refresh=True)
                 headers["Authorization"] = f"Bearer {fresh_token}"
-                
-                logger.info(f"🔄 Retrying Salesforce stream with fresh token: {user_message[:50]}...")
-                async with self._http_client.stream("POST", url, headers=headers, json=message_data) as response:
+
+                logger.info(
+                    f"🔄 Retrying Salesforce stream with fresh token: {user_message[:50]}..."
+                )
+                async with self._http_client.stream(
+                    "POST", url, headers=headers, json=message_data
+                ) as response:
                     response.raise_for_status()
-                    
+
                     async for line in response.aiter_lines():
                         if not line:
                             continue
@@ -576,40 +577,41 @@ class SalesforceAgentLLMService(LLMService):
             context: The OpenAI LLM context containing messages to process.
         """
         logger.info(f"🔄 Salesforce processing context with {len(context.get_messages())} messages")
-        
+
         # Extract user message from context first
         user_message = self._extract_user_message(context)
-        
+
         if not user_message:
             logger.warning("Salesforce: No user message found in context")
             return
-        
+
         try:
             logger.info(f"🎯 Salesforce extracted query: {user_message}")
-            
-            # Start response 
+
+            # Start response
             await self.push_frame(LLMFullResponseStartFrame())
-            await self.push_frame(LLMFullResponseStartFrame(),FrameDirection.UPSTREAM)
+            await self.push_frame(LLMFullResponseStartFrame(), FrameDirection.UPSTREAM)
             await self.start_processing_metrics()
             await self.start_ttfb_metrics()
-            
+
             # Get or create session
             session_id = await self._get_or_create_session()
-            
+
             first_chunk = True
-            
+
             # Stream the response
             async for text_chunk in self._stream_salesforce_response(session_id, user_message):
                 if first_chunk:
                     await self.stop_ttfb_metrics()
                     first_chunk = False
-                
+
                 # Push each text chunk as it arrives
                 await self.push_frame(LLMTextFrame(text=text_chunk))
-            
+
         except Exception as e:
             logger.error(f"Salesforce context processing error: {type(e).__name__}: {str(e)}")
             import traceback
+
             logger.error(f"Salesforce traceback: {traceback.format_exc()}")
             raise
         finally:
@@ -627,7 +629,9 @@ class SalesforceAgentLLMService(LLMService):
         context = None
         if isinstance(frame, OpenAILLMContextFrame):
             context = frame.context
-            logger.info(f"🔍 Received OpenAILLMContextFrame with {len(context.get_messages())} messages")
+            logger.info(
+                f"🔍 Received OpenAILLMContextFrame with {len(context.get_messages())} messages"
+            )
         elif isinstance(frame, LLMMessagesFrame):
             context = OpenAILLMContext.from_messages(frame.messages)
             logger.info(f"🔍 Received LLMMessagesFrame with {len(frame.messages)} messages")
@@ -680,6 +684,7 @@ class SalesforceAgentLLMService(LLMService):
     def get_llm_adapter(self):
         """Get the LLM adapter for this service."""
         from pipecat.adapters.services.open_ai_adapter import OpenAILLMAdapter
+
         return OpenAILLMAdapter()
 
     async def close(self):

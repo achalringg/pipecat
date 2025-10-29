@@ -64,12 +64,13 @@ class BaseTranscriptProcessor(FrameProcessor):
         if not frame.transcript_ids:
             return
 
+        await self._call_event_handler("on_transcript_drop", frame)
+
         drop_ids = set(frame.transcript_ids)
         if drop_ids:
             self._processed_messages = [
                 msg for msg in self._processed_messages if msg.message_id not in drop_ids
             ]
-            await self._call_event_handler("on_transcript_drop", frame)
 
 
 class UserTranscriptProcessor(BaseTranscriptProcessor):
