@@ -49,7 +49,6 @@ from pipecat.frames.frames import (
     OpenAILLMContextAssistantTimestampFrame,
     SpeechControlParamsFrame,
     StartFrame,
-    StartInterruptionFrame,
     TextFrame,
     TranscriptDropFrame,
     TranscriptionFrame,
@@ -473,8 +472,8 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
             frame: The frame to process.
             direction: The direction of frame flow in the pipeline.
         """
-        if isinstance(frame, StartInterruptionFrame):
-            self.logger.debug("Received StartInterruptionFrame")
+        if isinstance(frame, InterruptionFrame):
+            self.logger.debug("Received InterruptionFrame")
         await super().process_frame(frame, direction)
 
         if isinstance(frame, StartFrame):
@@ -560,7 +559,7 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
                         "Triggering interruption - pushing BotInterruptionFrame and aggregation"
                     )
                     # await self.push_frame(BotInterruptionFrame(), FrameDirection.UPSTREAM)
-                    await self.push_frame(StartInterruptionFrame(), FrameDirection.DOWNSTREAM)
+                    await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
                     self.logger.debug("Pushed BotInterruptionFrame")
                 # No interruption config - normal behavior (always push aggregation)
                 await self._process_aggregation()
@@ -596,12 +595,8 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         """Notify upstream processors that pending transcripts should be dropped."""
         if self._pending_transcription_ids:
             drop_frame = TranscriptDropFrame(transcript_ids=list(self._pending_transcription_ids))
-            self.logger.debug(
-                f"Dropping {len(self._pending_transcription_ids)} transcript chunk(s) due to {reason}"
-            )
             await self.push_frame(drop_frame, FrameDirection.UPSTREAM)
         self._pending_transcription_ids.clear()
-        self._aggregation = ""
 
     async def _start(self, frame: StartFrame):
         self._create_aggregation_task()

@@ -1,3 +1,5 @@
+"""DTMF aggregator processor for collecting and flushing DTMF input digits."""
+
 import asyncio
 
 from pipecat.frames.frames import (
@@ -8,8 +10,8 @@ from pipecat.frames.frames import (
     EndFrame,
     Frame,
     InputDTMFFrame,
+    InterruptionFrame,
     StartDTMFCaptureFrame,
-    StartInterruptionFrame,
     TranscriptionFrame,
     WaitForDTMFFrame,
 )
@@ -19,10 +21,11 @@ from pipecat.utils.time import time_now_iso8601
 
 class DTMFAggregator(FrameProcessor):
     """Aggregates DTMF frames using idle wait logic.
+
     The aggregator accumulates digits from incoming InputDTMFFrame instances.
     It flushes the aggregated digits by emitting a TranscriptionFrame when:
       - No new digit arrives within the specified timeout period,
-      - The termination digit (“#”) is received, or
+      - The termination digit ("#") is received, or
       - The number of digits aggregated equals the configured 'digits' value.
     """
 
@@ -34,7 +37,9 @@ class DTMFAggregator(FrameProcessor):
         digits: int = None,
         **kwargs,
     ):
-        """:param timeout: Idle timeout in seconds before flushing the aggregated digits.
+        """Initialize the DTMF aggregator.
+
+        :param timeout: Idle timeout in seconds before flushing the aggregated digits.
         :param digits: Number of digits to aggregate before flushing.
         """
         super().__init__(**kwargs)
@@ -48,6 +53,7 @@ class DTMFAggregator(FrameProcessor):
         self._dtmf_capture_active = False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        """Process incoming frames and handle DTMF input aggregation."""
         # Handle DTMF frames.
         await super().process_frame(frame, direction)
 
@@ -69,8 +75,8 @@ class DTMFAggregator(FrameProcessor):
             self._digit_event.set()  # Trigger the timeout handler
             await self._start_dtmf_capture()
             await self.push_frame(frame, direction)
-        elif isinstance(frame, StartInterruptionFrame):
-            self.logger.debug("Received StartInterruptionFrame")
+        elif isinstance(frame, InterruptionFrame):
+            self.logger.debug("Received InterruptionFrame")
             if self._aggregation:
                 await self.flush_aggregation()
             await self._end_dtmf_capture()
@@ -108,9 +114,7 @@ class DTMFAggregator(FrameProcessor):
         if "digits" in settings:
             new_digits = settings["digits"]
             if new_digits != self._digits:
-                self.logger.debug(
-                    f"Updating DTMF digits from {self._digits} to {new_digits}"
-                )
+                self.logger.debug(f"Updating DTMF digits from {self._digits} to {new_digits}")
                 self._digits = new_digits
                 settings_changed = True
 
@@ -125,9 +129,7 @@ class DTMFAggregator(FrameProcessor):
                 new_end_on = set(end_value)
 
             if new_end_on != self._end_on:
-                self.logger.debug(
-                    f"Updating DTMF end_on from {self._end_on} to {new_end_on}"
-                )
+                self.logger.debug(f"Updating DTMF end_on from {self._end_on} to {new_end_on}")
                 self._end_on = new_end_on
                 settings_changed = True
 
@@ -142,9 +144,7 @@ class DTMFAggregator(FrameProcessor):
                 new_reset_on = set(reset_value)
 
             if new_reset_on != self._reset_on:
-                self.logger.debug(
-                    f"Updating DTMF reset_on from {self._reset_on} to {new_reset_on}"
-                )
+                self.logger.debug(f"Updating DTMF reset_on from {self._reset_on} to {new_reset_on}")
                 self._reset_on = new_reset_on
                 settings_changed = True
 
@@ -183,9 +183,7 @@ class DTMFAggregator(FrameProcessor):
     def _create_aggregation_task(self, raise_timeout: bool = False) -> None:
         """Creates the aggregation task if it hasn't been created yet."""
         if not self._aggregation_task:
-            self._aggregation_task = self.create_task(
-                self._aggregation_task_handler(raise_timeout)
-            )
+            self._aggregation_task = self.create_task(self._aggregation_task_handler(raise_timeout))
 
     async def _stop_aggregation_task(self) -> None:
         """Stops the aggregation task."""
@@ -198,9 +196,7 @@ class DTMFAggregator(FrameProcessor):
         while True:
             try:
                 # Wait for a new digit signal with a timeout.
-                await asyncio.wait_for(
-                    self._digit_event.wait(), timeout=self._idle_timeout
-                )
+                await asyncio.wait_for(self._digit_event.wait(), timeout=self._idle_timeout)
                 self._digit_event.clear()
             except asyncio.TimeoutError:
                 # No new digit arrived within the timeout period; flush if needed
@@ -216,7 +212,7 @@ class DTMFAggregator(FrameProcessor):
             aggregated_frame.metadata["push_aggregation"] = True
 
             # Send interruption frame (as per original design)
-            await self.push_frame(StartInterruptionFrame(), FrameDirection.DOWNSTREAM)
+            await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
 
             # Push the transcription frame
             await self.push_frame(aggregated_frame, FrameDirection.DOWNSTREAM)
