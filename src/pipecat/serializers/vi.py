@@ -43,7 +43,6 @@ class VIFrameSerializer(FrameSerializer):
     - 16-bit Linear PCM encoding
     - Base64 encoded audio payloads
     - JSON message format for control and media events
-    - Chunk size: 1.6 KB - 50 KB, multiples of 160 bytes (each 160 bytes = 10ms audio)
     - Bitrate: 128 Kbps
 
     Events (VI → Endpoint):
@@ -68,18 +67,11 @@ class VIFrameSerializer(FrameSerializer):
             vi_sample_rate: Sample rate used by VI, defaults to 8000 Hz (telephony standard).
             sample_rate: Optional override for pipeline input sample rate.
             auto_hang_up: Whether to automatically terminate call on EndFrame.
-            validate_chunk_size: Whether to validate chunk sizes (1.6KB-50KB, multiples of 160).
         """
 
         vi_sample_rate: int = 8000
         sample_rate: Optional[int] = None
         auto_hang_up: bool = False
-        validate_chunk_size: bool = True
-
-    # Chunk size constraints per VI documentation
-    MIN_CHUNK_SIZE = 1600  # 1.6 KB (~100 ms audio)
-    MAX_CHUNK_SIZE = 51200  # 50 KB
-    CHUNK_ALIGNMENT = 160  # Must be multiple of 160 bytes (10 ms audio)
 
     def __init__(
         self,
@@ -120,40 +112,6 @@ class VIFrameSerializer(FrameSerializer):
             frame: The StartFrame containing pipeline configuration.
         """
         self._sample_rate = self._params.sample_rate or frame.audio_in_sample_rate
-
-    def _validate_chunk_size(self, chunk_size: int) -> bool:
-        """Validate chunk size according to VI requirements.
-
-        Args:
-            chunk_size: Size of the audio chunk in bytes.
-
-        Returns:
-            True if chunk size is valid, False otherwise.
-        """
-        if not self._params.validate_chunk_size:
-            return True
-
-        # Check minimum and maximum bounds
-        if chunk_size < self.MIN_CHUNK_SIZE:
-            logger.warning(
-                f"VI chunk size {chunk_size} bytes is below minimum {self.MIN_CHUNK_SIZE} bytes (~100ms)"
-            )
-            return False
-
-        if chunk_size > self.MAX_CHUNK_SIZE:
-            logger.warning(
-                f"VI chunk size {chunk_size} bytes exceeds maximum {self.MAX_CHUNK_SIZE} bytes"
-            )
-            return False
-
-        # Check alignment (must be multiple of 160 bytes)
-        if chunk_size % self.CHUNK_ALIGNMENT != 0:
-            logger.warning(
-                f"VI chunk size {chunk_size} bytes is not a multiple of {self.CHUNK_ALIGNMENT} bytes (10ms audio)"
-            )
-            return False
-
-        return True
 
     async def serialize(self, frame: Frame) -> str | bytes | None:
         """Serializes a Pipecat frame to VI WebSocket format.
@@ -198,13 +156,6 @@ class VIFrameSerializer(FrameSerializer):
             serialized_data = await self._resampler.resample(
                 data, frame.sample_rate, self._vi_sample_rate
             )
-
-            # Validate chunk size according to VI requirements
-            chunk_size = len(serialized_data)
-            if not self._validate_chunk_size(chunk_size):
-                logger.warning(
-                    f"VI: Audio chunk size {chunk_size} bytes does not meet VI requirements, sending anyway"
-                )
 
             # Encode as base64 for transmission
             payload = base64.b64encode(serialized_data).decode("ascii")
@@ -293,10 +244,6 @@ class VIFrameSerializer(FrameSerializer):
                 logger.debug(
                     f"VI DESERIALIZE: Received audio from VI - {chunk_size} bytes at {self._vi_sample_rate}Hz"
                 )
-
-                # Validate chunk size (warning only, don't reject)
-                if self._params.validate_chunk_size:
-                    self._validate_chunk_size(chunk_size)
 
             except Exception as e:
                 logger.error(f"VI DESERIALIZE: Error decoding VI audio payload: {e}")
