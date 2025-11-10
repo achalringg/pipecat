@@ -299,7 +299,7 @@ class BaseInputTransport(FrameProcessor):
             await self._handle_user_interruption(VADState.QUIET, emulated=True)
         elif isinstance(frame, VADParamsUpdateFrame):
             if self.vad_analyzer:
-                self.vad_analyzer.set_params(frame.params)
+                self.vad_analyzer.set_params(frame.params, self.logger)
                 speech_frame = SpeechControlParamsFrame(
                     vad_params=frame.params,
                     turn_params=self._params.turn_analyzer.params
@@ -445,7 +445,10 @@ class BaseInputTransport(FrameProcessor):
             await self._handle_user_interruption(VADState.QUIET)
 
     async def _run_turn_analyzer(
-        self, frame: InputAudioRawFrame, vad_state: VADState, previous_vad_state: VADState
+        self,
+        frame: InputAudioRawFrame,
+        vad_state: VADState,
+        previous_vad_state: VADState,
     ):
         """Run turn analysis on audio frame and handle results."""
         is_speech = vad_state == VADState.SPEAKING or vad_state == VADState.STARTING
