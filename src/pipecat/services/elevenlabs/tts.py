@@ -14,7 +14,17 @@ import asyncio
 import base64
 import json
 import uuid
-from typing import Any, AsyncGenerator, Dict, List, Literal, Mapping, Optional, Tuple, Union
+from typing import (
+    Any,
+    AsyncGenerator,
+    Dict,
+    List,
+    Literal,
+    Mapping,
+    Optional,
+    Tuple,
+    Union,
+)
 
 import aiohttp
 from loguru import logger
@@ -157,7 +167,13 @@ def build_elevenlabs_voice_settings(
     Returns:
         Dictionary of voice settings or None if no valid settings are provided.
     """
-    voice_setting_keys = ["stability", "similarity_boost", "style", "use_speaker_boost", "speed"]
+    voice_setting_keys = [
+        "stability",
+        "similarity_boost",
+        "style",
+        "use_speaker_boost",
+        "speed",
+    ]
 
     voice_settings = {}
     for key in voice_setting_keys:
@@ -530,7 +546,9 @@ class ElevenLabsTTSService(AudioContextWordTTSService):
 
             # Set max websocket message size to 16MB for large audio responses
             self._websocket = await websocket_connect(
-                url, max_size=16 * 1024 * 1024, additional_headers={"xi-api-key": self._api_key}
+                url,
+                max_size=16 * 1024 * 1024,
+                additional_headers={"xi-api-key": self._api_key},
             )
 
             await self._call_event_handler("on_connected")
@@ -549,7 +567,7 @@ class ElevenLabsTTSService(AudioContextWordTTSService):
                 if self._context_id:
                     await self._websocket.send(json.dumps({"close_socket": True}))
                 await self._websocket.close()
-                logger.debug("Disconnected from ElevenLabs")
+                self.logger.debug("Disconnected from ElevenLabs")
         except Exception as e:
             self.logger.error(f"{self} error closing websocket: {e}")
         finally:

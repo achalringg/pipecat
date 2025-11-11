@@ -241,6 +241,7 @@ class SonioxSTTService(STTService):
             if self._receive_task != asyncio.current_task():
                 await self._receive_task
             self._receive_task = None
+        self.logger.debug("Disconnected from Soniox STT")
 
     async def stop(self, frame: EndFrame):
         """Stop the Soniox STT websocket connection.
@@ -382,7 +383,10 @@ class SonioxSTTService(STTService):
 
                 if self._final_transcription_buffer or non_final_transcription:
                     final_text = "".join(
-                        map(lambda token: token["text"], self._final_transcription_buffer)
+                        map(
+                            lambda token: token["text"],
+                            self._final_transcription_buffer,
+                        )
                     )
                     non_final_text = "".join(
                         map(lambda token: token["text"], non_final_transcription)
