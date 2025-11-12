@@ -54,7 +54,7 @@ BOT_VAD_STOP_SECS = 0.30
 # detect end-of-speech sooner to improve responsiveness for the
 # user’s first short reply. Keep conservative to avoid mid-utterance
 # false stops when TTS streams quickly.
-FIRST_BOT_VAD_STOP_SECS = 0.08
+FIRST_BOT_VAD_STOP_SECS = 0.12
 
 
 class BaseOutputTransport(FrameProcessor):

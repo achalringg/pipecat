@@ -4,25 +4,42 @@
 # SPDX-License-Identifier: BSD 2-Clause License
 #
 
-"""ElevenLabs speech-to-text service implementation.
+"""ElevenLabs speech-to-text service implementations."""
 
-This module provides integration with ElevenLabs' Speech-to-Text API for transcription
-using segmented audio processing. The service uploads audio files and receives
-transcription results directly.
-"""
-
+import asyncio
+import base64
 import io
-from typing import AsyncGenerator, Optional
+import json
+import urllib.parse
+from typing import Any, AsyncGenerator, Dict, Literal, Optional
 
 import aiohttp
 from loguru import logger
 from pydantic import BaseModel
 
-from pipecat.frames.frames import ErrorFrame, Frame, TranscriptionFrame
-from pipecat.services.stt_service import SegmentedSTTService
+from pipecat.frames.frames import (
+    CancelFrame,
+    EndFrame,
+    ErrorFrame,
+    Frame,
+    InterimTranscriptionFrame,
+    StartFrame,
+    TranscriptionFrame,
+    UserStartedSpeakingFrame,
+    UserStoppedSpeakingFrame,
+)
+from pipecat.processors.frame_processor import FrameDirection
+from pipecat.services.stt_service import SegmentedSTTService, WebsocketSTTService
 from pipecat.transcriptions.language import Language
 from pipecat.utils.time import time_now_iso8601
 from pipecat.utils.tracing.service_decorators import traced_stt
+
+try:
+    from websockets.asyncio.client import connect as websocket_connect
+    from websockets.protocol import State
+except ModuleNotFoundError:
+    websocket_connect = None  # type: ignore[assignment]
+    State = None  # type: ignore[assignment]
 
 
 def language_to_elevenlabs_language(language: Language) -> Optional[str]:
@@ -148,6 +165,19 @@ def language_to_elevenlabs_language(language: Language) -> Optional[str]:
         result = base_code if base_code in BASE_LANGUAGES.values() else None
 
     return result
+
+
+def elevenlabs_language_code_to_language(language_code: Optional[str]) -> Optional[Language]:
+    """Convert an ElevenLabs language code back to a Language enum value."""
+    if not language_code:
+        return None
+
+    normalized = language_code.lower()
+    for language in Language:
+        code = language_to_elevenlabs_language(language)
+        if code and code.lower() == normalized:
+            return language
+    return None
 
 
 class ElevenLabsSTTService(SegmentedSTTService):
@@ -337,3 +367,376 @@ class ElevenLabsSTTService(SegmentedSTTService):
         except Exception as e:
             self.logger.error(f"ElevenLabs STT error: {e}")
             yield ErrorFrame(f"ElevenLabs STT error: {str(e)}")
+
+
+class ElevenLabsRealtimeSTTService(WebsocketSTTService):
+    """Realtime speech-to-text service using ElevenLabs Scribe v2 WebSocket API."""
+
+    class InputParams(BaseModel):
+        """Realtime connection parameters derived from ElevenLabs documentation."""
+
+        language: Optional[Language] = None
+        commit_strategy: Literal["manual", "vad"] = "manual"
+        vad_silence_threshold_secs: Optional[float] = None
+        vad_threshold: Optional[float] = None
+        min_speech_duration_ms: Optional[int] = None
+        min_silence_duration_ms: Optional[int] = None
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        sample_rate: Optional[int] = None,
+        model: str = "scribe_v2_realtime",
+        url: str = "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+        params: Optional["ElevenLabsRealtimeSTTService.InputParams"] = None,
+        reconnect_on_error: bool = True,
+        **kwargs,
+    ):
+        """Initialize the realtime STT service.
+
+        Args:
+            api_key: ElevenLabs API key for authentication.
+            sample_rate: Optional input sample rate. Defaults to pipeline sample rate.
+            model: Scribe realtime model identifier.
+            url: WebSocket endpoint for realtime transcription.
+            params: Optional realtime configuration options.
+            reconnect_on_error: Whether to auto-reconnect on transient failures.
+            **kwargs: Additional arguments forwarded to WebsocketSTTService.
+        """
+        if websocket_connect is None or State is None:
+            logger.error(
+                "In order to use ElevenLabsRealtimeSTTService, you need to "
+                "`pip install pipecat-ai[elevenlabs]` (websockets extra)."
+            )
+            raise ModuleNotFoundError("Missing optional dependency: websockets")
+
+        super().__init__(sample_rate=sample_rate, reconnect_on_error=reconnect_on_error, **kwargs)
+
+        self._api_key = api_key
+        self._url = url
+        self.set_model_name(model)
+        self._model = model
+        self._params = params or ElevenLabsRealtimeSTTService.InputParams()
+        self._language_override = self._params.language
+        self._encoding = None
+        self._receive_task: Optional[asyncio.Task] = None
+        self._pending_final_message: Optional[Dict[str, Any]] = None
+        self._pending_final_task: Optional[asyncio.Task] = None
+        self._timestamp_merge_delay_s = 0.25
+        self._ttfb_started = False
+
+    @property
+    def commit_strategy(self) -> str:
+        """Return the configured commit strategy (manual or vad)."""
+        return (self._params.commit_strategy or "manual").lower()
+
+    def can_generate_metrics(self) -> bool:
+        """Realtime ElevenLabs service supports latency metrics."""
+        return True
+
+    async def start(self, frame: StartFrame):
+        """Start the realtime STT service and establish WebSocket connection."""
+        await super().start(frame)
+        self._encoding = self._determine_encoding(self.sample_rate)
+        await self._connect()
+
+    async def stop(self, frame: EndFrame):
+        """Stop the realtime STT service and close WebSocket connection."""
+        await super().stop(frame)
+        await self._disconnect()
+
+    async def cancel(self, frame: CancelFrame):
+        """Cancel the realtime STT service and close WebSocket connection."""
+        await super().cancel(frame)
+        await self._disconnect()
+
+    async def set_language(self, language: Language):
+        """Update preferred transcription language (requires reconnect)."""
+        self._language_override = language
+        self._params.language = language
+        if self._websocket:
+            await self._disconnect()
+            await self._connect()
+
+    async def set_model(self, model: str):
+        """Set the STT model and reconnect the WebSocket."""
+        await super().set_model(model)
+        self._model = model
+        if self._websocket:
+            await self._disconnect()
+            await self._connect()
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        """Process frames and handle VAD events for commit strategy."""
+        await super().process_frame(frame, direction)
+
+        if isinstance(frame, UserStartedSpeakingFrame):
+            if frame.emulated:
+                return
+            self._ttfb_started = False
+            await self.start_processing_metrics()
+        elif isinstance(frame, UserStoppedSpeakingFrame):
+            if frame.emulated:
+                return
+            if self.commit_strategy == "manual":
+                await self._send_commit()
+
+    async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame, None]:
+        """Stream audio chunks over the ElevenLabs realtime WebSocket."""
+        if not audio:
+            yield None
+            return
+
+        await self._ensure_connection()
+        await self._send_audio_chunk(audio)
+        yield None
+
+    async def _ensure_connection(self):
+        if not self._websocket or self._websocket.state is State.CLOSED:
+            await self._connect()
+
+    async def _connect(self):
+        await self._connect_websocket()
+        if self._websocket and not self._receive_task:
+            self._receive_task = asyncio.create_task(self._receive_task_handler(self._report_error))
+
+    async def _disconnect(self):
+        if self._receive_task:
+            await self.cancel_task(self._receive_task)
+            self._receive_task = None
+
+        await self._clear_pending_final()
+        await self._disconnect_websocket()
+
+    async def _connect_websocket(self):
+        try:
+            if self._websocket and self._websocket.state is State.OPEN:
+                return
+
+            ws_url = self._build_websocket_url()
+            headers = {"xi-api-key": self._api_key}
+            self.logger.debug(f"Connecting to ElevenLabs realtime STT at {ws_url}")
+            self._websocket = await websocket_connect(ws_url, additional_headers=headers)
+            await self._call_event_handler("on_connected")
+        except Exception as e:
+            self.logger.error(f"{self} unable to connect to ElevenLabs realtime STT: {e}")
+            self._websocket = None
+            await self._call_event_handler("on_connection_error", f"{e}")
+
+    async def _disconnect_websocket(self):
+        try:
+            await self.stop_all_metrics()
+            if self._websocket and self._websocket.state is State.OPEN:
+                self.logger.debug("Disconnecting from ElevenLabs realtime STT")
+                await self._websocket.close()
+        except Exception as e:
+            self.logger.error(f"{self} error closing ElevenLabs realtime websocket: {e}")
+        finally:
+            self._websocket = None
+            await self._call_event_handler("on_disconnected")
+
+    async def _receive_messages(self):
+        async for message in self._get_websocket():
+            await self._process_event(message)
+
+    def _get_websocket(self):
+        if not self._websocket:
+            raise RuntimeError("ElevenLabs realtime websocket not connected")
+        return self._websocket
+
+    async def _process_event(self, message: Any):
+        try:
+            data = json.loads(message)
+        except json.JSONDecodeError:
+            self.logger.warning(f"ElevenLabs realtime STT sent invalid JSON: {message}")
+            return
+
+        message_type = data.get("message_type")
+
+        if message_type == "session_started":
+            self.logger.debug("ElevenLabs realtime session started")
+            return
+
+        if message_type == "partial_transcript":
+            await self._emit_partial_transcript(data)
+        elif message_type == "committed_transcript":
+            await self._handle_committed_transcript(data)
+        elif message_type == "committed_transcript_with_timestamps":
+            await self._handle_committed_transcript_with_timestamps(data)
+        elif message_type in {
+            "auth_error",
+            "quota_exceeded",
+            "transcriber_error",
+            "input_error",
+            "error",
+        }:
+            fatal = message_type in {"auth_error", "quota_exceeded", "error"}
+            description = data.get("error", data)
+            await self.push_error(
+                ErrorFrame(f"ElevenLabs realtime error: {description}", fatal=fatal)
+            )
+        else:
+            self.logger.debug(f"Unhandled ElevenLabs realtime message: {data}")
+
+    async def _emit_partial_transcript(self, data: Dict[str, Any]):
+        text = (data.get("text") or data.get("transcript") or "").strip()
+        if not text:
+            return
+
+        language = (
+            elevenlabs_language_code_to_language(data.get("language_code"))
+            or self._language_override
+        )
+        await self.stop_ttfb_metrics()
+
+        await self.push_frame(
+            InterimTranscriptionFrame(
+                text,
+                self._user_id,
+                time_now_iso8601(),
+                language,
+                result=data,
+            )
+        )
+
+    async def _handle_committed_transcript(self, data: Dict[str, Any]):
+        if self._pending_final_message:
+            await self._emit_transcription(self._pending_final_message)
+            self._pending_final_message = None
+
+        self._pending_final_message = data
+        await self._schedule_pending_final_emit()
+
+    async def _handle_committed_transcript_with_timestamps(self, data: Dict[str, Any]):
+        if self._pending_final_message:
+            merged = {**self._pending_final_message, **data}
+            await self._emit_transcription(merged)
+            await self._clear_pending_final()
+        else:
+            await self._emit_transcription(data)
+
+    async def _schedule_pending_final_emit(self):
+        await self._clear_pending_final(timer_only=True)
+        self._pending_final_task = asyncio.create_task(self._emit_pending_after_delay())
+
+    async def _emit_pending_after_delay(self):
+        try:
+            await asyncio.sleep(self._timestamp_merge_delay_s)
+            if self._pending_final_message:
+                await self._emit_transcription(self._pending_final_message)
+                self._pending_final_message = None
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self._pending_final_task = None
+
+    async def _clear_pending_final(self, timer_only: bool = False):
+        if self._pending_final_task:
+            await self.cancel_task(self._pending_final_task)
+            self._pending_final_task = None
+
+        if not timer_only:
+            self._pending_final_message = None
+
+    async def _emit_transcription(self, data: Dict[str, Any]):
+        text = (data.get("text") or data.get("transcript") or "").strip()
+        if not text:
+            return
+
+        language = (
+            elevenlabs_language_code_to_language(data.get("language_code"))
+            or self._language_override
+        )
+        await self.stop_ttfb_metrics()
+
+        frame = TranscriptionFrame(
+            text,
+            self._user_id,
+            time_now_iso8601(),
+            language,
+            result=data,
+        )
+
+        await self.push_frame(frame)
+        await self._handle_transcription(text, True, language)
+        await self.stop_processing_metrics()
+
+    async def _send_audio_chunk(self, audio: bytes):
+        if not audio or not self._websocket:
+            return
+
+        if not self._ttfb_started:
+            await self.start_ttfb_metrics()
+            self._ttfb_started = True
+
+        payload = {
+            "message_type": "input_audio_chunk",
+            "audio_base_64": base64.b64encode(audio).decode("ascii"),
+            "commit": False,
+            "sample_rate": self.sample_rate,
+        }
+        await self._websocket.send(json.dumps(payload))
+
+    async def _send_commit(self):
+        if not self._websocket:
+            return
+        payload = {
+            "message_type": "input_audio_chunk",
+            "audio_base_64": "",
+            "commit": True,
+            "sample_rate": self.sample_rate,
+        }
+        await self._websocket.send(json.dumps(payload))
+
+    def _build_websocket_url(self) -> str:
+        if not self.sample_rate:
+            raise ValueError(
+                "ElevenLabs realtime STT requires a valid sample rate (start() must run first)."
+            )
+
+        params = {
+            "model_id": self._model,
+            "encoding": self._encoding or "pcm_16000",
+            "sample_rate": str(self.sample_rate),
+            "commit_strategy": self.commit_strategy,
+        }
+
+        language_code = (
+            language_to_elevenlabs_language(self._language_override)
+            if self._language_override
+            else None
+        )
+        if language_code:
+            params["language_code"] = language_code
+
+        if self._params.vad_silence_threshold_secs is not None:
+            params["vad_silence_threshold_secs"] = str(self._params.vad_silence_threshold_secs)
+        if self._params.vad_threshold is not None:
+            params["vad_threshold"] = str(self._params.vad_threshold)
+        if self._params.min_speech_duration_ms is not None:
+            params["min_speech_duration_ms"] = str(self._params.min_speech_duration_ms)
+        if self._params.min_silence_duration_ms is not None:
+            params["min_silence_duration_ms"] = str(self._params.min_silence_duration_ms)
+
+        return f"{self._url}?{urllib.parse.urlencode(params)}"
+
+    def _determine_encoding(self, sample_rate: int) -> str:
+        if not sample_rate:
+            raise ValueError("ElevenLabs realtime STT requires a valid sample rate.")
+
+        supported_rates = {8000, 16000, 22050, 24000, 44100, 48000}
+        if sample_rate not in supported_rates:
+            raise ValueError(
+                f"ElevenLabs realtime STT supports sample rates {sorted(supported_rates)}. "
+                f"Received {sample_rate} Hz."
+            )
+        return f"pcm_{sample_rate}"
+
+    @traced_stt
+    async def _handle_transcription(
+        self, transcript: str, is_final: bool, language: Optional[Language] = None
+    ):
+        """Handle a transcription result with tracing."""
+        # Metrics are stopped by the caller when needed.
+        return

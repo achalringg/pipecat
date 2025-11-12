@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - It is now possible to start a bot from the `/start` endpoint when using the
   runner Daily's transport. This follows the Pipecat Cloud format with
   `createDailyRoom` and `body` fields in the POST request body.
+- Added `ElevenLabsRealtimeSTTService`, enabling native integration with the
+  `scribe_v2_realtime` WebSocket API (manual and VAD commit strategies, partial
+  frames, and word-timestamp forwarding).
 
 - Added an ellipsis character (`…`) to the end of sentence detection in the
   string utils.
