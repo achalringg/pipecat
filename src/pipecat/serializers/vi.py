@@ -173,6 +173,8 @@ class VIFrameSerializer(FrameSerializer):
                 },
             }
 
+            logger.debug(f"VI: Sending media event {message} for stream_id: {self._stream_id}")
+
             return json.dumps(message)
 
         elif isinstance(frame, (TransportMessageFrame, TransportMessageUrgentFrame)):
