@@ -34,7 +34,7 @@ from pipecat.frames.frames import (
 )
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.stt_service import SegmentedSTTService, WebsocketSTTService
-from pipecat.transcriptions.language import Language
+from pipecat.transcriptions.language import Language, resolve_language
 from pipecat.utils.time import time_now_iso8601
 from pipecat.utils.tracing.service_decorators import traced_stt
 
@@ -61,7 +61,7 @@ def language_to_elevenlabs_language(language: Language) -> Optional[str]:
     Returns:
         The corresponding ElevenLabs language code, or None if not supported.
     """
-    BASE_LANGUAGES = {
+    LANGUAGE_MAP = {
         Language.AF: "afr",  # Afrikaans
         Language.AM: "amh",  # Amharic
         Language.AR: "ara",  # Arabic
@@ -163,21 +163,7 @@ def language_to_elevenlabs_language(language: Language) -> Optional[str]:
         Language.ZU: "zul",  # Zulu
     }
 
-    result = BASE_LANGUAGES.get(language)
-
-    # If not found in base languages, try to find the base language from a variant
-    # For example, Language.EN_US (value "en-US") -> Language("en") -> "eng"
-    if not result:
-        lang_str = str(language.value)
-        base_code = lang_str.split("-")[0]  # Get "en" from "en-US"
-        try:
-            base_language = Language(base_code)
-            result = BASE_LANGUAGES.get(base_language)
-        except (ValueError, KeyError):
-            # If base language not found in Language enum, return None
-            result = None
-
-    return result
+    return resolve_language(language, LANGUAGE_MAP, use_base_code=False)
 
 
 class ElevenLabsSTTService(SegmentedSTTService):
@@ -365,8 +351,8 @@ class ElevenLabsSTTService(SegmentedSTTService):
                 )
 
         except Exception as e:
-            logger.error(f"ElevenLabs STT error: {e}")
-            yield ErrorFrame(f"ElevenLabs STT error: {str(e)}")
+            logger.error(f"{self} exception: {e}")
+            yield ErrorFrame(error=f"{self} error: {e}")
 
 
 def audio_format_from_sample_rate(sample_rate: int) -> str:
@@ -414,12 +400,6 @@ class ElevenLabsRealtimeSTTService(WebsocketSTTService):
 
     By default, uses manual commit strategy where Pipecat's VAD controls when to
     commit transcript segments, providing consistency with other STT services.
-
-    Important:
-        When using manual commit strategy with Pipecat's VAD, it is recommended to set
-        the VAD `stop_secs` parameter to at least 0.5 seconds. Lower values may result
-        in incomplete transcriptions due to a known limitation in the ElevenLabs model
-        where audio sent near the commit boundary may not be fully processed.
     """
 
     class InputParams(BaseModel):
@@ -436,11 +416,6 @@ class ElevenLabsRealtimeSTTService(WebsocketSTTService):
                 Only used when commit_strategy is VAD. None uses ElevenLabs default.
             min_silence_duration_ms: Minimum silence duration for VAD (50-2000ms).
                 Only used when commit_strategy is VAD. None uses ElevenLabs default.
-
-        Note:
-            When using manual commit strategy, ensure Pipecat's VAD `stop_secs` is set to
-            at least 0.5 seconds to avoid incomplete transcriptions. This is a known
-            limitation of the ElevenLabs model.
         """
 
         language_code: Optional[str] = None
@@ -469,10 +444,6 @@ class ElevenLabsRealtimeSTTService(WebsocketSTTService):
             sample_rate: Audio sample rate in Hz. If not provided, uses the pipeline's rate.
             params: Configuration parameters for the STT service.
             **kwargs: Additional arguments passed to WebsocketSTTService.
-
-        Note:
-            When using manual commit strategy (default), configure Pipecat's VAD with
-            `stop_secs` of at least 0.5 seconds to ensure complete transcriptions.
         """
         super().__init__(
             sample_rate=sample_rate,
@@ -746,12 +717,7 @@ class ElevenLabsRealtimeSTTService(WebsocketSTTService):
             logger.error(f"ElevenLabs input error: {error_msg}")
             await self.push_error(ErrorFrame(f"Input error: {error_msg}"))
 
-        elif message_type in [
-            "auth_error",
-            "quota_exceeded",
-            "transcriber_error",
-            "error",
-        ]:
+        elif message_type in ["auth_error", "quota_exceeded", "transcriber_error", "error"]:
             error_msg = data.get("error", data.get("message", "Unknown error"))
             logger.error(f"ElevenLabs error ({message_type}): {error_msg}")
             await self.push_error(ErrorFrame(f"{message_type}: {error_msg}"))
