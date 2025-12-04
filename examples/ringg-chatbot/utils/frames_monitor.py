@@ -6,6 +6,7 @@ from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
     Frame,
+    LLMProcessingInitiatedFrame,
     UserStoppedSpeakingFrame,
     VADParamsUpdateFrame,
 )
@@ -32,7 +33,7 @@ class BotSpeakingFrameMonitor(FrameProcessor):
                     VADParamsUpdateFrame(self.vad_params_idle), FrameDirection.UPSTREAM
                 )
 
-            elif isinstance(frame, (BotStartedSpeakingFrame, UserStoppedSpeakingFrame)):
+            elif isinstance(frame, (BotStartedSpeakingFrame, LLMProcessingInitiatedFrame)):
                 await self.push_frame(
                     VADParamsUpdateFrame(self.vad_params_speaking), FrameDirection.UPSTREAM
                 )

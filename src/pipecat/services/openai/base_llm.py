@@ -206,12 +206,13 @@ class BaseOpenAILLMService(LLMService):
         params = self.build_chat_completion_params(params_from_context)
 
         await self.start_connection_metrics()
-        
+
         try:
             if self._retry_on_timeout:
                 try:
                     chunks = await asyncio.wait_for(
-                        self._client.chat.completions.create(**params), timeout=self._retry_timeout_secs
+                        self._client.chat.completions.create(**params),
+                        timeout=self._retry_timeout_secs,
                     )
                     await self.stop_connection_metrics(success=True, connection_type="http")
                     return chunks
@@ -444,13 +445,8 @@ class BaseOpenAILLMService(LLMService):
         """Process frames for LLM completion requests.
 
                 Handles OpenAILLMContextFrame, LLMContextFrame, LLMMessagesFrame,
-        <<<<<<< HEAD
                 and LLMUpdateSettingsFrame to trigger LLM completions and manage
                 settings.
-        =======
-                VisionImageRawFrame, and LLMUpdateSettingsFrame to trigger LLM
-                completions and manage settings.
-        >>>>>>> dv-stage
 
         Args:
                     frame: The frame to process.

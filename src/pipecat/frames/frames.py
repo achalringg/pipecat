@@ -587,6 +587,18 @@ class LLMRunFrame(DataFrame):
 
 
 @dataclass
+class LLMProcessingInitiatedFrame(SystemFrame):
+    """Frame indicating that LLM processing has been initiated.
+
+    Emitted by context aggregators when they push a context frame to the LLM,
+    signaling that LLM processing is about to begin. This frame flows downstream
+    through the pipeline, allowing processors to react to the LLM being triggered.
+    """
+
+    pass
+
+
+@dataclass
 class WarmupLLMFrame(DataFrame):
     """Frame to trigger prompt caching/warmup in supported LLM providers.
 

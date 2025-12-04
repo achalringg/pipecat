@@ -42,6 +42,7 @@ from pipecat.frames.frames import (
     LLMMessagesAppendFrame,
     LLMMessagesFrame,
     LLMMessagesUpdateFrame,
+    LLMProcessingInitiatedFrame,
     LLMRunFrame,
     LLMSetToolChoiceFrame,
     LLMSetToolsFrame,
@@ -346,6 +347,7 @@ class LLMContextResponseAggregator(BaseLLMResponseAggregator):
         Args:
             direction: The direction to push the frame (upstream or downstream).
         """
+        await self.push_frame(LLMProcessingInitiatedFrame(), direction)
         frame = self._get_context_frame()
         await self.push_frame(frame, direction)
 
@@ -529,6 +531,8 @@ class LLMUserContextAggregator(LLMContextResponseAggregator):
         """Process the current aggregation and push it downstream."""
         aggregation = self._aggregation
         await self.reset()
+        # Notify the BotSpeakingFrameMonitor to update the vad params
+        await self.push_frame(LLMProcessingInitiatedFrame())
         await self.handle_aggregation(aggregation)
         frame = OpenAILLMContextFrame(self._context)
         self.logger.debug("Pushing aggregation frame:")
