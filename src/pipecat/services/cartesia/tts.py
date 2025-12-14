@@ -419,7 +419,7 @@ class CartesiaTTSService(AudioContextWordTTSService):
                 logger.debug("Disconnecting from Cartesia")
                 await self._websocket.close()
         except Exception as e:
-            logger.error(f"{self} error closing websocket: {e}")
+            self.logger.error(f"{self} error closing websocket: {e}")
         finally:
             self._context_id = None
             self._websocket = None
@@ -472,13 +472,13 @@ class CartesiaTTSService(AudioContextWordTTSService):
                 )
                 await self.append_to_audio_context(msg["context_id"], frame)
             elif msg["type"] == "error":
-                logger.error(f"{self} error: {msg}")
+                self.logger.error("{} error: {}", self, msg)
                 await self.push_frame(TTSStoppedFrame())
                 await self.stop_all_metrics()
                 await self.push_error(ErrorFrame(f"{self} error: {msg['error']}"))
                 self._context_id = None
             else:
-                logger.error(f"{self} error, unknown message type: {msg}")
+                self.logger.error("{} error, unknown message type: {}", self, msg)
 
     async def _receive_messages(self):
         while True:
