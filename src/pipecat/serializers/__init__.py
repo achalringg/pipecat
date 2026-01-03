@@ -1,4 +1,5 @@
 from .base_serializer import FrameSerializer, FrameSerializerType
+from .asterisk import AsteriskFrameSerializer
 from .convox import ConVoxFrameSerializer
 from .custom import CustomFrameSerializer
 from .exotel import ExotelFrameSerializer
@@ -10,6 +11,7 @@ from .vi import VIFrameSerializer
 __all__ = [
     "FrameSerializer",
     "FrameSerializerType",
+    "AsteriskFrameSerializer",
     "ConVoxFrameSerializer",
     "CustomFrameSerializer",
     "ExotelFrameSerializer",
