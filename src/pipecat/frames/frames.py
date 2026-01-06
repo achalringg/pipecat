@@ -1056,6 +1056,38 @@ class MetricsFrame(SystemFrame):
 
 
 @dataclass
+class FunctionCallTrackingFrame(SystemFrame):
+    """Frame for tracking completed function call execution details.
+    
+    Emitted when functions complete to track timing, parameters, 
+    responses, and status for analytics and debugging.
+    
+    Parameters:
+        message_id: ID of the transcript message that triggered this function
+        function_name: Name of the function being called
+        function_type: Type of function ('pre_call' or 'on_call')
+        node_id: Flow node that triggered the function (optional)
+        request_params: Parameters passed to the function
+        response_data: Response returned by the function
+        status_code: HTTP status code or function exit code
+        latency_ms: Function execution time in milliseconds
+        error_details: Error details if function failed
+        metadata: Additional metadata (e.g., query_kb top results)
+    """
+    
+    message_id: str = ""
+    function_name: str = ""
+    function_type: str = ""  # 'pre_call' or 'on_call'
+    node_id: Optional[str] = None
+    request_params: Optional[Dict[str, Any]] = None
+    response_data: Optional[Dict[str, Any]] = None
+    status_code: Optional[int] = None
+    latency_ms: Optional[float] = None
+    error_details: Optional[Dict[str, Any]] = None
+    metadata: Optional[Dict[str, Any]] = None
+
+
+@dataclass
 class FunctionCallFromLLM:
     """Represents a function call returned by the LLM.
 

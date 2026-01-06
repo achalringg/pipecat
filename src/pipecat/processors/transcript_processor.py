@@ -11,6 +11,7 @@ transcript messages with timestamps, enabling conversation history tracking and 
 """
 
 from typing import List, Optional
+import uuid
 
 from loguru import logger
 
@@ -91,7 +92,7 @@ class UserTranscriptProcessor(BaseTranscriptProcessor):
                 user_id=frame.user_id,
                 content=frame.text,
                 timestamp=frame.timestamp,
-                message_id=frame.id,
+                message_id=str(uuid.uuid4()),
             )
             await self._emit_update([message])
         elif isinstance(frame, TranscriptDropFrame):
@@ -190,6 +191,7 @@ class AssistantTranscriptProcessor(BaseTranscriptProcessor):
                     role="assistant",
                     content=content,
                     timestamp=self._aggregation_start_time,
+                    message_id=str(uuid.uuid4()),
                 )
                 await self._emit_update([message])
             else:
