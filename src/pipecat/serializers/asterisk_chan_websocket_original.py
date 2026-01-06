@@ -62,7 +62,6 @@ class AsteriskWsFrameSerializer(FrameSerializer):
         Args:
             params: Configuration parameters.
         """
-        self._asterisk_command_format = None  # Will be set to "json" or "plain-text" after receiving the first MEDIA_START event
         self._input_resampler = create_stream_resampler()
         self._media_buffering_started = False
         self._output_resampler = create_stream_resampler()
@@ -252,27 +251,15 @@ class AsteriskWsFrameSerializer(FrameSerializer):
 
             if not self._media_buffering_started:
                 self._media_buffering_started = True
-                command = (
-                    "START_MEDIA_BUFFERING"
-                    if self._asterisk_command_format == "plain-text"
-                    else '{"command": "START_MEDIA_BUFFERING"}'
-                )
-                return (command, serialized_data)
+                command = "START_MEDIA_BUFFERING"
+                return command, serialized_data
 
             return serialized_data
 
         elif isinstance(frame, InterruptionFrame):
-            return (
-                "FLUSH_MEDIA"
-                if self._asterisk_command_format == "plain-text"
-                else '{"command": "FLUSH_MEDIA"}'
-            )
+            return "FLUSH_MEDIA"
         elif isinstance(frame, (EndFrame, CancelFrame)):
-            return (
-                "HANGUP"
-                if self._asterisk_command_format == "plain-text"
-                else '{"command": "HANGUP"}'
-            )
+            return "HANGUP"
 
         # Return None for unhandled frames
         return None
@@ -308,28 +295,14 @@ class AsteriskWsFrameSerializer(FrameSerializer):
             return audio_frame
 
         elif isinstance(data, str):
-            # Identify the format of signalling event from Asterisk websocket channel message based
-            # on the first message in the channel: "MEDIA_START", it might be json or plain-text
-            if self._asterisk_command_format is None and "MEDIA_START" in data:
-                try:
-                    message = json.loads(data)
-                    if message.get("event") == "MEDIA_START":
-                        self._asterisk_command_format = "json"
-                except json.JSONDecodeError:
-                    self._asterisk_command_format = "plain-text"
-
             # Parse the message - try JSON first, fall back to plain-text
             event = {}
-            try:
-                event = json.loads(data)
-            except json.JSONDecodeError:
-                # Fall back to plain-text parsing (space-separated key:value pairs)
-                event_entries = data.split(" ")
-                event["event"] = event_entries[0]
-                for entry in event_entries[1:]:
-                    if ":" in entry:
-                        key, value = entry.split(":", 1)
-                        event[key] = value
+            event_entries = data.split(" ")
+            event["event"] = event_entries[0]
+            for entry in event_entries[1:]:
+                if ":" in entry:
+                    key, value = entry.split(":", 1)
+                    event[key] = value
 
             handler = self._asterisk_event_handlers.get(event.get("event"))
             if handler:
