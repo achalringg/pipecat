@@ -110,6 +110,69 @@ pip install "pipecat-ai[openai,deepgram,cartesia]"
 
 Pipecat is a **pipeline-based real-time AI conversation framework** for building voice-enabled, multimodal AI applications. Built around these key architectural concepts:
 
+### Flow Cheat‑Sheet
+
+```
+(Input Transport) ──DOWNSTREAM──► [Audio/VAD/Filters] ──► [STT Service] ──►
+    |                                 |                       |
+    |                                 |                       └─ emits TranscriptionFrame / InterimTranscriptionFrame (DataFrame)
+    |                                 └─ may send STTMuteFrame (SystemFrame) UPSTREAM
+    | 
+    └─ sends StartFrame (SystemFrame) at boot
+
+[Transcript Processor + Aggregators]
+    └─ combine TranscriptionFrame → produce LLMTextFrame (DataFrame)
+
+[LLM Service]
+    ├─ streams LLMTextFrame responses (DataFrame)
+    └─ may emit FunctionCallFrame / FunctionCallResultFrame
+
+[TTS Service]
+    └─ converts LLMTextFrame → TTSAudioRawFrame (DataFrame)
+
+(Output Transport)
+    └─ serializes TTSAudioRawFrame → client protocol (WebRTC/Telephony/etc.)
+
+Control/interrupt frames (UserStartedSpeakingFrame, SpeechControlParamsFrame, CancelFrame…)
+can travel UPSTREAM at any point so earlier processors/transports react immediately.
+```
+
+**Key points:**
+- `FrameDirection.DOWNSTREAM` = toward later processors/services; `FrameDirection.UPSTREAM` = back toward source (e.g., mute STT, cancel playback).
+- `SystemFrame` (StartFrame, STTMuteFrame, SpeechControlParamsFrame, ErrorFrame…) always gets priority in the processor queue so control signals are never starved.
+- `DataFrame` carries payloads (audio/text/image): `InputAudioRawFrame`, `TTSAudioRawFrame`, `TranscriptionFrame`, `LLMTextFrame`, `FunctionCallFrame`, etc.
+- `ControlFrame` manages flow (`EndFrame`, `UserStartedSpeakingFrame`, `InterruptionFrame`).
+
+### Frame Life Cycle (detailed)
+
+1. **Ingress / Transports**
+   - `BaseInputTransport` (FastAPI WebSocket, Daily WebRTC, Twilio/Plivo serializers) receives media, emits `StartFrame`, then chunks of `InputAudioRawFrame` downstream.
+   - Transports also consume upstream frames (mute/unmute, cancel) and translate them into protocol-specific control messages.
+
+2. **Audio Front-End**
+   - Mixers, VAD analyzers (`SileroVADAnalyzer`), and noise filters act on audio frames before ASR.
+   - VAD produces `SpeechControlParamsFrame` to tune STT sensitivity; these propagate upstream/downstream as needed.
+
+3. **STT Stage**
+   - `STTService.process_frame` buffers audio and streams `InterimTranscriptionFrame` and final `TranscriptionFrame` downstream.
+   - When speech begins/ends, STT emits `UserStartedSpeakingFrame`/`UserStoppedSpeakingFrame` upstream so transports can pause/resume playback or update UI.
+
+4. **Context / Aggregation**
+   - `TranscriptProcessor`, `OpenAILLMContext`, and flow-specific processors collect transcription frames, manage conversation state, and finally emit `LLMTextFrame` requests.
+
+5. **LLM Stage**
+   - `LLMService` (OpenAI/Azure/Anthropic/etc.) streams `LLMTextFrame` responses, optionally `FunctionCallFrame` + `FunctionCallResultFrame` for tool calls.
+   - `FrameProcessorMetrics` (observer) listens to this flow and emits `MetricsFrame` (TTFB, TTFT, token counts) that downstream observers (e.g., `CallMetricsCollector`) consume.
+
+6. **TTS + Output**
+   - `TTSService` converts `LLMTextFrame` to `TTSAudioRawFrame`.
+   - `BaseOutputTransport` serializes audio into the channel’s format (raw PCM for WebRTC, base64 for telephony, etc.), until it receives `EndFrame`/`CancelFrame`.
+
+### Diagnostics & Metrics
+- `CallMetricsCollector` (observer) watches every `MetricsFrame`, tallying TTFT/TTFB per service, first TTS time, etc.
+- `ServiceConnectionMonitor` wraps service `_connect()`/`_connect_websocket()` to capture real connection latencies and retry counts per call. Its data feeds the `service_connections` summary stored alongside transcripts.
+- Both collector and monitor are stored per call id so concurrent calls never mix metrics.
+
 ### Framework Philosophy
 - **Real-time Processing**: Conversational interactions without noticeable delays
 - **Multimodal Support**: Combines audio, video, images, and text in interactions

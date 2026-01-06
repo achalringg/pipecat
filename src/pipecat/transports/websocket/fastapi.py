@@ -81,20 +81,28 @@ class FastAPIWebsocketClient:
     """WebSocket client wrapper for handling connections and message passing.
 
     Manages WebSocket state, message sending/receiving, and connection lifecycle
-    with support for both binary and text message types.
+    with support for binary, text, and mixed message types.
     """
 
-    def __init__(self, websocket: WebSocket, is_binary: bool, callbacks: FastAPIWebsocketCallbacks):
+    def __init__(
+        self,
+        websocket: WebSocket,
+        is_binary: bool,
+        callbacks: FastAPIWebsocketCallbacks,
+        is_mixed: bool = False,
+    ):
         """Initialize the WebSocket client.
 
         Args:
             websocket: The FastAPI WebSocket connection.
             is_binary: Whether to use binary message format.
             callbacks: Event callback functions.
+            is_mixed: Whether to use mixed mode (both binary and text messages).
         """
         self._websocket = websocket
         self._closing = False
         self._is_binary = is_binary
+        self._is_mixed = is_mixed
         self._callbacks = callbacks
         self._leave_counter = 0
         self._conversation_id = None
@@ -109,26 +117,56 @@ class FastAPIWebsocketClient:
         if _.metadata and "call_id" in _.metadata:
             self._conversation_id = _.metadata["call_id"]
 
+    async def _iter_mixed(self) -> typing.AsyncIterator[bytes | str]:
+        """Async generator for receiving mixed binary and text WebSocket messages.
+
+        Yields:
+            Either bytes or string based on message type.
+        """
+        while True:
+            message = await self._websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                break
+            if "bytes" in message and message["bytes"] is not None:
+                yield message["bytes"]
+            elif "text" in message and message["text"] is not None:
+                yield message["text"]
+
     def receive(self) -> typing.AsyncIterator[bytes | str]:
         """Get an async iterator for receiving WebSocket messages.
 
         Returns:
             An async iterator yielding bytes or strings based on message type.
         """
+        if self._is_mixed:
+            return self._iter_mixed()
         return self._websocket.iter_bytes() if self._is_binary else self._websocket.iter_text()
 
-    async def send(self, data: str | bytes):
-        """Send data through the WebSocket connection.
+    async def _send_single(self, data: str | bytes):
+        """Send a single message through the WebSocket connection.
 
         Args:
             data: The data to send (string or bytes).
         """
+        if isinstance(data, bytes):
+            await self._websocket.send_bytes(data)
+        elif isinstance(data, str):
+            await self._websocket.send_text(data)
+
+    async def send(self, data: str | bytes | tuple):
+        """Send data through the WebSocket connection.
+
+        Args:
+            data: The data to send (string, bytes, or tuple for multiple messages).
+        """
         try:
             if self._can_send():
-                if self._is_binary:
-                    await self._websocket.send_bytes(data)
+                # Handle tuple of messages (e.g., for sending command + audio together)
+                if isinstance(data, tuple):
+                    for item in data:
+                        await self._send_single(item)
                 else:
-                    await self._websocket.send_text(data)
+                    await self._send_single(data)
         except Exception as e:
             if isinstance(e, WebSocketDisconnect):
                 logger.warning(
@@ -523,9 +561,11 @@ class FastAPIWebsocketTransport(BaseTransport):
         )
 
         is_binary = False
+        is_mixed = False
         if self._params.serializer:
             is_binary = self._params.serializer.type == FrameSerializerType.BINARY
-        self._client = FastAPIWebsocketClient(websocket, is_binary, self._callbacks)
+            is_mixed = self._params.serializer.type == FrameSerializerType.MIXED
+        self._client = FastAPIWebsocketClient(websocket, is_binary, self._callbacks, is_mixed)
 
         self._input = FastAPIWebsocketInputTransport(
             self, self._client, self._params, name=self._input_name
