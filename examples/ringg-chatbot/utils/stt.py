@@ -14,6 +14,7 @@ from pipecat.services.gladia.stt import GladiaSTTService, language_to_gladia_lan
 from pipecat.services.google.stt import GoogleSTTService
 
 # from pipecat.services.hamsa.stt import HamsaSTTService
+from pipecat.services.ringg.stt import RinggParrotInputParams, RinggParrotSTTService
 from pipecat.services.speechmatics.stt import AdditionalVocabEntry, SpeechmaticsSTTService
 from pipecat.transcriptions.language import Language
 
@@ -230,6 +231,28 @@ def initialize_stt_service(
             # Audio passthrough is handled by SegmentedSTTService
         )
         logger.debug("ElevenLabs STT initialized")
+    elif stt_provider == "ringg":
+        logger.debug("Initializing Ringg Parrot STT")
+
+        # Map language to Ringg Parrot format
+        ringg_language = "Hindi" if language.startswith("hi") else "English"
+
+        params = RinggParrotInputParams(
+            encoding="int16",
+            language=ringg_language,
+            punctuate=False,
+            partial_chunk_ms=400,
+        )
+
+        logger.info(f"Ringg Parrot STT language={ringg_language}, url={api_config.RINGG_PARROT_STT_URL}")
+
+        stt = RinggParrotSTTService(
+            url=api_config.RINGG_PARROT_STT_URL,
+            sample_rate=16000,
+            params=params,
+            audio_passthrough=record_locally,
+        )
+        logger.debug("Ringg Parrot STT initialized")
     # elif stt_provider == "hamsa":
     #     logger.debug("Initializing Hamsa STT")
 
