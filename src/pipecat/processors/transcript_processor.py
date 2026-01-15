@@ -10,8 +10,8 @@ This module provides processors that convert speech and text frames into structu
 transcript messages with timestamps, enabling conversation history tracking and analysis.
 """
 
-from typing import List, Optional
 import uuid
+from typing import List, Optional
 
 from loguru import logger
 
@@ -92,7 +92,7 @@ class UserTranscriptProcessor(BaseTranscriptProcessor):
                 user_id=frame.user_id,
                 content=frame.text,
                 timestamp=frame.timestamp,
-                message_id=str(uuid.uuid4()),
+                message_id=frame.id,
             )
             await self._emit_update([message])
         elif isinstance(frame, TranscriptDropFrame):
