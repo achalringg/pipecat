@@ -248,7 +248,7 @@ def initialize_stt_service(
 
         stt = RinggParrotSTTService(
             url=api_config.RINGG_PARROT_STT_URL,
-            sample_rate=16000,
+            sample_rate=8000,
             params=params,
             audio_passthrough=record_locally,
         )

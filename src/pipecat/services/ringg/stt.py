@@ -25,6 +25,7 @@ from pipecat.frames.frames import (
     Frame,
     InterimTranscriptionFrame,
     StartFrame,
+    StartInterruptionFrame,
     TranscriptionFrame,
     UserStoppedSpeakingFrame,
 )
@@ -43,7 +44,7 @@ except ModuleNotFoundError as e:
     raise Exception(f"Missing module: {e}")
 
 
-STOP_MESSAGE = '{"type": "stop"}'
+STOP_MESSAGE = '{"type": "end"}'
 
 
 class RinggParrotInputParams(BaseModel):
@@ -60,6 +61,7 @@ class RinggParrotInputParams(BaseModel):
     language: str = "Hindi"
     punctuate: bool = False
     partial_chunk_ms: int = 400
+    prediction_method: str = "on_final"
 
 
 class RinggParrotSTTService(STTService):
@@ -147,6 +149,7 @@ class RinggParrotSTTService(STTService):
                 "language": self._params.language,
                 "punctuate": self._params.punctuate,
                 "partial_chunk_ms": self._params.partial_chunk_ms,
+                "prediction_method": "on_final",
             }
             await self._websocket.send(json.dumps(start_config))
 
@@ -201,20 +204,14 @@ class RinggParrotSTTService(STTService):
     async def stop(self, frame: EndFrame):
         """Stop the Ringg Parrot STT websocket connection.
 
-        Sends a stop message to get final transcript, then cleans up.
+        Called when the call/pipeline ends. Closes the connection without
+        sending a stop message (final transcripts are triggered by
+        UserStoppedSpeakingFrame during the call).
 
         Args:
             frame: The end frame.
         """
         await super().stop(frame)
-        # Send stop to get any final transcript
-        if self._websocket and self._websocket.state is State.OPEN:
-            try:
-                await self._websocket.send(STOP_MESSAGE)
-                # Give a brief moment for final transcript to arrive
-                await asyncio.sleep(0.1)
-            except Exception:
-                pass
         await self._cleanup()
 
     async def cancel(self, frame: CancelFrame):
@@ -256,14 +253,36 @@ class RinggParrotSTTService(STTService):
     async def _handle_transcription(
         self, transcript: str, is_final: bool, language: Optional[str] = None
     ):
-        """Handle a transcription result with tracing."""
+        """Handle a transcription result with tracing.
+
+        This method is decorated with @traced_stt to capture STT metrics
+        including transcription latency and text content for observability.
+
+        Args:
+            transcript: The transcribed text.
+            is_final: Whether this is a final (not interim) transcription.
+            language: The detected/configured language.
+        """
+        # Tracing is handled by the @traced_stt decorator
+        # This method exists to provide the hook for metrics collection
         pass
 
-    async def process_frame(self, frame: Frame, direction: FrameDirection):
-        """Process frames, handling UserStoppedSpeakingFrame for finalization.
+    async def _send_end_message(self):
+        """Send end message to finalize current transcription."""
+        if self._websocket and self._websocket.state is State.OPEN:
+            try:
+                await self._websocket.send(STOP_MESSAGE)
+                logger.debug("Ringg Parrot STT: Sent end message to finalize transcription")
+            except Exception as e:
+                logger.error(f"Ringg Parrot STT: Error sending end message: {e}")
 
-        When VAD detects the user stopped speaking, sends a stop message
-        to the server to trigger final transcription.
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        """Process frames, handling interruption and finalization.
+
+        Handles:
+        - UserStoppedSpeakingFrame: Sends end message to get final transcript
+        - StartInterruptionFrame: Sends end message to finalize any pending
+          transcript before the interruption context switch
 
         Args:
             frame: The frame to process.
@@ -272,13 +291,15 @@ class RinggParrotSTTService(STTService):
         await super().process_frame(frame, direction)
 
         if isinstance(frame, UserStoppedSpeakingFrame):
-            # Send stop message to get the final transcript
-            if self._websocket and self._websocket.state is State.OPEN:
-                try:
-                    await self._websocket.send(STOP_MESSAGE)
-                    logger.debug("Ringg Parrot STT: Sent stop message on user stopped speaking")
-                except Exception as e:
-                    logger.error(f"Ringg Parrot STT: Error sending stop message: {e}")
+            # User stopped speaking - finalize to get the transcript
+            await self._send_end_message()
+
+        elif isinstance(frame, StartInterruptionFrame):
+            # User interrupted the bot - finalize any pending partial transcript
+            # This ensures we don't lose partial transcription from before the interruption
+            # and resets the server session for the new utterance
+            await self._send_end_message()
+            logger.debug("Ringg Parrot STT: Finalized on interruption")
 
     async def _receive_task_handler(self):
         """Handle incoming messages from the WebSocket server.
