@@ -109,7 +109,6 @@ class STTService(AIService):
 
     async def set_model(self, model: str):
         """Set the speech recognition model.
-
         Args:
             model: The name of the model to use for speech recognition.
         """
