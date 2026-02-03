@@ -240,7 +240,7 @@ def initialize_stt_service(
         params = RinggParrotInputParams(
             encoding="int16",
             language=ringg_language,
-            punctuate=False,
+            punctuate=False, # This is False since we currently use an external model for this. We will add punct directly into the model
             partial_chunk_ms=400,
         )
 

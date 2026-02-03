@@ -29,6 +29,7 @@ from pipecat.frames.frames import (
     TranscriptionFrame,
     UserStoppedSpeakingFrame,
 )
+from enum import Enum
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.stt_service import STTService
 from pipecat.utils.time import time_now_iso8601
@@ -47,6 +48,12 @@ except ModuleNotFoundError as e:
 STOP_MESSAGE = '{"type": "end"}'
 
 
+class PredictionMethod(str, Enum):
+    """Prediction method for Ringg Parrot STT service."""
+
+    ON_FINAL = "on_final"
+
+
 class RinggParrotInputParams(BaseModel):
     """Configuration parameters for Ringg Parrot STT service.
 
@@ -58,10 +65,10 @@ class RinggParrotInputParams(BaseModel):
     """
 
     encoding: str = "int16"
-    language: str = "Hindi"
+    language: str = "hi"
     punctuate: bool = False
     partial_chunk_ms: int = 400
-    prediction_method: str = "on_final"
+    prediction_method: PredictionMethod = PredictionMethod.ON_FINAL
 
 
 class RinggParrotSTTService(STTService):
@@ -80,7 +87,7 @@ class RinggParrotSTTService(STTService):
 
         stt = RinggParrotSTTService(
             url="ws://13.234.40.75:7864/v1/audio/stream",
-            language="Hindi",
+            language="hi",
         )
 
         pipeline = Pipeline([
@@ -293,15 +300,6 @@ class RinggParrotSTTService(STTService):
         if isinstance(frame, UserStoppedSpeakingFrame):
             # User stopped speaking - finalize to get the transcript
             await self._send_end_message()
-
-        elif isinstance(frame, StartInterruptionFrame):
-            # User interrupted the bot - finalize any pending partial transcript
-            # This ensures we don't lose partial transcription from before the interruption
-            # and resets the server session for the new utterance
-            await self._send_end_message()
-            logger.debug("Ringg Parrot STT: Finalized on interruption")
-            # Pass the interruption frame downstream to interrupt downstream processors
-            await self.push_frame(frame, direction)
 
     async def _receive_task_handler(self):
         """Handle incoming messages from the WebSocket server.
