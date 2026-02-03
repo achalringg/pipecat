@@ -235,7 +235,7 @@ def initialize_stt_service(
         logger.debug("Initializing Ringg Parrot STT")
 
         # Map language to Ringg Parrot format
-        ringg_language = "Hindi" if language.startswith("hi") else "English"
+        ringg_language = Language.HI
 
         params = RinggParrotInputParams(
             encoding="int16",

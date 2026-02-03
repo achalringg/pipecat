@@ -96,7 +96,7 @@ class RinggParrotSTTService(STTService):
     def __init__(
         self,
         *,
-        url: str = "ws://13.234.40.75:7864/v1/audio/stream",
+        url: str = "ws://13.234.40.75:8888/v1/audio/stream",
         sample_rate: Optional[int] = 16000,
         params: Optional[RinggParrotInputParams] = None,
         **kwargs,
