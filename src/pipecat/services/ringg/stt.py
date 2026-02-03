@@ -172,7 +172,7 @@ class RinggParrotSTTService(STTService):
                 return
 
             self._client_id = ready_data.get("client_id")
-            logger.debug(f"Ringg Parrot STT connected , client_id: {self._client_id}")
+            logger.debug(f"Ringg Parrot STT connected , client_id : {self._client_id}")
 
             # Start the receive task
             if self._websocket and not self._receive_task:
