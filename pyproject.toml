@@ -39,9 +39,6 @@ dependencies = [
     # Pinning numba to resolve package dependencies
     "numba==0.61.2",
     "wait_for2>=0.4.1; python_version<'3.12'",
-    "boto3>=1.38.27",
-    "aioboto3>=15.0.0",
-    "redis>=7.1.0",
 ]
 
 [project.urls]
