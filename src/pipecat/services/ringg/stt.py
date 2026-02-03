@@ -300,6 +300,8 @@ class RinggParrotSTTService(STTService):
             # and resets the server session for the new utterance
             await self._send_end_message()
             logger.debug("Ringg Parrot STT: Finalized on interruption")
+            # Pass the interruption frame downstream to interrupt downstream processors
+            await self.push_frame(frame, direction)
 
     async def _receive_task_handler(self):
         """Handle incoming messages from the WebSocket server.
