@@ -5,6 +5,7 @@ from .custom import CustomFrameSerializer
 from .exotel import ExotelFrameSerializer
 from .plivo import PlivoFrameSerializer
 from .telnyx import TelnyxFrameSerializer
+from .tatatele import TataTeleFrameSerializer
 from .twilio import TwilioFrameSerializer
 from .vi import VIFrameSerializer
 
@@ -16,6 +17,7 @@ __all__ = [
     "CustomFrameSerializer",
     "ExotelFrameSerializer",
     "PlivoFrameSerializer",
+    "TataTeleFrameSerializer",
     "TelnyxFrameSerializer",
     "TwilioFrameSerializer",
     "VIFrameSerializer",
