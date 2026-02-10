@@ -2,6 +2,25 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Fork Maintenance & Upstream Sync
+
+This is a fork of [pipecat-ai/pipecat](https://github.com/pipecat-ai/pipecat) with custom modifications for our production use cases.
+
+**Base Version**: 0.0.91
+
+**IMPORTANT**: When syncing with upstream or helping with version bumps, refer to **[UPSTREAM_SYNC.md](UPSTREAM_SYNC.md)** for:
+- Step-by-step sync process
+- Complete inventory of custom changes that must be preserved
+- Custom services and serializers unique to this fork (Ringg, Vistaar, Salesforce, Soniox, VI, Convox)
+- File-by-file conflict resolution guidance with risk levels
+
+**When helping with version bumps:**
+1. Always check UPSTREAM_SYNC.md for the list of modified files
+2. Preserve all custom changes during merge conflicts
+3. Pay special attention to HIGH risk files: `stt_service.py`, `stt_mute_filter.py`, `base_output.py`, `llm_response.py`, `frames.py`
+4. Verify custom services still work after upgrade
+5. Run tests to ensure nothing broke
+
 ## Development Commands
 
 ### Core Framework Development
