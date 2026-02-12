@@ -1,3 +1,9 @@
+#
+# Copyright (c) 2024–2026, Daily
+#
+# SPDX-License-Identifier: BSD 2-Clause License
+#
+
 """Sarvam AI Speech-to-Text service implementation.
 
 This module provides a streaming Speech-to-Text service using Sarvam AI's WebSocket-based
@@ -5,205 +11,252 @@ API. It supports real-time transcription with Voice Activity Detection (VAD) and
 can handle multiple audio formats for Indian language speech recognition.
 """
 
-import asyncio
 import base64
-import json
-from enum import StrEnum
-from typing import Literal, Optional
-from urllib.parse import urlencode
+from dataclasses import dataclass
+from typing import AsyncGenerator, Dict, Literal, Optional
 
 from loguru import logger
 from pydantic import BaseModel
 
-from pipecat.audio.resamplers.resampy_resampler import ResampyResampler
 from pipecat.frames.frames import (
     CancelFrame,
     EndFrame,
     ErrorFrame,
+    Frame,
     StartFrame,
     TranscriptionFrame,
+    UserStartedSpeakingFrame,
+    UserStoppedSpeakingFrame,
+    VADUserStartedSpeakingFrame,
+    VADUserStoppedSpeakingFrame,
 )
+from pipecat.processors.frame_processor import FrameDirection
+from pipecat.services.sarvam._sdk import sdk_headers
+from pipecat.services.stt_latency import SARVAM_TTFS_P99
 from pipecat.services.stt_service import STTService
-from pipecat.transcriptions.language import Language
+from pipecat.transcriptions.language import Language, resolve_language
 from pipecat.utils.time import time_now_iso8601
 from pipecat.utils.tracing.service_decorators import traced_stt
 
 try:
-    import websockets
     from sarvamai import AsyncSarvamAI
-    from sarvamai.speech_to_text_streaming.socket_client import (
-        AsyncSpeechToTextStreamingSocketClient,
-    )
-    from sarvamai.speech_to_text_translate_streaming.socket_client import (
-        AsyncSpeechToTextTranslateStreamingSocketClient,
-    )
-    from websockets.protocol import State
+    from sarvamai.core.api_error import ApiError
+    from sarvamai.core.events import EventType
 except ModuleNotFoundError as e:
     logger.error(f"Exception: {e}")
     logger.error("In order to use Sarvam, you need to `pip install pipecat-ai[sarvam]`.")
     raise Exception(f"Missing module: {e}")
 
 
-def language_to_sarvam_language(language) -> str:
-    """Convert Language enum or string to Sarvam language code.
+def language_to_sarvam_language(language: Language) -> str:
+    """Convert a Language enum to Sarvam's language code format.
 
     Args:
-        language: The Language enum or language code string to convert.
+        language: The Language enum value to convert.
 
     Returns:
-        The corresponding Sarvam language code string.
-
-    Raises:
-        ValueError: If the language is not supported by Sarvam.
+        The Sarvam language code string.
     """
-    # If already a string in the right format, return it
-    if isinstance(language, str):
-        if "-" in language:  # Already in format like "hi-IN"
-            return language
-        # Convert short codes to full format
-        lang_map = {
-            "hi": "hi-IN",
-            "bn": "bn-IN",
-            "gu": "gu-IN",
-            "kn": "kn-IN",
-            "ml": "ml-IN",
-            "mr": "mr-IN",
-            "ta": "ta-IN",
-            "te": "te-IN",
-            "pa": "pa-IN",
-            "or": "od-IN",
-            "as": "as-IN",
-            "en": "en-IN",
-        }
-        if language.lower() in lang_map:
-            return lang_map[language.lower()]
-        raise ValueError(f"Unsupported language string: {language}")
+    # Mapping of pipecat Language enum to Sarvam language codes
+    LANGUAGE_MAP = {
+        Language.BN_IN: "bn-IN",
+        Language.GU_IN: "gu-IN",
+        Language.HI_IN: "hi-IN",
+        Language.KN_IN: "kn-IN",
+        Language.ML_IN: "ml-IN",
+        Language.MR_IN: "mr-IN",
+        Language.TA_IN: "ta-IN",
+        Language.TE_IN: "te-IN",
+        Language.PA_IN: "pa-IN",
+        Language.OR_IN: "od-IN",
+        Language.EN_IN: "en-IN",
+        Language.AS_IN: "as-IN",
+    }
 
-    # Handle Language enum
-    match language:
-        case Language.BN_IN:
-            return "bn-IN"
-        case Language.GU_IN:
-            return "gu-IN"
-        case Language.HI_IN:
-            return "hi-IN"
-        case Language.KN_IN:
-            return "kn-IN"
-        case Language.ML_IN:
-            return "ml-IN"
-        case Language.MR_IN:
-            return "mr-IN"
-        case Language.TA_IN:
-            return "ta-IN"
-        case Language.TE_IN:
-            return "te-IN"
-        case Language.PA_IN:
-            return "pa-IN"
-        case Language.OR_IN:
-            return "od-IN"
-        case Language.EN_US:
-            return "en-US"
-        case Language.EN_IN:
-            return "en-IN"
-        case Language.AS_IN:
-            return "as-IN"
-        case _:
-            raise ValueError(f"Unsupported language: {language}")
+    return resolve_language(language, LANGUAGE_MAP, use_base_code=False)
 
 
-class TranscriptionMetrics(BaseModel):
-    """Metrics for transcription performance."""
+@dataclass(frozen=True)
+class ModelConfig:
+    """Immutable configuration for a Sarvam STT model.
 
-    audio_duration: float
-    processing_latency: float
+    Attributes:
+        supports_prompt: Whether the model accepts prompt parameter.
+        supports_mode: Whether the model accepts mode parameter.
+        supports_language: Whether the model accepts language parameter.
+        default_language: Default language code (None = auto-detect).
+        default_mode: Default mode (None = not applicable).
+        use_translate_endpoint: Whether to use speech_to_text_translate_streaming endpoint.
+        use_translate_method: Whether to use translate() method instead of transcribe().
+    """
 
-
-class TranscriptionData(BaseModel):
-    """Data structure for transcription results."""
-
-    request_id: str
-    transcript: str
-    language_code: Optional[str]
-    metrics: Optional[TranscriptionMetrics] = None
-    is_final: Optional[bool] = None
-
-
-class TranscriptionResponse(BaseModel):
-    """Response structure for transcription data."""
-
-    type: Literal["data"]
-    data: TranscriptionData
-
-
-class VADSignal(StrEnum):
-    """Voice Activity Detection signal types."""
-
-    START = "START_SPEECH"
-    END = "END_SPEECH"
+    supports_prompt: bool
+    supports_mode: bool
+    supports_language: bool
+    default_language: Optional[str]
+    default_mode: Optional[str]
+    use_translate_endpoint: bool
+    use_translate_method: bool
 
 
-class EventData(BaseModel):
-    """Data structure for VAD events."""
-
-    signal_type: VADSignal
-    occured_at: float
-
-
-class EventResponse(BaseModel):
-    """Response structure for VAD events."""
-
-    type: Literal["events"]
-    data: EventData
+MODEL_CONFIGS: Dict[str, ModelConfig] = {
+    "saarika:v2.5": ModelConfig(
+        supports_prompt=False,
+        supports_mode=False,
+        supports_language=True,
+        default_language="unknown",
+        default_mode=None,
+        use_translate_endpoint=False,
+        use_translate_method=False,
+    ),
+    "saaras:v2.5": ModelConfig(
+        supports_prompt=True,
+        supports_mode=False,
+        supports_language=False,
+        default_language=None,  # Auto-detects language
+        default_mode=None,
+        use_translate_endpoint=True,
+        use_translate_method=True,
+    ),
+    "saaras:v3": ModelConfig(
+        supports_prompt=True,
+        supports_mode=True,
+        supports_language=True,
+        default_language="en-IN",
+        default_mode="transcribe",
+        use_translate_endpoint=False,
+        use_translate_method=False,
+    ),
+}
 
 
 class SarvamSTTService(STTService):
     """Sarvam speech-to-text service.
 
     Provides real-time speech recognition using Sarvam's WebSocket API.
-    Supports both Saarika (transcription) and Saaras (translation) models.
-
-    Models:
-        - Saarika (saarika:v2.5): Transcription in a single language
-        - Saaras (saaras:v2.5): Translation from source language to target language
-
-    The service automatically selects the correct endpoint based on the model name.
     """
+
+    class InputParams(BaseModel):
+        """Configuration parameters for Sarvam STT service.
+
+        Parameters:
+            language: Target language for transcription.
+                - saarika:v2.5: Defaults to "unknown" (auto-detect supported)
+                - saaras:v2.5: Not used (auto-detects language)
+                - saaras:v3: Defaults to "en-IN"
+            prompt: Optional prompt to guide transcription/translation style/context.
+                Only applicable to saaras models (v2.5 and v3). Defaults to None.
+            mode: Mode of operation for saaras:v3 models only. Options: transcribe, translate,
+                verbatim, translit, codemix. Defaults to "transcribe" for saaras:v3.
+            vad_signals: Enable VAD signals in response. Defaults to None.
+            high_vad_sensitivity: Enable high VAD (Voice Activity Detection) sensitivity. Defaults to None.
+        """
+
+        language: Optional[Language] = None
+        prompt: Optional[str] = None
+        mode: Optional[Literal["transcribe", "translate", "verbatim", "translit", "codemix"]] = None
+        vad_signals: Optional[bool] = None
+        high_vad_sensitivity: Optional[bool] = None
 
     def __init__(
         self,
         *,
         api_key: str,
-        model: str = "saaras:v2.5",
-        language: Language = Language.HI_IN,
+        model: str = "saarika:v2.5",
+        sample_rate: Optional[int] = None,
+        input_audio_codec: str = "wav",
+        params: Optional[InputParams] = None,
+        ttfs_p99_latency: Optional[float] = SARVAM_TTFS_P99,
         **kwargs,
     ):
         """Initialize the Sarvam STT service.
 
         Args:
             api_key: Sarvam API key for authentication.
-            model: Sarvam model to use for transcription.
-            language: Language for transcription. Defaults to Hindi (India).
+            model: Sarvam model to use for transcription. Allowed values:
+                - "saarika:v2.5": Standard STT model
+                - "saaras:v2.5": STT-Translate model (auto-detects language, supports prompts)
+                - "saaras:v3": Advanced STT model (supports mode and prompts)
+            sample_rate: Audio sample rate. Defaults to 16000 if not specified.
+            input_audio_codec: Audio codec/format of the input file. Defaults to "wav".
+            params: Configuration parameters for Sarvam STT service.
+            ttfs_p99_latency: P99 latency from speech end to final transcript in seconds.
+                Override for your deployment. See https://github.com/pipecat-ai/stt-benchmark
             **kwargs: Additional arguments passed to the parent STTService.
-                Note: Sarvam requires 16kHz audio. If your input is a different
-                sample rate, it will be automatically resampled to 16kHz.
         """
-        super().__init__(**kwargs)
+        params = params or SarvamSTTService.InputParams()
+
+        # Get model configuration (validates model exists)
+        if model not in MODEL_CONFIGS:
+            allowed = ", ".join(sorted(MODEL_CONFIGS.keys()))
+            raise ValueError(f"Unsupported model '{model}'. Allowed values: {allowed}.")
+
+        self._config = MODEL_CONFIGS[model]
+
+        # Validate parameters against model capabilities
+        if params.prompt is not None and not self._config.supports_prompt:
+            raise ValueError(f"Model '{model}' does not support prompt parameter.")
+        if params.mode is not None and not self._config.supports_mode:
+            raise ValueError(f"Model '{model}' does not support mode parameter.")
+        if params.language is not None and not self._config.supports_language:
+            raise ValueError(
+                f"Model '{model}' does not support language parameter (auto-detects language)."
+            )
+
+        super().__init__(sample_rate=sample_rate, ttfs_p99_latency=ttfs_p99_latency, **kwargs)
 
         self.set_model_name(model)
         self._api_key = api_key
-        self._model = model
-        self._language = language
-        self._target_sample_rate = 16000  # Sarvam requires 16kHz
+        self._language_code: Optional[Language] = params.language
 
-        self._client = AsyncSarvamAI(api_subscription_key=api_key)
-        self._websocket = None
-        self._websocket_connection = None
-        self._listening_task = None
-        self._resampler = ResampyResampler()
+        # Set language string: use provided language or model's default
+        if params.language:
+            self._language_string = language_to_sarvam_language(params.language)
+        else:
+            self._language_string = self._config.default_language
 
-        # Register VAD event handlers
-        self._register_event_handler("on_speech_started")
-        self._register_event_handler("on_speech_ended")
+        self._prompt = params.prompt
+
+        # Set mode: use provided mode or model's default
+        self._mode = params.mode if params.mode is not None else self._config.default_mode
+
+        # Store connection parameters
+        self._vad_signals = params.vad_signals
+        self._high_vad_sensitivity = params.high_vad_sensitivity
+        self._input_audio_codec = input_audio_codec
+
+        # Initialize Sarvam SDK client
+        self._sdk_headers = sdk_headers()
+        # NOTE: We avoid passing non-standard kwargs here because different sarvamai
+        # versions expose different constructor signatures (static type checkers
+        # complain otherwise). We instead inject headers best-effort below.
+        self._sarvam_client = AsyncSarvamAI(api_subscription_key=api_key)
+        for attr in ("default_headers", "_default_headers", "headers", "_headers"):
+            d = getattr(self._sarvam_client, attr, None)
+            if isinstance(d, dict):
+                d.update(self._sdk_headers)
+                break
+        self._websocket_context = None
+        self._socket_client = None
+        self._receive_task = None
+
+        if self._vad_signals:
+            self._register_event_handler("on_speech_started")
+            self._register_event_handler("on_speech_stopped")
+            self._register_event_handler("on_utterance_end")
+
+        logger.info(f"Sarvam STT initialized with SDK headers: {self._sdk_headers}")
+
+    def language_to_service_language(self, language: Language) -> str:
+        """Convert pipecat Language enum to Sarvam's language code.
+
+        Args:
+            language: The Language enum value to convert.
+
+        Returns:
+            The Sarvam language code string.
+        """
+        return language_to_sarvam_language(language)
 
     def can_generate_metrics(self) -> bool:
         """Check if this service can generate processing metrics.
@@ -213,26 +266,59 @@ class SarvamSTTService(STTService):
         """
         return True
 
-    async def set_model(self, model: str):
-        """Set the Sarvam model and reconnect.
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        """Process incoming frames.
+
+        Handles VAD frames for TTFB tracking when using Pipecat's VAD
+        instead of Sarvam's built-in VAD.
+        """
+        await super().process_frame(frame, direction)
+
+        # Only handle VAD frames when not using Sarvam's VAD signals
+        if not self._vad_signals:
+            if isinstance(frame, VADUserStartedSpeakingFrame):
+                await self._start_metrics()
+            elif isinstance(frame, VADUserStoppedSpeakingFrame):
+                if self._socket_client:
+                    await self._socket_client.flush()
+
+    async def set_language(self, language: Language):
+        """Set the recognition language and reconnect.
 
         Args:
-            model: The Sarvam model name to use.
+            language: The language to use for speech recognition.
+
+        Raises:
+            ValueError: If called on a model that auto-detects language.
         """
-        await super().set_model(model)
-        logger.info(f"Switching STT model to: [{model}]")
-        self._model = model
+        if not self._config.supports_language:
+            raise ValueError(
+                f"Model '{self.model_name}' does not support language parameter "
+                "(auto-detects language)."
+            )
+
+        logger.info(f"Switching STT language to: [{language}]")
+        self._language_code = language
+        self._language_string = language_to_sarvam_language(language)
         await self._disconnect()
         await self._connect()
 
-    async def set_language(self, language: Language):
-        """Set the language and reconnect.
+    async def set_prompt(self, prompt: Optional[str]):
+        """Set the transcription/translation prompt and reconnect.
 
         Args:
-            language: The Language enum to use.
+            prompt: Prompt text to guide transcription/translation style/context.
+                   Pass None to clear/disable prompt.
+                   Only applicable to models that support prompts.
         """
-        logger.info(f"Switching STT language to: [{language}]")
-        self._language = language
+        if not self._config.supports_prompt:
+            if prompt is not None:
+                raise ValueError(f"Model '{self.model_name}' does not support prompt parameter.")
+            # If prompt is None and model doesn't support prompts, silently return (no-op)
+            return
+
+        logger.info(f"Updating {self.model_name} prompt.")
+        self._prompt = prompt
         await self._disconnect()
         await self._connect()
 
@@ -263,7 +349,7 @@ class SarvamSTTService(STTService):
         await super().cancel(frame)
         await self._disconnect()
 
-    async def run_stt(self, audio: bytes):
+    async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame, None]:
         """Send audio data to Sarvam for transcription.
 
         Args:
@@ -272,251 +358,231 @@ class SarvamSTTService(STTService):
         Yields:
             Frame: None (transcription results come via WebSocket callbacks).
         """
-        if not self._websocket_connection or self._websocket_connection.state != State.OPEN:
+        if not self._socket_client:
             logger.warning("WebSocket not connected, cannot process audio")
             yield None
             return
 
         try:
-            # Resample audio to 16kHz if needed
-            if self.sample_rate != self._target_sample_rate:
-                audio = await self._resampler.resample(
-                    audio, self.sample_rate, self._target_sample_rate
-                )
-
             # Convert audio bytes to base64 for Sarvam API
             audio_base64 = base64.b64encode(audio).decode("utf-8")
 
-            # Sarvam requires 'audio/wav' encoding (even for raw PCM data)
-            message = {
-                "audio": {
-                    "data": audio_base64,
-                    "encoding": "audio/wav",
-                    "sample_rate": self._target_sample_rate,
-                }
-            }
-            await self._websocket_connection.send(json.dumps(message))
+            # Convert input_audio_codec to encoding format (prepend "audio/" if needed)
+            encoding = (
+                self._input_audio_codec
+                if self._input_audio_codec.startswith("audio/")
+                else f"audio/{self._input_audio_codec}"
+            )
 
-        except websockets.exceptions.ConnectionClosed:
-            logger.error("WebSocket connection closed")
-            await self.push_error(ErrorFrame("WebSocket connection closed"))
+            # Build method arguments
+            method_kwargs = {
+                "audio": audio_base64,
+                "encoding": encoding,
+                "sample_rate": self.sample_rate,
+            }
+
+            # Use appropriate method based on model configuration
+            if self._config.use_translate_method:
+                await self._socket_client.translate(**method_kwargs)
+            else:
+                await self._socket_client.transcribe(**method_kwargs)
+
         except Exception as e:
-            logger.error(f"Error sending audio to Sarvam: {e}")
-            await self.push_error(ErrorFrame(f"Failed to send audio: {e}"))
+            yield ErrorFrame(error=f"Error sending audio to Sarvam: {e}", exception=e)
 
         yield None
 
     async def _connect(self):
-        """Connect to Sarvam WebSocket API directly."""
-        logger.debug(f"Connecting to Sarvam with model: {self._model}")
+        """Connect to Sarvam WebSocket API using the SDK."""
+        logger.debug("Connecting to Sarvam")
 
         try:
-            base_url = self._client._client_wrapper.get_environment().production
+            # Build common connection parameters
+            connect_kwargs = {
+                "model": self.model_name,
+                "sample_rate": str(self.sample_rate),
+            }
 
-            # Choose endpoint and socket class based on model
-            if self._model.startswith("saarika"):
-                # Saarika = Transcription endpoint
-                path = "/speech-to-text/ws"
-                query_params = {
-                    "language-code": language_to_sarvam_language(self._language),
-                    "model": self._model,
-                    "vad_signals": "true",
-                }
-                socket_cls = AsyncSpeechToTextStreamingSocketClient
-                logger.debug(
-                    f"Using Saarika transcription endpoint with language: {self._language}"
+            # Enable flush signal when using Pipecat's VAD (not Sarvam's) so that
+            # the flush() call on user-stopped-speaking is honored by the server.
+            if not self._vad_signals:
+                connect_kwargs["flush_signal"] = "true"
+
+            # Only send vad parameters when explicitly set (avoid overriding server defaults)
+            if self._vad_signals is not None:
+                connect_kwargs["vad_signals"] = "true" if self._vad_signals else "false"
+            if self._high_vad_sensitivity is not None:
+                connect_kwargs["high_vad_sensitivity"] = (
+                    "true" if self._high_vad_sensitivity else "false"
+                )
+
+            # Add language_code for models that support it
+            if self._language_string is not None:
+                connect_kwargs["language_code"] = self._language_string
+
+            # Add mode for models that support it
+            if self._config.supports_mode and self._mode is not None:
+                connect_kwargs["mode"] = self._mode
+
+            def _connect_with_sdk_headers(connect_fn, **kwargs):
+                # Different SDK versions may use different kwarg names.
+                for header_kw in ("headers", "additional_headers", "extra_headers"):
+                    try:
+                        return connect_fn(**kwargs, **{header_kw: self._sdk_headers})
+                    except TypeError:
+                        pass
+                return connect_fn(**kwargs)
+
+            # Choose the appropriate endpoint based on model configuration
+            if self._config.use_translate_endpoint:
+                self._websocket_context = _connect_with_sdk_headers(
+                    self._sarvam_client.speech_to_text_translate_streaming.connect,
+                    **connect_kwargs,
                 )
             else:
-                # Saaras = Translation endpoint
-                path = "/speech-to-text-translate/ws"
-                query_params = {
-                    "model": self._model,
-                    "vad_signals": "true",
-                }
-                socket_cls = AsyncSpeechToTextTranslateStreamingSocketClient
-                logger.debug("Using Saaras translation endpoint")
+                self._websocket_context = _connect_with_sdk_headers(
+                    self._sarvam_client.speech_to_text_streaming.connect,
+                    **connect_kwargs,
+                )
 
-            ws_url = f"{base_url}{path}?{urlencode(query_params)}"
+            # Enter the async context manager
+            self._socket_client = await self._websocket_context.__aenter__()
 
-            # Get headers
-            headers = self._client._client_wrapper.get_headers()
-            headers["Api-Subscription-Key"] = self._api_key
+            # Set prompt if provided (only for models that support prompts)
+            if self._prompt is not None and self._config.supports_prompt:
+                await self._socket_client.set_prompt(self._prompt)
 
-            # Connect to WebSocket
-            self._websocket_connection = await websockets.connect(
-                ws_url, additional_headers=headers
-            )
+            # Register event handler for incoming messages
+            def _message_handler(message):
+                """Wrapper to handle async response handler."""
+                # Use Pipecat's built-in task management
+                self.create_task(self._handle_message(message))
 
-            # Create the socket client wrapper
-            self._websocket = socket_cls(websocket=self._websocket_connection)
+            self._socket_client.on(EventType.MESSAGE, _message_handler)
 
-            # Start listening for messages
-            self._listening_task = asyncio.create_task(self._listen_for_messages())
+            # Start receive task using Pipecat's task management
+            self._receive_task = self.create_task(self._receive_task_handler())
 
-            logger.info(f"Connected to Sarvam successfully with model: {self._model}")
+            logger.info("Connected to Sarvam successfully")
 
-        except websockets.exceptions.InvalidStatusCode as e:
-            error_msg = f"Failed to connect to Sarvam: HTTP {e.status_code}"
-            if e.status_code == 403:
-                if self._model.startswith("saarika"):
-                    error_msg += f" - Access denied. Check: 1) API key has Saarika access, 2) Model '{self._model}' exists (try saarika:v2.5), 3) Using correct endpoint (transcription)"
-                else:
-                    error_msg += f" - Access denied. Check: 1) API key has Saaras access, 2) Model '{self._model}' exists (try saaras:v2.5), 3) Using correct endpoint (translation)"
-            elif e.status_code == 401:
-                error_msg += " - Invalid API key"
-            logger.error(error_msg)
-            self._websocket = None
-            self._websocket_connection = None
-            await self.push_error(ErrorFrame(error_msg))
+        except ApiError as e:
+            self._socket_client = None
+            self._websocket_context = None
+            await self.push_error(error_msg=f"Sarvam API error: {e}", exception=e)
         except Exception as e:
-            logger.error(f"Failed to connect to Sarvam: {e}")
-            self._websocket = None
-            self._websocket_connection = None
-            await self.push_error(ErrorFrame(f"Failed to connect to Sarvam: {e}"))
+            self._socket_client = None
+            self._websocket_context = None
+            await self.push_error(error_msg=f"Failed to connect to Sarvam: {e}", exception=e)
 
     async def _disconnect(self):
-        """Disconnect from Sarvam WebSocket API."""
-        if self._listening_task:
-            self._listening_task.cancel()
-            try:
-                await self._listening_task
-            except asyncio.CancelledError:
-                pass
-            self._listening_task = None
+        """Disconnect from Sarvam WebSocket API using SDK."""
+        if self._receive_task:
+            await self.cancel_task(self._receive_task)
+            self._receive_task = None
 
-        if self._websocket_connection and self._websocket_connection.state == State.OPEN:
+        if self._websocket_context and self._socket_client:
             try:
-                await self._websocket_connection.close()
+                # Exit the async context manager
+                await self._websocket_context.__aexit__(None, None, None)
             except Exception as e:
-                logger.error(f"Error closing WebSocket connection: {e}")
+                await self.push_error(
+                    error_msg=f"Error closing WebSocket connection: {e}", exception=e
+                )
             finally:
                 logger.debug("Disconnected from Sarvam WebSocket")
-                self._websocket_connection = None
-                self._websocket = None
+                self._socket_client = None
+                self._websocket_context = None
 
-    async def _listen_for_messages(self):
-        """Listen for messages from Sarvam WebSocket."""
+    async def _receive_task_handler(self):
+        """Handle incoming messages from Sarvam WebSocket.
+
+        This task wraps the SDK's start_listening() method which processes
+        messages via the registered event handler callback.
+        """
+        if not self._socket_client:
+            return
+
         try:
-            while self._websocket_connection and self._websocket_connection.state == State.OPEN:
-                try:
-                    message = await self._websocket_connection.recv()
-                    response = json.loads(message)
-                    await self._handle_response(response)
-
-                except websockets.exceptions.ConnectionClosed:
-                    logger.warning("WebSocket connection closed")
-                    break
-                except json.JSONDecodeError as e:
-                    logger.error(f"Failed to parse JSON response: {e}")
-                    continue
-                except Exception as e:
-                    logger.error(f"Error receiving message from Sarvam: {e}")
-                    break
-
-        except asyncio.CancelledError:
-            logger.debug("Message listening cancelled")
+            # Start listening for messages from the Sarvam SDK
+            # Messages will be handled via the _message_handler callback
+            await self._socket_client.start_listening()
         except Exception as e:
-            logger.error(f"Unexpected error in message listener: {e}")
-            await self.push_error(ErrorFrame(f"Message listener error: {e}"))
+            await self.push_error(error_msg=f"Sarvam receive task error: {e}", exception=e)
 
-    async def _handle_response(self, response):
-        """Handle transcription response from Sarvam.
+    async def _handle_message(self, message):
+        """Handle incoming WebSocket message from Sarvam SDK.
 
-        Handles both Saarika (transcription) and Saaras (translation) message formats.
+        Processes transcription data and VAD events from the Sarvam service.
 
         Args:
-            response: The response object from Sarvam WebSocket.
+            message: The parsed response object from Sarvam WebSocket.
         """
-        logger.debug(f"Received response: {response}")
+        logger.debug(f"Received response: {message}")
 
         try:
-            msg_type = response.get("type")
-
-            # Error handling
-            if msg_type == "error":
-                error_msg = response.get("data", {}).get("message", "Unknown error")
-                logger.error(f"Sarvam API error: {error_msg}")
-                await self.push_error(ErrorFrame(f"Sarvam API error: {error_msg}"))
-                await self._disconnect()
-                return
-
-            # Modern Saarika/Saaras message format
-            if msg_type == "speech_start":
-                await self.start_metrics()
-                logger.debug("User started speaking")
-                await self._call_event_handler("on_speech_started")
-                return
-
-            if msg_type == "speech_end":
-                logger.debug("User stopped speaking")
-                await self._call_event_handler("on_speech_ended")
-                return
-
-            if msg_type == "transcript":
-                await self.stop_ttfb_metrics()
-                # Handle both Saarika (text) and Saaras (text + text_translated)
-                transcript = response.get("text") or response.get("text_translated") or ""
-                language_code = (
-                    response.get("source_language_code") or response.get("language_code") or "hi-IN"
-                )
-                language = self._map_language_code_to_enum(language_code)
-
-                if transcript.strip():
-                    await self.push_frame(
-                        TranscriptionFrame(
-                            transcript,
-                            self._user_id,
-                            time_now_iso8601(),
-                            language,
-                            result=response,
-                        )
-                    )
-                await self.stop_processing_metrics()
-                return
-
-            # Legacy format (backward compatibility)
-            if msg_type == "events":
-                parsed = EventResponse(**response)
-                signal = parsed.data.signal_type
-                timestamp = parsed.data.occured_at
+            if message.type == "events":
+                # VAD event
+                signal = message.data.signal_type
+                timestamp = message.data.occured_at
                 logger.debug(f"VAD Signal: {signal}, Occurred at: {timestamp}")
 
-                if signal == VADSignal.START:
-                    await self.start_metrics()
+                if signal == "START_SPEECH":
+                    await self._start_metrics()
                     logger.debug("User started speaking")
                     await self._call_event_handler("on_speech_started")
-                elif signal == VADSignal.END:
-                    logger.debug("User stopped speaking")
-                    await self._call_event_handler("on_speech_ended")
-                return
+                    await self.broadcast_frame(UserStartedSpeakingFrame)
+                    await self.push_interruption_task_frame_and_wait()
 
-            if msg_type == "data":
-                await self.stop_ttfb_metrics()
-                parsed = TranscriptionResponse(**response)
-                transcript = parsed.data.transcript
-                language_code = parsed.data.language_code or "hi-IN"
-                language = self._map_language_code_to_enum(language_code)
+                elif signal == "END_SPEECH":
+                    logger.debug("User stopped speaking")
+                    await self._call_event_handler("on_speech_stopped")
+                    await self.broadcast_frame(UserStoppedSpeakingFrame)
+
+            elif message.type == "data":
+                transcript = message.data.transcript
+                language_code = message.data.language_code
+                # Prefer language from message (auto-detected for translate models). Fallback to configured.
+                if language_code:
+                    language = self._map_language_code_to_enum(language_code)
+                elif self._language_string:
+                    language = self._map_language_code_to_enum(self._language_string)
+                else:
+                    language = Language.HI_IN
+
+                # Emit utterance end event
+                await self._call_event_handler("on_utterance_end")
 
                 if transcript and transcript.strip():
+                    # Record tracing for this transcription event
+                    await self._handle_transcription(transcript, True, language)
                     await self.push_frame(
                         TranscriptionFrame(
                             transcript,
                             self._user_id,
                             time_now_iso8601(),
                             language,
-                            result=response,
+                            result=(message.dict() if hasattr(message, "dict") else str(message)),
                         )
                     )
+
                 await self.stop_processing_metrics()
-                return
 
         except Exception as e:
-            logger.error(f"Error handling Sarvam response: {e}")
-            await self.push_error(ErrorFrame(f"Failed to handle response: {e}"))
+            await self.push_error(error_msg=f"Failed to handle message: {e}", exception=e)
+            await self.stop_all_metrics()
+
+    @traced_stt
+    async def _handle_transcription(
+        self, transcript: str, is_final: bool, language: Optional[Language] = None
+    ):
+        """Handle a transcription result with tracing.
+
+        This method is decorated with @traced_stt for observability.
+        """
+        pass
 
     def _map_language_code_to_enum(self, language_code: str) -> Language:
-        """Map Sarvam language code (e.g., "hi-IN") to pipecat Language enum."""
-        logger.debug(f"Audio language detected as: {language_code}")
+        """Map Sarvam language code to pipecat Language enum."""
         mapping = {
             "bn-IN": Language.BN_IN,
             "gu-IN": Language.GU_IN,
@@ -534,7 +600,6 @@ class SarvamSTTService(STTService):
         }
         return mapping.get(language_code, Language.HI_IN)
 
-    async def start_metrics(self):
-        """Start TTFB and processing metrics collection."""
-        await self.start_ttfb_metrics()
+    async def _start_metrics(self):
+        """Start processing metrics collection."""
         await self.start_processing_metrics()
