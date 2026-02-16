@@ -64,6 +64,7 @@ class RinggParrotInputParams(BaseModel):
         partial_chunk_ms: Interval in ms for partial transcription updates.
     """
 
+    api_key: str = ""
     encoding: str = "int16"
     language: str = "hi"
     punctuate: bool = False
@@ -156,7 +157,8 @@ class RinggParrotSTTService(STTService):
                 "language": self._params.language,
                 "punctuate": self._params.punctuate,
                 "partial_chunk_ms": self._params.partial_chunk_ms,
-                "prediction_method": "on_final",
+                "prediction_method": self._params.prediction_method,
+                "api_key": self._params.api_key,
             }
             await self._websocket.send(json.dumps(start_config))
 
