@@ -53,6 +53,7 @@ from pipecat.frames.frames import (
     TextFrame,
     TranscriptDropFrame,
     TranscriptionFrame,
+    TTSTextFrame,
     UserImageRawFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
@@ -1092,6 +1093,8 @@ class LLMAssistantContextAggregator(LLMContextResponseAggregator):
 
     async def _handle_text(self, frame: TextFrame):
         if not self._started:
+            return
+        if isinstance(frame, TTSTextFrame) and not frame.add_to_llm_context:
             return
 
         if self._params.expect_stripped_words:

@@ -8,6 +8,7 @@
 
 import asyncio
 from abc import abstractmethod
+from collections import deque
 from typing import (
     Any,
     AsyncGenerator,
@@ -374,7 +375,7 @@ class TTSService(AIService):
         elif isinstance(frame, TTSSpeakFrame):
             # Store if we were processing text or not so we can set it back.
             processing_text = self._processing_text
-            await self._push_tts_frames(frame.text)
+            await self._push_tts_frames(frame.text, add_to_llm_context=frame.add_to_llm_context)
             # We pause processing incoming frames because we are sending data to
             # the TTS. We pause to avoid audio overlapping.
             await self._maybe_pause_frame_processing()
@@ -472,7 +473,7 @@ class TTSService(AIService):
         if text:
             await self._push_tts_frames(text)
 
-    async def _push_tts_frames(self, text: str):
+    async def _push_tts_frames(self, text: str, *, add_to_llm_context: bool = True):
         # Remove leading newlines only
         text = text.lstrip("\n")
 
@@ -518,7 +519,7 @@ class TTSService(AIService):
         if self._push_text_frames:
             # We send the original text after the audio. This way, if we are
             # interrupted, the text is not added to the assistant context.
-            await self.push_frame(TTSTextFrame(text))
+            await self.push_frame(TTSTextFrame(text=text, add_to_llm_context=add_to_llm_context))
 
     async def _stop_frame_handler(self):
         has_started = False
@@ -554,24 +555,40 @@ class WordTTSService(TTSService):
         self._initial_word_timestamp = -1
         self._words_task = None
         self._llm_response_started: bool = False
+        self._pending_word_context_flags: deque[bool] = deque()
+        self._active_word_context_flag: bool = True
 
     def start_word_timestamps(self):
         """Start tracking word timestamps from the current time."""
         if self._initial_word_timestamp == -1:
             self._initial_word_timestamp = self.get_clock().get_time()
+            if self._pending_word_context_flags:
+                self._active_word_context_flag = self._pending_word_context_flags.popleft()
+            else:
+                self._active_word_context_flag = True
 
     def reset_word_timestamps(self):
         """Reset word timestamp tracking."""
         self._initial_word_timestamp = -1
+        self._active_word_context_flag = True
 
-    async def add_word_timestamps(self, word_times: List[Tuple[str, float]]):
+    async def add_word_timestamps(
+        self, word_times: List[Tuple[str, float] | Tuple[str, float, bool]]
+    ):
         """Add word timestamps to the processing queue.
 
         Args:
             word_times: List of (word, timestamp) tuples where timestamp is in seconds.
         """
-        for word, timestamp in word_times:
-            await self._words_queue.put((word, seconds_to_nanoseconds(timestamp)))
+        for item in word_times:
+            if len(item) == 3:
+                word, timestamp, add_to_llm_context = item
+            else:
+                word, timestamp = item
+                add_to_llm_context = True
+            await self._words_queue.put(
+                (word, seconds_to_nanoseconds(timestamp), add_to_llm_context)
+            )
 
     async def start(self, frame: StartFrame):
         """Start the word TTS service.
@@ -618,6 +635,7 @@ class WordTTSService(TTSService):
         await super()._handle_interruption(frame, direction)
         self._llm_response_started = False
         self.reset_word_timestamps()
+        self._pending_word_context_flags.clear()
 
     def _create_words_task(self):
         if not self._words_task:
@@ -633,7 +651,7 @@ class WordTTSService(TTSService):
         last_pts = 0
         while True:
             frame = None
-            (word, timestamp) = await self._words_queue.get()
+            (word, timestamp, add_to_llm_context) = await self._words_queue.get()
             if word == "Reset" and timestamp == 0:
                 self.reset_word_timestamps()
                 if self._llm_response_started:
@@ -644,12 +662,21 @@ class WordTTSService(TTSService):
                 frame = TTSStoppedFrame()
                 frame.pts = last_pts
             else:
-                frame = TTSTextFrame(word)
+                frame = TTSTextFrame(
+                    text=word,
+                    add_to_llm_context=add_to_llm_context and self._active_word_context_flag,
+                )
                 frame.pts = self._initial_word_timestamp + timestamp
             if frame:
                 last_pts = frame.pts
                 await self.push_frame(frame)
             self._words_queue.task_done()
+
+    async def _push_tts_frames(self, text: str, *, add_to_llm_context: bool = True):
+        normalized_text = text.lstrip("\n")
+        if normalized_text.strip() and normalized_text != '"':
+            self._pending_word_context_flags.append(add_to_llm_context)
+        await super()._push_tts_frames(text, add_to_llm_context=add_to_llm_context)
 
 
 class WebsocketTTSService(TTSService, WebsocketService):

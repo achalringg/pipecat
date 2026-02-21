@@ -20,22 +20,22 @@ from loguru import logger
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
+    EndDTMFCaptureFrame,
     Frame,
     FunctionCallInProgressFrame,
     FunctionCallResultFrame,
     InputAudioRawFrame,
     InterimTranscriptionFrame,
     InterruptionFrame,
+    StartDTMFCaptureFrame,
     StartFrame,
     StartInterruptionFrame,
-    StartDTMFCaptureFrame,
     STTMuteFrame,
     TranscriptionFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
     VADUserStartedSpeakingFrame,
     VADUserStoppedSpeakingFrame,
-    EndDTMFCaptureFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
@@ -54,6 +54,7 @@ class STTMuteStrategy(Enum):
         FUNCTION_CALL: Mute STT during function calls to prevent interruptions.
         ALWAYS: Always mute STT when the bot is speaking.
         CUSTOM: Use a custom callback to determine muting logic dynamically.
+        BOT_ONLY: Permanently mute user STT. Only the bot speaks; user input is always ignored.
     """
 
     FIRST_SPEECH = "first_speech"
@@ -62,6 +63,7 @@ class STTMuteStrategy(Enum):
     ALWAYS = "always"
     CUSTOM = "custom"
     DTMF_CAPTURE = "dtmf_capture"
+    BOT_ONLY = "bot_only"
 
 
 @dataclass
@@ -98,6 +100,10 @@ class STTMuteConfig:
         ):
             raise ValueError(
                 "MUTE_UNTIL_FIRST_BOT_COMPLETE and FIRST_SPEECH strategies should not be used together"
+            )
+        if STTMuteStrategy.BOT_ONLY in self.strategies and len(self.strategies) > 1:
+            raise ValueError(
+                "BOT_ONLY strategy cannot be combined with other strategies as it permanently mutes STT"
             )
 
 
@@ -173,6 +179,9 @@ class STTMuteFilter(FrameProcessor):
                 case STTMuteStrategy.DTMF_CAPTURE:
                     if self._dtmf_capture_active:
                         return True
+
+                case STTMuteStrategy.BOT_ONLY:
+                    return True
 
         return False
 

@@ -178,8 +178,10 @@ class FastAPIWebsocketClient:
                     f"{self} exception sending data: {e.__class__.__name__} ({e}), application_state: {self._websocket.application_state}",
                     call_id=self._conversation_id,
                 )
-            # For some reason the websocket is disconnected, and we are not able to send data
-            # So let's properly handle it and disconnect the transport if it is not already disconnecting
+            # Remote side disconnected — mark as closing and trigger disconnect
+            # callback.  The callback fires perform_cleanup → task.cancel() →
+            # CancelFrame propagation.  We use create_task to avoid blocking the
+            # send path (cleanup can be slow).
             if (
                 self._websocket.application_state == WebSocketState.DISCONNECTED
                 and not self.is_closing
@@ -188,6 +190,7 @@ class FastAPIWebsocketClient:
                     "Closing already disconnected websocket!", call_id=self._conversation_id
                 )
                 self._closing = True
+                asyncio.create_task(self.trigger_client_disconnected())
 
     async def disconnect(self):
         """Disconnect the WebSocket client."""
