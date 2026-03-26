@@ -27,6 +27,7 @@ from pipecat.frames.frames import (
     StartFrame,
     StartInterruptionFrame,
     TranscriptionFrame,
+    UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
 )
 from enum import Enum
@@ -45,7 +46,7 @@ except ModuleNotFoundError as e:
     raise Exception(f"Missing module: {e}")
 
 
-STOP_MESSAGE = '{"type": "end"}'
+STOP_MESSAGE = '{"type": "reset"}' # todo : 
 
 
 class PredictionMethod(str, Enum):
@@ -377,3 +378,265 @@ class RinggParrotSTTService(STTService):
         except Exception as e:
             logger.error(f"Ringg Parrot STT receive error: {e}")
             await self.push_error(ErrorFrame(f"Ringg Parrot STT receive error: {e}"))
+
+
+class RinggParrotV2InputParams(BaseModel):
+    """Configuration parameters for Ringg Parrot STT V2 service.
+
+    Parameters:
+        api_key: API key for authentication.
+        encoding: Audio encoding format (default: int16 for PCM signed 16-bit).
+        language: Language for transcription (default: Hindi).
+        mode: Processing mode (default: on_final).
+        drop_last_chunk: Whether to drop the last audio chunk (default: False).
+    """
+
+    api_key: str = ""
+    encoding: str = "int16"
+    language: str = "hi"
+    mode: str = "on_final"
+    drop_last_chunk: bool = False
+
+
+class RinggParrotSTTV2Service(STTService):
+    """Speech-to-Text service using Ringg Parrot V2 WebSocket API.
+
+    This service connects to a Ringg Parrot STT V2 WebSocket server for real-time
+    transcription. It operates in on_final mode and forwards VAD events to the
+    server. Finalization is triggered when Pipecat's VAD detects the user stopped
+    speaking, at which point a vad_event and end message are sent.
+
+    Protocol differences from V1:
+    - Uses ``mode`` instead of ``prediction_method``
+    - Uses ``is_final`` (bool) instead of ``is_partial``
+    - Sends VAD events (user_start_speaking / user_stop_speaking) to the server
+    - Supports ``drop_last_chunk`` parameter
+    - Server responds with ``ack`` (not ``chunk``) and ``pong`` (not ``keepalive``)
+    """
+
+    def __init__(
+        self,
+        *,
+        url: str = "ws://43.204.215.249:7860/v1/audio/stream",
+        sample_rate: Optional[int] = 16000,
+        params: Optional[RinggParrotV2InputParams] = None,
+        **kwargs,
+    ):
+        super().__init__(sample_rate=sample_rate, **kwargs)
+        params = params or RinggParrotV2InputParams()
+
+        self._url = url
+        self._params = params
+        self._websocket = None
+        self._receive_task = None
+        self._client_id: Optional[str] = None
+
+        self.set_model_name("ringg-parrot-v2")
+
+    async def start(self, frame: StartFrame):
+        """Start the Ringg Parrot STT V2 websocket connection."""
+        await super().start(frame)
+        if self._websocket:
+            return
+
+        try:
+            self._websocket = await websocket_connect(self._url)
+
+            if not self._websocket:
+                logger.error(f"Unable to connect to Ringg Parrot STT V2 at {self._url}")
+                await self._call_event_handler("on_connection_error", "Connection failed")
+                return
+
+            start_config = {
+                "type": "start",
+                "sample_rate": self.sample_rate,
+                "encoding": self._params.encoding,
+                "language": self._params.language,
+                "api_key": self._params.api_key,
+                "mode": self._params.mode,
+                "drop_last_chunk": self._params.drop_last_chunk,
+            }
+            await self._websocket.send(json.dumps(start_config))
+
+            ready_response = await asyncio.wait_for(self._websocket.recv(), timeout=10.0)
+            ready_data = json.loads(ready_response)
+            logger.debug(f"Ringg Parrot STT V2: Received ready response {ready_data}")
+
+            if ready_data.get("type") != "ready":
+                error_msg = f"Unexpected response: {ready_data}"
+                logger.error(f"Ringg Parrot STT V2: {error_msg}")
+                await self._call_event_handler("on_connection_error", error_msg)
+                await self._cleanup()
+                return
+
+            self._client_id = ready_data.get("client_id")
+            logger.debug(f"Ringg Parrot STT V2 connected, client_id: {self._client_id}")
+
+            if self._websocket and not self._receive_task:
+                self._receive_task = self.create_task(self._receive_task_handler())
+
+            await self._call_event_handler("on_connected")
+
+        except asyncio.TimeoutError:
+            logger.error("Ringg Parrot STT V2: Connection timeout waiting for ready response")
+            await self._call_event_handler("on_connection_error", "Connection timeout")
+            await self._cleanup()
+        except Exception as e:
+            logger.error(f"Ringg Parrot STT V2: Connection error: {e}")
+            await self._call_event_handler("on_connection_error", str(e))
+            await self._cleanup()
+
+    async def _cleanup(self):
+        """Clean up WebSocket connection and tasks."""
+        if self._websocket:
+            try:
+                await self._websocket.close()
+            except Exception:
+                pass
+            self._websocket = None
+
+        if self._receive_task:
+            if self._receive_task != asyncio.current_task():
+                await self._receive_task
+            self._receive_task = None
+
+        self._client_id = None
+        logger.debug("Disconnected from Ringg Parrot STT V2")
+        await self._call_event_handler("on_disconnected")
+
+    async def stop(self, frame: EndFrame):
+        """Stop the Ringg Parrot STT V2 websocket connection."""
+        await super().stop(frame)
+        await self._cleanup()
+
+    async def cancel(self, frame: CancelFrame):
+        """Cancel the Ringg Parrot STT V2 websocket connection immediately."""
+        await super().cancel(frame)
+        await self._cleanup()
+
+    async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame, None]:
+        """Send audio data to Ringg Parrot STT V2 Service."""
+        await self.start_processing_metrics()
+        if self._websocket and self._websocket.state is State.OPEN:
+            try:
+                await self._websocket.send(audio)
+            except websockets.exceptions.ConnectionClosed:
+                logger.warning("Ringg Parrot STT V2: WebSocket closed while sending audio")
+            except Exception as e:
+                logger.error(f"Ringg Parrot STT V2: Error sending audio: {e}")
+        await self.stop_processing_metrics()
+
+        yield None
+
+    async def _send_vad_event(self, state: str):
+        """Send a VAD event to the server."""
+        if self._websocket and self._websocket.state is State.OPEN:
+            try:
+                msg = json.dumps({"type": "vad_event", "state": state})
+                await self._websocket.send(msg)
+                logger.debug(f"Ringg Parrot STT V2: Sent vad_event state={state}")
+            except Exception as e:
+                logger.error(f"Ringg Parrot STT V2: Error sending vad_event: {e}")
+
+    async def _send_end_message(self):
+        """Send end message to finalize current transcription."""
+        if self._websocket and self._websocket.state is State.OPEN:
+            try:
+                await self._websocket.send(STOP_MESSAGE)
+                logger.debug("Ringg Parrot STT V2: Sent end message to finalize transcription")
+            except Exception as e:
+                logger.error(f"Ringg Parrot STT V2: Error sending end message: {e}")
+
+    @traced_stt
+    async def _handle_transcription(
+        self, transcript: str, is_final: bool, language: Optional[str] = None
+    ):
+        """Handle a transcription result with tracing."""
+        pass
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        """Process frames, handling VAD events and finalization.
+
+        Handles:
+        - UserStartedSpeakingFrame: Sends vad_event(user_start_speaking)
+        - UserStoppedSpeakingFrame: Sends vad_event(user_stop_speaking) + end message
+        """
+        await super().process_frame(frame, direction)
+
+        if isinstance(frame, UserStartedSpeakingFrame):
+            await self._send_vad_event("user_start_speaking")
+        elif isinstance(frame, UserStoppedSpeakingFrame):
+            await self._send_vad_event("user_stop_speaking")
+            await self._send_end_message()
+
+    async def _receive_task_handler(self):
+        """Handle incoming messages from the V2 WebSocket server."""
+        if not self._websocket:
+            return
+
+        try:
+            async for message in self._websocket:
+                try:
+                    content = json.loads(message)
+                    logger.debug(f"content {content}")
+                except json.JSONDecodeError:
+                    logger.warning(f"Ringg Parrot STT V2: Invalid JSON: {message}")
+                    continue
+
+                msg_type = content.get("type")
+
+                if msg_type == "transcript":
+                    transcription = content.get("transcription", "")
+                    logger.debug(f"Ringg Parrot STT V2: Received transcript: {transcription}")
+                    is_final = content.get("is_final", False)
+
+                    if is_final:
+                        if transcription.strip():
+                            await self.push_frame(
+                                TranscriptionFrame(
+                                    text=transcription,
+                                    user_id=self._user_id,
+                                    timestamp=time_now_iso8601(),
+                                )
+                            )
+                            await self._handle_transcription(
+                                transcription, is_final=True, language=self._params.language
+                            )
+                            await self.stop_processing_metrics()
+                    else:
+                        if transcription.strip():
+                            await self.push_frame(
+                                InterimTranscriptionFrame(
+                                    text=transcription,
+                                    user_id=self._user_id,
+                                    timestamp=time_now_iso8601(),
+                                )
+                            )
+
+                elif msg_type == "ack":
+                    logger.debug(
+                        f"Ringg Parrot STT V2: ACK received, "
+                        f"buffered={content.get('total_buffered')}, "
+                        f"duration_ms={content.get('duration_ms')}"
+                    )
+
+                elif msg_type == "pong":
+                    logger.debug("Ringg Parrot STT V2: Pong received")
+
+                elif msg_type == "error":
+                    error_detail = content.get("detail", "Unknown error")
+                    error_code = content.get("code", "UNKNOWN")
+                    logger.error(f"Ringg Parrot STT V2 error [{error_code}]: {error_detail}")
+                    await self.push_error(ErrorFrame(f"Ringg Parrot STT V2: {error_detail}"))
+
+                elif msg_type == "ready":
+                    logger.debug(f"Ringg Parrot STT V2: Received additional ready message {content}")
+
+                else:
+                    logger.warning(f"Ringg Parrot STT V2: Unknown message type: {msg_type}")
+
+        except websockets.exceptions.ConnectionClosed:
+            logger.debug("Ringg Parrot STT V2: WebSocket connection closed")
+        except Exception as e:
+            logger.error(f"Ringg Parrot STT V2 receive error: {e}")
+            await self.push_error(ErrorFrame(f"Ringg Parrot STT V2 receive error: {e}"))
