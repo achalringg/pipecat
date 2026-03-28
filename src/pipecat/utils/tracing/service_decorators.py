@@ -443,10 +443,16 @@ def traced_llm(func: Optional[Callable] = None, *, name: Optional[str] = None) -
                                     ):
                                         params[key] = "NOT_GIVEN"
 
-                            # Add all available attributes to the span
+                            # Add all available attributes to the span.
+                            # Prefer _full_model_name (API-response-provided detailed name)
+                            # over the user-configured model_name.
+                            model_name = (
+                                getattr(self, "_full_model_name", None)
+                                or getattr(self, "model_name", "unknown")
+                            )
                             attribute_kwargs = {
                                 "service_name": service_class_name,
-                                "model": getattr(self, "model_name", "unknown"),
+                                "model": model_name,
                                 "stream": True,  # Most LLM services use streaming
                                 "parameters": params,
                             }

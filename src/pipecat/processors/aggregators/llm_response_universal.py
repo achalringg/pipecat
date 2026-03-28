@@ -13,6 +13,7 @@ LLM processing, and text-to-speech components in conversational AI pipelines.
 
 import asyncio
 import json
+import time
 from abc import abstractmethod
 from typing import Any, Dict, List, Literal, Optional, Set
 
@@ -39,6 +40,7 @@ from pipecat.frames.frames import (
     InterruptionFrame,
     LLMContextAssistantTimestampFrame,
     LLMContextFrame,
+    LLMProcessingInitiatedFrame,
     LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
     LLMMessagesAppendFrame,
@@ -50,6 +52,7 @@ from pipecat.frames.frames import (
     StartFrame,
     TextFrame,
     TranscriptionFrame,
+    TranscriptDropFrame,
     TTSTextFrame,
     UserImageRawFrame,
     UserStartedSpeakingFrame,
@@ -132,6 +135,7 @@ class LLMContextAggregator(FrameProcessor):
         Args:
             direction: The direction to push the frame (upstream or downstream).
         """
+        await self.push_frame(LLMProcessingInitiatedFrame(), direction)
         frame = self._get_context_frame()
         await self.push_frame(frame, direction)
 
@@ -234,12 +238,21 @@ class LLMUserAggregator(LLMContextAggregator):
         self._aggregation_event = asyncio.Event()
         self._aggregation_task = None
 
+        # Smart aggregation push state — enables immediate push of late
+        # transcriptions and prevents duplicate STT outputs from triggering
+        # duplicate LLM calls.
+        self._latest_final_transcript = ""
+        self._last_user_speaking_time: float = 0
+        self._last_aggregation_push_time: float = 0
+        self._pending_transcription_ids: List[int] = []
+
     async def reset(self):
         """Reset the aggregation state and interruption strategies."""
         await super().reset()
         self._was_bot_speaking = False
         self._seen_interim_results = False
         self._waiting_for_aggregation = False
+        self._pending_transcription_ids.clear()
         [await s.reset() for s in self._interruption_strategies]
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
@@ -304,12 +317,22 @@ class LLMUserAggregator(LLMContextAggregator):
         """Process the current aggregation and push it downstream."""
         aggregation = self._aggregation
         await self.reset()
+        # Notify BotSpeakingFrameMonitor to tighten VAD before LLM starts
+        await self.push_frame(LLMProcessingInitiatedFrame())
         self._context.add_message({"role": self.role, "content": aggregation})
         frame = LLMContextFrame(self._context)
         await self.push_frame(frame)
+        self._last_aggregation_push_time = time.time()
 
-    async def push_aggregation(self):
-        """Push the current aggregation based on interruption strategies and conditions."""
+    async def push_aggregation(self, trigger_interruption: bool = False):
+        """Push the current aggregation based on interruption strategies and conditions.
+
+        Args:
+            trigger_interruption: If True and no interruption strategies are
+                configured, push an InterruptionFrame to stop bot speech before
+                submitting the user message. Used by smart push logic for late
+                transcriptions that should interrupt the bot.
+        """
         if len(self._aggregation) > 0:
             if self.interruption_strategies and self._bot_speaking:
                 should_interrupt = await self._should_interrupt_based_on_strategies()
@@ -322,9 +345,12 @@ class LLMUserAggregator(LLMContextAggregator):
                     await self._process_aggregation()
                 else:
                     logger.debug("Interruption conditions not met - not pushing aggregation")
-                    # Don't process aggregation, just reset it
+                    # Don't process aggregation, discard pending transcriptions and reset
+                    await self._discard_pending_transcriptions("interruption_conditions_not_met")
                     await self.reset()
             else:
+                if trigger_interruption:
+                    await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
                 # No interruption config - normal behavior (always push aggregation)
                 await self._process_aggregation()
         # Handles the case where both the user and the bot are not speaking,
@@ -355,6 +381,21 @@ class LLMUserAggregator(LLMContextAggregator):
 
         return any([await should_interrupt(s) for s in self._interruption_strategies])
 
+    async def _discard_pending_transcriptions(self, reason: str):
+        """Notify upstream processors that pending transcripts should be dropped.
+
+        When interruption strategies reject user speech, the words were already
+        emitted to the transcript. This sends TranscriptDropFrame upstream so
+        TranscriptProcessor removes those words from the conversation transcript.
+
+        Args:
+            reason: Descriptive reason for the drop (for logging).
+        """
+        if self._pending_transcription_ids:
+            drop_frame = TranscriptDropFrame(transcript_ids=list(self._pending_transcription_ids))
+            await self.push_frame(drop_frame, FrameDirection.UPSTREAM)
+        self._pending_transcription_ids.clear()
+
     async def _start(self, frame: StartFrame):
         self._create_aggregation_task()
 
@@ -382,6 +423,13 @@ class LLMUserAggregator(LLMContextAggregator):
             await s.append_audio(frame.audio, frame.sample_rate)
 
     async def _handle_user_started_speaking(self, frame: UserStartedSpeakingFrame):
+        # Clear stale aggregation from previous utterance to prevent it from
+        # leaking into the new one. Also drop pending transcript IDs upstream.
+        if len(self._aggregation) > 0:
+            self._aggregation = ""
+            await self._discard_pending_transcriptions("user_started_speaking")
+        self._latest_final_transcript = ""
+        self._last_user_speaking_time = time.time()
         self._user_speaking = True
         self._waiting_for_aggregation = True
         self._was_bot_speaking = self._bot_speaking
@@ -393,6 +441,7 @@ class LLMUserAggregator(LLMContextAggregator):
             self._emulating_vad = False
 
     async def _handle_user_stopped_speaking(self, _: UserStoppedSpeakingFrame):
+        self._last_user_speaking_time = time.time()
         self._user_speaking = False
         # We just stopped speaking. Let's see if there's some aggregation to
         # push. If the last thing we saw is an interim transcription, let's wait
@@ -421,17 +470,64 @@ class LLMUserAggregator(LLMContextAggregator):
             return
 
         self._aggregation += f" {text}" if self._aggregation else text
+        self._pending_transcription_ids.append(frame.id)
         # We just got a final result, so let's reset interim results.
         self._seen_interim_results = False
-        # Reset aggregation timer.
-        self._aggregation_event.set()
+
+        # Smart aggregation push: when the user is NOT speaking (VAD stopped),
+        # check if this late transcription should be pushed immediately rather
+        # than waiting for the background task timeout (saves 200-500ms TTFB).
+        if not self._user_speaking:
+            time_since_stopped = time.time() - self._last_user_speaking_time
+            should_push = False
+            should_interrupt = False
+
+            # Condition 1: User stopped < 1s ago + new (non-duplicate) text.
+            # Covers normal late transcription delivery from STT.
+            if time_since_stopped < 1.0 and self._latest_final_transcript != text:
+                # If we also pushed aggregation < 1s ago, this is a rapid
+                # correction/addition — interrupt the bot's stale response.
+                if time.time() - self._last_aggregation_push_time < 1.0:
+                    should_interrupt = True
+                should_push = True
+            # Condition 2: User stopped 1-3s ago + bot silent + new text.
+            # Covers very slow STT delivery when nobody is talking.
+            elif (
+                not self._bot_speaking
+                and time_since_stopped < 3.0
+                and self._latest_final_transcript != text
+            ):
+                if time.time() - self._last_aggregation_push_time < 3.0:
+                    should_interrupt = True
+                should_push = True
+            # Condition 3: Frame metadata override from STT or upstream processor.
+            elif frame.metadata.get("push_aggregation", False):
+                should_push = True
+
+            if should_push:
+                if should_interrupt:
+                    # Single-word filter: don't interrupt bot for backchannel
+                    # utterances like "ok", "hmm", "yes".
+                    if len(self._aggregation.split()) > 1:
+                        await self.push_aggregation(should_interrupt)
+                else:
+                    await self.push_aggregation()
+            else:
+                # No immediate push — fall back to background task timeout.
+                self._aggregation_event.set()
+        else:
+            # User is still speaking — just reset the aggregation timer.
+            self._aggregation_event.set()
+
+        self._latest_final_transcript = text
 
     async def _handle_interim_transcription(self, _: InterimTranscriptionFrame):
         self._seen_interim_results = True
 
     def _create_aggregation_task(self):
-        if not self._aggregation_task:
-            self._aggregation_task = self.create_task(self._aggregation_task_handler())
+        pass
+        # if not self._aggregation_task:
+        #     self._aggregation_task = self.create_task(self._aggregation_task_handler())
 
     async def _cancel_aggregation_task(self):
         if self._aggregation_task:
@@ -510,6 +606,7 @@ class LLMUserAggregator(LLMContextAggregator):
             if self._bot_speaking and not self._params.enable_emulated_vad_interruptions:
                 # If emulated VAD interruptions are disabled and bot is speaking, ignore
                 logger.debug("Ignoring user speaking emulation, bot is speaking.")
+                await self._discard_pending_transcriptions("emulated_vad_ignored")
                 await self.reset()
             else:
                 # Either bot is not speaking, or emulated VAD interruptions are enabled
