@@ -463,7 +463,6 @@ class RinggParrotSTTV2Service(STTService):
 
             ready_response = await asyncio.wait_for(self._websocket.recv(), timeout=10.0)
             ready_data = json.loads(ready_response)
-            logger.debug(f"Ringg Parrot STT V2: Received ready response {ready_data}")
 
             if ready_data.get("type") != "ready":
                 error_msg = f"Unexpected response: {ready_data}"
@@ -473,7 +472,6 @@ class RinggParrotSTTV2Service(STTService):
                 return
 
             self._client_id = ready_data.get("client_id")
-            logger.debug(f"Ringg Parrot STT V2 connected, client_id: {self._client_id}")
 
             if self._websocket and not self._receive_task:
                 self._receive_task = self.create_task(self._receive_task_handler())
@@ -538,7 +536,6 @@ class RinggParrotSTTV2Service(STTService):
             try:
                 msg = json.dumps({"type": "vad_event", "state": state})
                 await self._websocket.send(msg)
-                logger.debug(f"Ringg Parrot STT V2: Sent vad_event state={state}")
             except Exception as e:
                 logger.error(f"Ringg Parrot STT V2: Error sending vad_event: {e}")
 
@@ -547,7 +544,6 @@ class RinggParrotSTTV2Service(STTService):
         if self._websocket and self._websocket.state is State.OPEN:
             try:
                 await self._websocket.send(RESET_MESSAGE_V2)
-                logger.debug("Ringg Parrot STT V2: Sent reset message to finalize transcription")
             except Exception as e:
                 logger.error(f"Ringg Parrot STT V2: Error sending reset message: {e}")
 
@@ -556,7 +552,6 @@ class RinggParrotSTTV2Service(STTService):
         if self._websocket and self._websocket.state is State.OPEN:
             try:
                 await self._websocket.send(END_MESSAGE_V2)
-                logger.debug("Ringg Parrot STT V2: Sent end message to finalize transcription")
             except Exception as e:
                 logger.error(f"Ringg Parrot STT V2: Error sending end message: {e}")
 
@@ -590,7 +585,6 @@ class RinggParrotSTTV2Service(STTService):
             async for message in self._websocket:
                 try:
                     content = json.loads(message)
-                    logger.debug(f"content {content}")
                 except json.JSONDecodeError:
                     logger.warning(f"Ringg Parrot STT V2: Invalid JSON: {message}")
                     continue
@@ -626,14 +620,10 @@ class RinggParrotSTTV2Service(STTService):
                             )
 
                 elif msg_type == "ack":
-                    logger.debug(
-                        f"Ringg Parrot STT V2: ACK received, "
-                        f"buffered={content.get('total_buffered')}, "
-                        f"duration_ms={content.get('duration_ms')}"
-                    )
+                    pass
 
                 elif msg_type == "pong":
-                    logger.debug("Ringg Parrot STT V2: Pong received")
+                    pass
 
                 elif msg_type == "error":
                     error_detail = content.get("detail", "Unknown error")
