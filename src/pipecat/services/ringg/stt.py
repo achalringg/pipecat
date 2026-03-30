@@ -46,7 +46,10 @@ except ModuleNotFoundError as e:
     raise Exception(f"Missing module: {e}")
 
 
-STOP_MESSAGE = '{"type": "reset"}' # todo : 
+STOP_MESSAGE = '{"type": "reset"}'
+
+RESET_MESSAGE_V2 = '{"type": "reset"}'
+END_MESSAGE_V2 = '{"type": "end"}'
 
 
 class PredictionMethod(str, Enum):
@@ -490,6 +493,7 @@ class RinggParrotSTTV2Service(STTService):
         """Clean up WebSocket connection and tasks."""
         if self._websocket:
             try:
+                await self._send_end_message()
                 await self._websocket.close()
             except Exception:
                 pass
@@ -538,11 +542,20 @@ class RinggParrotSTTV2Service(STTService):
             except Exception as e:
                 logger.error(f"Ringg Parrot STT V2: Error sending vad_event: {e}")
 
+    async def _send_reset_message(self):
+        """Send reset message to finalize current transcription."""
+        if self._websocket and self._websocket.state is State.OPEN:
+            try:
+                await self._websocket.send(RESET_MESSAGE_V2)
+                logger.debug("Ringg Parrot STT V2: Sent reset message to finalize transcription")
+            except Exception as e:
+                logger.error(f"Ringg Parrot STT V2: Error sending reset message: {e}")
+
     async def _send_end_message(self):
         """Send end message to finalize current transcription."""
         if self._websocket and self._websocket.state is State.OPEN:
             try:
-                await self._websocket.send(STOP_MESSAGE)
+                await self._websocket.send(END_MESSAGE_V2)
                 logger.debug("Ringg Parrot STT V2: Sent end message to finalize transcription")
             except Exception as e:
                 logger.error(f"Ringg Parrot STT V2: Error sending end message: {e}")
@@ -566,8 +579,7 @@ class RinggParrotSTTV2Service(STTService):
         if isinstance(frame, UserStartedSpeakingFrame):
             await self._send_vad_event("user_start_speaking")
         elif isinstance(frame, UserStoppedSpeakingFrame):
-            await self._send_vad_event("user_stop_speaking")
-            await self._send_end_message()
+            await self._send_reset_message()
 
     async def _receive_task_handler(self):
         """Handle incoming messages from the V2 WebSocket server."""
