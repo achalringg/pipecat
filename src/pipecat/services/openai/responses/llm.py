@@ -39,6 +39,7 @@ from pipecat.adapters.services.open_ai_responses_adapter import (
     OpenAIResponsesLLMInvocationParams,
 )
 from pipecat.frames.frames import (
+    ErrorFrame,
     Frame,
     LLMContextFrame,
     LLMFullResponseEndFrame,
@@ -258,9 +259,9 @@ class OpenAIResponsesLLMService(LLMService):
                 await self._process_context(context)
             except httpx.TimeoutException as e:
                 await self._call_event_handler("on_completion_timeout")
-                await self.push_error(error_msg="LLM completion timeout", exception=e)
+                await self.push_error(ErrorFrame(error=f"LLM completion timeout: {e}"))
             except Exception as e:
-                await self.push_error(error_msg=f"Error during completion: {e}", exception=e)
+                await self.push_error(ErrorFrame(error=f"Error during completion: {e}"))
             finally:
                 await self.stop_processing_metrics()
                 await self.push_frame(LLMFullResponseEndFrame())
@@ -373,8 +374,16 @@ class OpenAIResponsesLLMService(LLMService):
                 elif isinstance(event, ResponseCompletedEvent):
                     response = event.response
                     if response.usage:
-                        cached = response.usage.input_tokens_details.cached_tokens if response.usage.input_tokens_details else 0
-                        reasoning = response.usage.output_tokens_details.reasoning_tokens if response.usage.output_tokens_details else 0
+                        cached = (
+                            response.usage.input_tokens_details.cached_tokens
+                            if response.usage.input_tokens_details
+                            else 0
+                        )
+                        reasoning = (
+                            response.usage.output_tokens_details.reasoning_tokens
+                            if response.usage.output_tokens_details
+                            else 0
+                        )
                         tokens = LLMTokenUsage(
                             prompt_tokens=response.usage.input_tokens,
                             completion_tokens=response.usage.output_tokens,
@@ -421,9 +430,7 @@ class OpenAIResponsesLLMService(LLMService):
             else:
                 logger.warning(f"{self}: Unknown setting {key}, ignoring")
 
-    def _build_response_params(
-        self, invocation_params: OpenAIResponsesLLMInvocationParams
-    ) -> dict:
+    def _build_response_params(self, invocation_params: OpenAIResponsesLLMInvocationParams) -> dict:
         """Build parameters for the responses.create() call.
 
         Args:
