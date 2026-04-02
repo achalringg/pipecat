@@ -165,7 +165,11 @@ async def cleanup_connection(
             {"role": msg.role, "content": msg.content} for msg in transcript_handler.messages
         ]
     else:
-        history = context_aggregator.assistant().context.get_messages_for_persistent_storage()
+        context = context_aggregator.assistant().context
+        if hasattr(context, "get_messages_for_persistent_storage"):
+            history = context.get_messages_for_persistent_storage()
+        else:
+            history = context.get_messages()
 
     # Task 1: Store transcript first
     transcript_stored = await store_transcript(callback_call_id, history, record_locally)
