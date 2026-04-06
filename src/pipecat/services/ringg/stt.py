@@ -46,7 +46,7 @@ except ModuleNotFoundError as e:
     raise Exception(f"Missing module: {e}")
 
 
-STOP_MESSAGE = '{"type": "reset"}'
+STOP_MESSAGE = '{"type": "end"}'
 
 RESET_MESSAGE_V2 = '{"type": "reset"}'
 END_MESSAGE_V2 = '{"type": "end"}'
