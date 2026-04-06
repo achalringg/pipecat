@@ -421,7 +421,7 @@ class RinggParrotSTTV2Service(STTService):
         self,
         *,
         url: str = "ws://43.204.215.249:7860/v1/audio/stream",
-        sample_rate: Optional[int] = 16000,
+        sample_rate: Optional[int] = None,
         params: Optional[RinggParrotV2InputParams] = None,
         **kwargs,
     ):
@@ -632,7 +632,7 @@ class RinggParrotSTTV2Service(STTService):
                     await self.push_error(ErrorFrame(f"Ringg Parrot STT V2: {error_detail}"))
 
                 elif msg_type == "ready":
-                    logger.debug(f"Ringg Parrot STT V2: Received additional ready message {content}")
+                    logger.info(f"Ringg Parrot STT V2: Received additional ready message {content}")
 
                 else:
                     logger.warning(f"Ringg Parrot STT V2: Unknown message type: {msg_type}")
