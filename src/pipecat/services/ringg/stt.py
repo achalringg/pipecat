@@ -588,14 +588,14 @@ class RinggParrotSTTV2Service(STTService):
                 try:
                     content = json.loads(message)
                 except json.JSONDecodeError:
-                    logger.warning(f"Ringg Parrot STT V2: Invalid JSON: {message}")
+                    self.logger.warning(f"Ringg Parrot STT V2: Invalid JSON: {message}")
                     continue
 
                 msg_type = content.get("type")
 
                 if msg_type == "transcript":
                     transcription = content.get("transcription", "")
-                    logger.debug(f"Ringg Parrot STT V2: Received transcript: {transcription}")
+                    self.logger.debug(f"Ringg Parrot STT V2: Received transcript: {transcription}")
                     is_final = content.get("is_final", False)
 
                     if is_final:
@@ -630,17 +630,17 @@ class RinggParrotSTTV2Service(STTService):
                 elif msg_type == "error":
                     error_detail = content.get("detail", "Unknown error")
                     error_code = content.get("code", "UNKNOWN")
-                    logger.error(f"Ringg Parrot STT V2 error [{error_code}]: {error_detail}")
+                    self.logger.error(f"Ringg Parrot STT V2 error [{error_code}]: {error_detail}")
                     await self.push_error(ErrorFrame(f"Ringg Parrot STT V2: {error_detail}"))
 
                 elif msg_type == "ready":
-                    logger.info(f"Ringg Parrot STT V2: Received additional ready message {content}")
+                    self.logger.info(f"Ringg Parrot STT V2: Received additional ready message {content}")
 
                 else:
-                    logger.warning(f"Ringg Parrot STT V2: Unknown message type: {msg_type}")
+                    self.logger.warning(f"Ringg Parrot STT V2: Unknown message type: {msg_type}")
 
         except websockets.exceptions.ConnectionClosed:
-            logger.debug("Ringg Parrot STT V2: WebSocket connection closed")
+            self.logger.debug("Ringg Parrot STT V2: WebSocket connection closed")
         except Exception as e:
-            logger.error(f"Ringg Parrot STT V2 receive error: {e}")
+            self.logger.error(f"Ringg Parrot STT V2 receive error: {e}")
             await self.push_error(ErrorFrame(f"Ringg Parrot STT V2 receive error: {e}"))
