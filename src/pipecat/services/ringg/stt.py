@@ -458,7 +458,7 @@ class RinggParrotSTTV2Service(STTService):
                 "api_key": self._params.api_key,
                 "mode": self._params.mode,
                 "drop_last_chunk": self._params.drop_last_chunk,
-                "trail_sil_ms": 160,
+                "trail_sil_ms": 320,
                 "pad_first_chunk": True
             }
             await self._websocket.send(json.dumps(start_config))
