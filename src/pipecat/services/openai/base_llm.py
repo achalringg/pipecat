@@ -9,6 +9,7 @@
 import asyncio
 import base64
 import json
+import time
 from typing import Any, Dict, List, Mapping, Optional
 
 import httpx
@@ -346,6 +347,8 @@ class BaseOpenAILLMService(LLMService):
         tool_call_id = ""
 
         await self.start_ttfb_metrics()
+        _request_start_time = time.time()
+        _ttft_recorded = False
 
         # Generate chat completions using either OpenAILLMContext or universal LLMContext
         chunk_stream = await (
@@ -381,6 +384,9 @@ class BaseOpenAILLMService(LLMService):
                 continue
 
             await self.stop_ttfb_metrics()
+            if not _ttft_recorded:
+                _ttft_ms = (time.time() - _request_start_time) * 1000
+                _ttft_recorded = True
 
             if not chunk.choices[0].delta:
                 continue
@@ -422,13 +428,18 @@ class BaseOpenAILLMService(LLMService):
             ):
                 await self.push_frame(LLMTextFrame(chunk.choices[0].delta.audio["transcript"]))
 
-        # Log API-reported latency for Grafana/Loki monitoring
-        if _api_processing_ms is not None:
-            self.logger.info(
-                f"LLM_RESPONSE_METRICS | provider={type(self).__name__} | "
-                f"model={self.model_name} | api_processing_ms={_api_processing_ms} | "
-                f"x_request_id={_x_request_id or 'N/A'}"
-            )
+        # Log latency metrics for Grafana/Loki monitoring
+        _ttft_str = f"{_ttft_ms:.1f}" if _ttft_recorded else "N/A"
+        _overhead_str = "N/A"
+        if _ttft_recorded and _api_processing_ms is not None:
+            _overhead_str = f"{_ttft_ms - float(_api_processing_ms):.1f}"
+        self.logger.info(
+            f"LLM_RESPONSE_METRICS | provider={type(self).__name__} | "
+            f"model={self.model_name} | ttft_ms={_ttft_str} | "
+            f"api_processing_ms={_api_processing_ms or 'N/A'} | "
+            f"overhead_ms={_overhead_str} | "
+            f"x_request_id={_x_request_id or 'N/A'}"
+        )
 
         # if we got a function name and arguments, check to see if it's a function with
         # a registered handler. If so, run the registered callback, save the result to
