@@ -354,6 +354,14 @@ class BaseOpenAILLMService(LLMService):
             else self._stream_chat_completions_universal_context(context)
         )
 
+        # Capture API response headers for latency monitoring
+        _api_processing_ms = None
+        _x_request_id = None
+        if hasattr(chunk_stream, "response") and chunk_stream.response:
+            _h = chunk_stream.response.headers
+            _api_processing_ms = _h.get("openai-processing-ms")
+            _x_request_id = _h.get("x-request-id")
+
         async for chunk in chunk_stream:
             if chunk.usage:
                 cached_tokens = (
@@ -413,6 +421,14 @@ class BaseOpenAILLMService(LLMService):
                 "transcript"
             ):
                 await self.push_frame(LLMTextFrame(chunk.choices[0].delta.audio["transcript"]))
+
+        # Log API-reported latency for Grafana/Loki monitoring
+        if _api_processing_ms is not None:
+            self.logger.info(
+                f"LLM_RESPONSE_METRICS | provider={type(self).__name__} | "
+                f"model={self.model_name} | api_processing_ms={_api_processing_ms} | "
+                f"x_request_id={_x_request_id or 'N/A'}"
+            )
 
         # if we got a function name and arguments, check to see if it's a function with
         # a registered handler. If so, run the registered callback, save the result to
