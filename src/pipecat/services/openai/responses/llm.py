@@ -1,27 +1,21 @@
 #
-# Copyright (c) 2024–2025, Daily
+# Copyright (c) 2024-2026, Daily
 #
 # SPDX-License-Identifier: BSD 2-Clause License
 #
 
-"""OpenAI Responses API LLM service implementation.
-
-This module provides OpenAIResponsesLLMService — a parallel LLM service that uses
-the OpenAI Responses API (client.responses.create) instead of Chat Completions
-(client.chat.completions.create).
-
-Adapted from upstream pipecat-ai/pipecat PR #4074 to work with dv-pipecat's
-Dict-based settings architecture.
-"""
+"""OpenAI Responses API LLM service implementations (WebSocket and HTTP)."""
 
 import asyncio
+import hashlib
 import json
+import os
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Mapping, Optional
 
 import httpx
 from loguru import logger
-from openai import NOT_GIVEN, APITimeoutError, AsyncOpenAI, AsyncStream, DefaultAsyncHttpxClient
+from openai import NOT_GIVEN, APITimeoutError, AsyncOpenAI, DefaultAsyncHttpxClient
 from openai.types.responses import (
     ResponseCompletedEvent,
     ResponseFunctionCallArgumentsDeltaEvent,
@@ -29,7 +23,6 @@ from openai.types.responses import (
     ResponseFunctionToolCall,
     ResponseOutputItemAddedEvent,
     ResponseOutputItemDoneEvent,
-    ResponseStreamEvent,
     ResponseTextDeltaEvent,
 )
 from pydantic import BaseModel, Field
@@ -44,7 +37,6 @@ from pipecat.frames.frames import (
     LLMContextFrame,
     LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
-    LLMTextFrame,
     LLMUpdateSettingsFrame,
     WarmupLLMFrame,
 )
@@ -56,46 +48,51 @@ from pipecat.processors.aggregators.llm_response import (
 )
 from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
 from pipecat.processors.frame_processor import FrameDirection
-from pipecat.services.llm_service import FunctionCallFromLLM, LLMService
+from pipecat.services.llm_service import (
+    FunctionCallFromLLM,
+    LLMService,
+    WebsocketLLMService,
+    WebsocketReconnectedError,
+)
 from pipecat.utils.tracing.service_decorators import traced_llm
 
+try:
+    from websockets.asyncio.client import connect as websocket_connect
+    from websockets.exceptions import ConnectionClosed
+except ModuleNotFoundError as e:
+    logger.error(f"Exception: {e}")
+    logger.error("In order to use OpenAI, you need to `pip install pipecat-ai[openai]`.")
+    raise Exception(f"Missing module: {e}")
 
-class OpenAIResponsesLLMService(LLMService):
-    """OpenAI Responses API LLM service.
 
-    This service works with the universal LLMContext and LLMContextAggregatorPair.
-    It uses client.responses.create() instead of client.chat.completions.create().
+class _RetryableError(Exception):
+    """Base for errors that should trigger a retry."""
 
-    Example::
 
-        llm = OpenAIResponsesLLMService(
-            api_key=os.getenv("OPENAI_API_KEY"),
-            model="gpt-4.1",
-            system_instruction="You are a helpful assistant.",
-        )
-    """
+class _PreviousResponseNotFoundError(_RetryableError):
+    """Server could not find the previous response on this connection."""
 
-    class InputParams(BaseModel):
-        """Input parameters for OpenAI Responses API model configuration.
 
-        Parameters:
-            temperature: Sampling temperature (0.0 to 2.0).
-            top_p: Top-p (nucleus) sampling parameter (0.0 to 1.0).
-            max_completion_tokens: Maximum completion tokens to generate.
-            frequency_penalty: Penalty for frequent tokens (-2.0 to 2.0).
-            presence_penalty: Penalty for new tokens (-2.0 to 2.0).
-            seed: Random seed for deterministic outputs.
-            extra: Additional model-specific parameters (e.g., reasoning_effort).
-        """
+class _ConnectionLimitReachedError(_RetryableError):
+    """Server-side WebSocket connection lifetime limit was reached."""
 
-        temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
-        top_p: Optional[float] = Field(default=None, ge=0.0, le=1.0)
-        max_completion_tokens: Optional[int] = Field(default=None, ge=1)
-        frequency_penalty: Optional[float] = Field(default=None, ge=-2.0, le=2.0)
-        presence_penalty: Optional[float] = Field(default=None, ge=-2.0, le=2.0)
-        seed: Optional[int] = Field(default=None, ge=0)
-        extra: Optional[Dict[str, Any]] = Field(default_factory=dict)
 
+class OpenAIResponsesInputParams(BaseModel):
+    """Input parameters for OpenAI Responses API model configuration."""
+
+    temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
+    top_p: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    max_completion_tokens: Optional[int] = Field(default=None, ge=1)
+    frequency_penalty: Optional[float] = Field(default=None, ge=-2.0, le=2.0)
+    presence_penalty: Optional[float] = Field(default=None, ge=-2.0, le=2.0)
+    seed: Optional[int] = Field(default=None, ge=0)
+    extra: Optional[Dict[str, Any]] = Field(default_factory=dict)
+
+
+class _BaseOpenAIResponsesLLMService(LLMService):
+    """Shared base for OpenAI Responses HTTP and WebSocket services."""
+
+    InputParams = OpenAIResponsesInputParams
     adapter_class = OpenAIResponsesLLMAdapter
 
     def __init__(
@@ -109,37 +106,16 @@ class OpenAIResponsesLLMService(LLMService):
         default_headers: Optional[Mapping[str, str]] = None,
         system_instruction: Optional[str] = None,
         service_tier: Optional[str] = None,
-        params: Optional[InputParams] = None,
+        params: Optional[OpenAIResponsesInputParams] = None,
         retry_timeout_secs: Optional[float] = 5.0,
         retry_on_timeout: Optional[bool] = False,
         enable_warmup: bool = False,
         warmup_max_tokens: int = 16,
         **kwargs,
     ):
-        """Initialize the OpenAI Responses API LLM service.
-
-        Args:
-            model: The OpenAI model name to use (e.g., "gpt-4.1", "gpt-4o").
-            api_key: OpenAI API key. If None, uses environment variable.
-            base_url: Custom base URL for OpenAI API. If None, uses default.
-                For Azure: "https://{resource}.openai.azure.com/openai/v1/"
-            organization: OpenAI organization ID.
-            project: OpenAI project ID.
-            default_headers: Additional HTTP headers to include in requests.
-            system_instruction: System instruction/prompt for the model.
-                Maps to the 'instructions' parameter in the Responses API.
-            service_tier: Service tier to use (e.g., "auto", "flex", "priority").
-            params: Input parameters for model configuration and behavior.
-            retry_timeout_secs: Request timeout in seconds. Defaults to 5.0 seconds.
-            retry_on_timeout: Whether to retry the request once if it times out.
-            enable_warmup: Whether to enable LLM cache warmup. Defaults to False.
-            warmup_max_tokens: Max tokens for warmup request. Responses API minimum
-                is 16 (Chat Completions allows 10). Defaults to 16.
-            **kwargs: Additional arguments passed to the parent LLMService.
-        """
         super().__init__(**kwargs)
 
-        params = params or OpenAIResponsesLLMService.InputParams()
+        params = params or self.InputParams()
 
         self._settings = {
             "temperature": params.temperature,
@@ -156,6 +132,7 @@ class OpenAIResponsesLLMService(LLMService):
         self._retry_on_timeout = retry_on_timeout
         self._enable_warmup = enable_warmup
         self._warmup_max_tokens = warmup_max_tokens
+        self._api_key = api_key or os.getenv("OPENAI_API_KEY")
 
         self._full_model_name = None
         self.set_model_name(model)
@@ -178,18 +155,6 @@ class OpenAIResponsesLLMService(LLMService):
         project=None,
         default_headers=None,
     ) -> AsyncOpenAI:
-        """Create an AsyncOpenAI client instance.
-
-        Args:
-            api_key: OpenAI API key.
-            base_url: Custom base URL for the API.
-            organization: OpenAI organization ID.
-            project: OpenAI project ID.
-            default_headers: Additional HTTP headers.
-
-        Returns:
-            Configured AsyncOpenAI client instance.
-        """
         return AsyncOpenAI(
             api_key=api_key,
             base_url=base_url,
@@ -212,16 +177,6 @@ class OpenAIResponsesLLMService(LLMService):
         user_params: LLMUserAggregatorParams = LLMUserAggregatorParams(),
         assistant_params: LLMAssistantAggregatorParams = LLMAssistantAggregatorParams(),
     ) -> LLMContextAggregatorPair:
-        """Create a universal context aggregator pair for this service.
-
-        Args:
-            context: The LLM context to create an aggregator for.
-            user_params: Parameters for user message aggregation.
-            assistant_params: Parameters for assistant message aggregation.
-
-        Returns:
-            A LLMContextAggregatorPair instance.
-        """
         return LLMContextAggregatorPair(
             context,
             user_params=user_params,
@@ -229,16 +184,329 @@ class OpenAIResponsesLLMService(LLMService):
         )
 
     def can_generate_metrics(self) -> bool:
-        """Check if this service can generate processing metrics."""
         return True
 
-    async def process_frame(self, frame: Frame, direction: FrameDirection):
-        """Process frames for LLM completion requests.
+    async def _update_settings(self, settings: Mapping[str, Any]):
+        for key, value in settings.items():
+            if key in self._settings:
+                logger.info(f"{self}: Updating setting {key} to: [{value}]")
+                self._settings[key] = value
+            elif key == "system_instruction":
+                logger.info(f"{self}: Updating setting {key} to: [{value}]")
+                self._system_instruction = value
+            elif key == "model":
+                logger.info(f"{self}: Updating setting {key} to: [{value}]")
+                self.set_model_name(value)
+            else:
+                logger.warning(f"{self}: Unknown setting {key}, ignoring")
 
-        Args:
-            frame: The frame to process.
-            direction: The direction of frame processing.
-        """
+    def _build_response_params(self, invocation_params: OpenAIResponsesLLMInvocationParams) -> dict:
+        params: Dict[str, Any] = {
+            "model": self.model_name,
+            "stream": True,
+            "store": False,
+            "input": invocation_params["input"],
+        }
+
+        if "instructions" in invocation_params:
+            params["instructions"] = invocation_params["instructions"]
+
+        temperature = self._settings.get("temperature")
+        if isinstance(temperature, (int, float)):
+            params["temperature"] = temperature
+
+        top_p = self._settings.get("top_p")
+        if isinstance(top_p, (int, float)):
+            params["top_p"] = top_p
+
+        max_completion_tokens = self._settings.get("max_completion_tokens")
+        if isinstance(max_completion_tokens, int):
+            params["max_output_tokens"] = max_completion_tokens
+
+        frequency_penalty = self._settings.get("frequency_penalty")
+        if isinstance(frequency_penalty, (int, float)):
+            params["frequency_penalty"] = frequency_penalty
+
+        presence_penalty = self._settings.get("presence_penalty")
+        if isinstance(presence_penalty, (int, float)):
+            params["presence_penalty"] = presence_penalty
+
+        seed = self._settings.get("seed")
+        if isinstance(seed, int):
+            params["seed"] = seed
+
+        if self._service_tier is not None:
+            params["service_tier"] = self._service_tier
+
+        tools = invocation_params.get("tools")
+        if tools is not None and not isinstance(tools, type(NOT_GIVEN)):
+            params["tools"] = tools
+
+        tool_choice = invocation_params.get("tool_choice")
+        if tool_choice is not None and not isinstance(tool_choice, type(NOT_GIVEN)):
+            params["tool_choice"] = tool_choice
+
+        extra = self._settings.get("extra", {})
+        if extra:
+            params.update(extra)
+
+        return params
+
+    async def run_inference(
+        self,
+        context: LLMContext,
+        max_tokens: Optional[int] = None,
+        system_instruction: Optional[str] = None,
+    ) -> Optional[str]:
+        adapter: OpenAIResponsesLLMAdapter = self.get_llm_adapter()
+        effective_instruction = system_instruction or self._system_instruction
+        invocation_params = adapter.get_llm_invocation_params(
+            context, system_instruction=effective_instruction
+        )
+
+        params = self._build_response_params(invocation_params)
+        params["stream"] = False
+
+        if max_tokens is not None:
+            params["max_output_tokens"] = max_tokens
+
+        response = await self._client.responses.create(**params)
+        return response.output_text
+
+    async def _handle_warmup_frame(self, frame: WarmupLLMFrame):
+        if not self._enable_warmup:
+            self.logger.debug("LLM warmup is disabled, skipping")
+            return
+
+        try:
+            adapter: OpenAIResponsesLLMAdapter = self.get_llm_adapter()
+            warmup_context = LLMContext(messages=frame.messages)
+            invocation_params = adapter.get_llm_invocation_params(
+                warmup_context, system_instruction=self._system_instruction
+            )
+
+            warmup_params: Dict[str, Any] = {
+                "model": self.model_name,
+                "input": invocation_params["input"],
+                "stream": False,
+                "store": False,
+                "max_output_tokens": self._warmup_max_tokens,
+            }
+
+            if "instructions" in invocation_params:
+                warmup_params["instructions"] = invocation_params["instructions"]
+
+            await self._client.responses.create(**warmup_params)
+            self.logger.info("LLM cache warmed successfully via Responses API")
+        except Exception as e:
+            self.logger.error(f"Failed to warm LLM cache: {e}")
+
+    def _process_function_calls(
+        self,
+        context: LLMContext,
+        function_calls: Dict[str, Dict[str, str]],
+    ) -> List[FunctionCallFromLLM]:
+        fc_list: List[FunctionCallFromLLM] = []
+        for _, fc in function_calls.items():
+            try:
+                arguments = json.loads(fc["arguments"]) if fc["arguments"] else {}
+            except json.JSONDecodeError:
+                logger.warning(
+                    f"{self}: Failed to parse function call arguments: {fc['arguments']}"
+                )
+                arguments = {}
+
+            fc_list.append(
+                FunctionCallFromLLM(
+                    context=context,
+                    tool_call_id=fc["call_id"],
+                    function_name=fc["name"],
+                    arguments=arguments,
+                )
+            )
+        return fc_list
+
+
+class OpenAIResponsesLLMService(WebsocketLLMService, _BaseOpenAIResponsesLLMService):
+    """OpenAI Responses service using WebSocket transport."""
+
+    InputParams = OpenAIResponsesInputParams
+
+    def __init__(
+        self,
+        *,
+        ws_url: str = "wss://api.openai.com/v1/responses",
+        reconnect_on_error: bool = True,
+        **kwargs,
+    ):
+        _BaseOpenAIResponsesLLMService.__init__(self, **kwargs)
+        WebsocketLLMService.__init__(self, reconnect_on_error=reconnect_on_error)
+
+        self._ws_url = ws_url
+        self._previous_response_id: Optional[str] = None
+        self._previous_input_hash: Optional[str] = None
+        self._previous_input_length: Optional[int] = None
+        self._previous_response_output: Optional[list] = None
+        self._current_response_id: Optional[str] = None
+        self._cancel_pending_response = False
+        self._needs_drain = False
+
+    async def _connect_websocket(self):
+        try:
+            if self._websocket:
+                return
+
+            self._websocket = await websocket_connect(
+                uri=self._ws_url,
+                additional_headers={"Authorization": f"Bearer {self._api_key}"},
+            )
+        except Exception as e:
+            self._websocket = None
+            await self.push_error(ErrorFrame(error=f"Error connecting to WebSocket: {e}"))
+
+    async def _disconnect_websocket(self):
+        try:
+            await self.stop_all_metrics()
+            if self._websocket:
+                await self._websocket.close()
+        except Exception as e:
+            await self.push_error(ErrorFrame(error=f"Error disconnecting from WebSocket: {e}"))
+        finally:
+            self._websocket = None
+            self._clear_previous_response_state()
+            self._clear_cancellation_state()
+
+    @staticmethod
+    def _hash_input_items(items: list) -> str:
+        return hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()
+
+    def _apply_previous_response_optimization(self, params: dict, full_input: list) -> dict:
+        if self._previous_response_id is None:
+            logger.debug(f"{self}: Sending full context ({len(full_input)} items)")
+            return params
+
+        if (
+            self._previous_input_length is None
+            or self._previous_input_hash is None
+            or len(full_input) <= self._previous_input_length
+        ):
+            logger.debug(f"{self}: Sending full context ({len(full_input)} items)")
+            return params
+
+        prefix = full_input[: self._previous_input_length]
+        prefix_hash = self._hash_input_items(prefix)
+        if prefix_hash != self._previous_input_hash:
+            logger.debug(f"{self}: Sending full context ({len(full_input)} items)")
+            return params
+
+        items_after_prefix = full_input[self._previous_input_length :]
+        response_output = self._previous_response_output or []
+
+        if not self._starts_with_response_output(items_after_prefix, response_output):
+            logger.debug(f"{self}: Sending full context ({len(full_input)} items)")
+            return params
+
+        params["input"] = items_after_prefix[len(response_output) :]
+        params["previous_response_id"] = self._previous_response_id
+        logger.debug(
+            f"{self}: Sending incremental context via previous_response_id "
+            f"({len(params['input'])} new items)"
+        )
+        return params
+
+    @staticmethod
+    def _starts_with_response_output(items: list, response_output: list) -> bool:
+        if len(items) < len(response_output):
+            return False
+
+        for output_item, input_item in zip(response_output, items):
+            output_type = output_item.get("type")
+            if output_type == "message":
+                if input_item.get("role") != output_item.get("role", "assistant"):
+                    return False
+
+                output_content = output_item.get("content", [])
+                if isinstance(output_content, list):
+                    output_text = "".join(
+                        part.get("text", "")
+                        for part in output_content
+                        if part.get("type") == "output_text"
+                    )
+                else:
+                    output_text = str(output_content)
+
+                input_content = input_item.get("content", "")
+                if isinstance(input_content, list):
+                    input_text = "".join(
+                        part.get("text", "")
+                        for part in input_content
+                        if part.get("type") == "input_text"
+                    )
+                else:
+                    input_text = str(input_content)
+
+                if output_text != input_text:
+                    return False
+            elif output_type == "function_call":
+                if input_item.get("type") != "function_call":
+                    return False
+                if input_item.get("call_id") != output_item.get("call_id"):
+                    return False
+            else:
+                return False
+
+        return True
+
+    def _store_previous_response_state(
+        self, response_id: str, full_input: list, response_output: list
+    ):
+        self._previous_response_id = response_id
+        self._previous_input_length = len(full_input)
+        self._previous_input_hash = self._hash_input_items(full_input)
+        self._previous_response_output = response_output
+
+    def _clear_previous_response_state(self):
+        self._previous_response_id = None
+        self._previous_input_length = None
+        self._previous_input_hash = None
+        self._previous_response_output = None
+
+    def _clear_cancellation_state(self):
+        self._current_response_id = None
+        self._cancel_pending_response = False
+        self._needs_drain = False
+
+    async def _drain_cancelled_response(self):
+        if not self._websocket:
+            self._clear_cancellation_state()
+            return
+
+        logger.debug(f"{self}: Draining cancelled response events")
+        try:
+            while True:
+                raw = await asyncio.wait_for(self._websocket.recv(), timeout=5.0)
+                event = json.loads(raw)
+                event_type = event.get("type")
+
+                if event_type == "response.created" and self._cancel_pending_response:
+                    response_id = event.get("response", {}).get("id")
+                    self._cancel_pending_response = False
+                    if response_id:
+                        try:
+                            await self._ws_send(
+                                {"type": "response.cancel", "response_id": response_id}
+                            )
+                        except Exception:
+                            pass
+                    continue
+
+                if event_type in ("response.completed", "response.failed", "response.incomplete"):
+                    self._clear_cancellation_state()
+                    return
+        except (asyncio.TimeoutError, WebsocketReconnectedError, ConnectionClosed):
+            self._clear_cancellation_state()
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
 
         context = None
@@ -249,6 +517,209 @@ class OpenAIResponsesLLMService(LLMService):
             context = frame.context
         elif isinstance(frame, LLMUpdateSettingsFrame):
             await self._update_settings(frame.settings)
+            return
+        else:
+            await self.push_frame(frame, direction)
+
+        if context:
+            try:
+                await self.push_frame(LLMFullResponseStartFrame())
+                await self.start_processing_metrics()
+                await self._process_context(context)
+            except asyncio.CancelledError:
+                if self._current_response_id:
+                    try:
+                        await self._ws_send(
+                            {"type": "response.cancel", "response_id": self._current_response_id}
+                        )
+                    except Exception:
+                        pass
+                else:
+                    self._cancel_pending_response = True
+                self._current_response_id = None
+                self._needs_drain = True
+                raise
+            except Exception as e:
+                await self.push_error(ErrorFrame(error=f"Error during inference: {e}"))
+            finally:
+                await self.stop_processing_metrics()
+                await self.push_frame(LLMFullResponseEndFrame())
+
+    @traced_llm
+    async def _process_context(self, context: LLMContext):
+        if self._needs_drain:
+            await self._drain_cancelled_response()
+
+        adapter: OpenAIResponsesLLMAdapter = self.get_llm_adapter()
+        logger.debug(
+            f"{self}: Generating response from universal context "
+            f"{adapter.get_messages_for_logging(context)}"
+        )
+
+        invocation_params = adapter.get_llm_invocation_params(
+            context, system_instruction=self._system_instruction
+        )
+        full_input = invocation_params["input"]
+
+        def build_params(*, apply_optimization: bool) -> dict:
+            params = self._build_response_params(invocation_params)
+            params.pop("stream", None)
+            if apply_optimization:
+                return self._apply_previous_response_optimization(params, full_input)
+            return params
+
+        async def send_and_receive(params: dict):
+            await self._ensure_connected()
+            await self.start_ttfb_metrics()
+            await self._ws_send({"type": "response.create", **params})
+            await self._receive_response_events(context, full_input)
+
+        async def cleanup():
+            self._clear_previous_response_state()
+            await self.stop_ttfb_metrics()
+
+        try:
+            await send_and_receive(build_params(apply_optimization=True))
+            return
+        except _PreviousResponseNotFoundError:
+            logger.warning(f"{self}: previous_response_not_found, retrying with full context")
+            await cleanup()
+        except _ConnectionLimitReachedError:
+            logger.warning(f"{self}: WebSocket connection limit reached, retrying")
+            await cleanup()
+            await self._try_reconnect(report_error=self._report_error)
+        except WebsocketReconnectedError:
+            logger.warning(f"{self}: Connection recovered, retrying with full context")
+            await cleanup()
+        except Exception:
+            await cleanup()
+            raise
+
+        try:
+            await send_and_receive(build_params(apply_optimization=False))
+        except Exception:
+            await cleanup()
+            raise
+
+    async def _receive_response_events(self, context: LLMContext, full_input: list):
+        function_calls: Dict[str, Dict[str, str]] = {}
+        current_arguments: Dict[str, str] = {}
+
+        while True:
+            event = await self._ws_recv()
+            event_type = event.get("type")
+
+            if event_type == "response.created":
+                self._current_response_id = event.get("response", {}).get("id")
+                continue
+
+            if event_type == "response.output_text.delta":
+                await self.stop_ttfb_metrics()
+                await self._push_llm_text(event.get("delta", ""))
+
+            elif event_type == "response.output_item.added":
+                await self.stop_ttfb_metrics()
+                item = event.get("item", {})
+                if item.get("type") == "function_call":
+                    item_id = item.get("id", "")
+                    function_calls[item_id] = {
+                        "name": item.get("name", ""),
+                        "call_id": item.get("call_id", ""),
+                        "arguments": "",
+                    }
+                    current_arguments[item_id] = ""
+
+            elif event_type == "response.function_call_arguments.delta":
+                item_id = event.get("item_id", "")
+                if item_id in current_arguments:
+                    current_arguments[item_id] += event.get("delta", "")
+
+            elif event_type == "response.function_call_arguments.done":
+                item_id = event.get("item_id", "")
+                if item_id in function_calls:
+                    function_calls[item_id]["arguments"] = event.get("arguments", "")
+
+            elif event_type == "response.output_item.done":
+                item = event.get("item", {})
+                if item.get("type") == "function_call":
+                    item_id = item.get("id", "")
+                    if item_id in function_calls:
+                        function_calls[item_id]["name"] = item.get("name", "")
+                        function_calls[item_id]["call_id"] = item.get("call_id", "")
+                        function_calls[item_id]["arguments"] = item.get("arguments", "")
+
+            elif event_type == "response.completed":
+                response = event.get("response", {})
+                usage = response.get("usage")
+                if usage:
+                    input_details = usage.get("input_tokens_details") or {}
+                    output_details = usage.get("output_tokens_details") or {}
+                    tokens = LLMTokenUsage(
+                        prompt_tokens=usage.get("input_tokens", 0),
+                        completion_tokens=usage.get("output_tokens", 0),
+                        total_tokens=usage.get("total_tokens", 0),
+                        cache_read_input_tokens=input_details.get("cached_tokens", 0),
+                        reasoning_tokens=output_details.get("reasoning_tokens", 0),
+                    )
+                    await self.start_llm_usage_metrics(tokens)
+
+                self._full_model_name = response.get("model")
+
+                response_id = response.get("id")
+                if response_id:
+                    self._store_previous_response_state(
+                        response_id,
+                        full_input,
+                        response.get("output") or [],
+                    )
+
+                self._current_response_id = None
+                break
+
+            elif event_type in ("response.failed", "response.incomplete"):
+                response = event.get("response", {})
+                status_details = response.get("status_details") or {}
+                error_info = status_details.get("error") or {}
+                error_msg = error_info.get("message", f"Response {event_type.split('.')[-1]}")
+                self._current_response_id = None
+                await self.push_error(ErrorFrame(error=f"LLM response error: {error_msg}"))
+                break
+
+            elif event_type == "error":
+                error = event.get("error", {})
+                code = error.get("code", "")
+                message = error.get("message", "Unknown error")
+                self._current_response_id = None
+
+                if code == "previous_response_not_found":
+                    raise _PreviousResponseNotFoundError(message)
+                if code == "websocket_connection_limit_reached":
+                    raise _ConnectionLimitReachedError(message)
+
+                await self.push_error(ErrorFrame(error=f"WebSocket API error: {message}"))
+                break
+
+        if function_calls:
+            await self.run_function_calls(self._process_function_calls(context, function_calls))
+
+
+class OpenAIResponsesHttpLLMService(_BaseOpenAIResponsesLLMService):
+    """OpenAI Responses service using HTTP streaming transport."""
+
+    InputParams = OpenAIResponsesInputParams
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+
+        context = None
+        if isinstance(frame, WarmupLLMFrame):
+            asyncio.create_task(self._handle_warmup_frame(frame))
+            return
+        elif isinstance(frame, LLMContextFrame):
+            context = frame.context
+        elif isinstance(frame, LLMUpdateSettingsFrame):
+            await self._update_settings(frame.settings)
+            return
         else:
             await self.push_frame(frame, direction)
 
@@ -261,20 +732,13 @@ class OpenAIResponsesLLMService(LLMService):
                 await self._call_event_handler("on_completion_timeout")
                 await self.push_error(ErrorFrame(error=f"LLM completion timeout: {e}"))
             except Exception as e:
-                await self.push_error(ErrorFrame(error=f"Error during completion: {e}"))
+                await self.push_error(ErrorFrame(error=f"Error during inference: {e}"))
             finally:
                 await self.stop_processing_metrics()
                 await self.push_frame(LLMFullResponseEndFrame())
 
     @traced_llm
     async def _process_context(self, context: LLMContext):
-        """Process an LLM context through the Responses API.
-
-        Streams the response, handling text deltas and function calls.
-
-        Args:
-            context: The universal LLM context to process.
-        """
         adapter: OpenAIResponsesLLMAdapter = self.get_llm_adapter()
         logger.debug(
             f"{self}: Generating response from universal context "
@@ -309,36 +773,27 @@ class OpenAIResponsesLLMService(LLMService):
             await self.stop_connection_metrics(success=False, error=str(e), connection_type="http")
             raise
 
-        # Track function calls across stream events
-        function_calls: Dict[str, Dict[str, str]] = {}  # item_id -> {name, call_id, arguments}
-        current_arguments: Dict[str, str] = {}  # item_id -> accumulated arguments
+        function_calls: Dict[str, Dict[str, str]] = {}
+        current_arguments: Dict[str, str] = {}
 
-        # Ensure stream and its async iterator are closed on cancellation/exception
-        # to prevent socket leaks and uvloop crashes. Closing the iterator first
-        # cascades cleanup through nested async generators (httpx/httpcore internals),
-        # preventing uvloop's broken asyncgen finalizer from firing on Python 3.12+
-        # (MagicStack/uvloop#699).
         @asynccontextmanager
-        async def _closing(stream):
-            chunk_iter = stream.__aiter__()
+        async def _closing(response_stream):
+            chunk_iter = response_stream.__aiter__()
             try:
                 yield chunk_iter
             finally:
-                # Close the iterator first to cascade cleanup through
-                # nested async generators (httpx/httpcore internals).
                 if hasattr(chunk_iter, "aclose"):
                     await chunk_iter.aclose()
-                # Then close the stream to release HTTP resources.
-                if hasattr(stream, "close"):
-                    await stream.close()
-                elif hasattr(stream, "aclose"):
-                    await stream.aclose()
+                if hasattr(response_stream, "close"):
+                    await response_stream.close()
+                elif hasattr(response_stream, "aclose"):
+                    await response_stream.aclose()
 
         async with _closing(stream) as event_iter:
             async for event in event_iter:
                 if isinstance(event, ResponseTextDeltaEvent):
                     await self.stop_ttfb_metrics()
-                    await self.push_frame(LLMTextFrame(event.delta))
+                    await self._push_llm_text(event.delta)
 
                 elif isinstance(event, ResponseOutputItemAddedEvent):
                     await self.stop_ttfb_metrics()
@@ -393,187 +848,14 @@ class OpenAIResponsesLLMService(LLMService):
                         )
                         await self.start_llm_usage_metrics(tokens)
 
-                    # Used by @traced_llm for more detailed model name in tracing spans
                     self._full_model_name = response.model
 
-        # Process any function calls
         if function_calls:
-            fc_list: List[FunctionCallFromLLM] = []
-            for item_id, fc in function_calls.items():
-                try:
-                    arguments = json.loads(fc["arguments"]) if fc["arguments"] else {}
-                except json.JSONDecodeError:
-                    logger.warning(
-                        f"{self}: Failed to parse function call arguments: {fc['arguments']}"
-                    )
-                    arguments = {}
-                fc_list.append(
-                    FunctionCallFromLLM(
-                        context=context,
-                        tool_call_id=fc["call_id"],
-                        function_name=fc["name"],
-                        arguments=arguments,
-                    )
-                )
-            await self.run_function_calls(fc_list)
-
-    async def _update_settings(self, settings: Mapping[str, Any]):
-        """Update model settings from an LLMUpdateSettingsFrame.
-
-        Args:
-            settings: Mapping of setting names to new values.
-        """
-        for key, value in settings.items():
-            if key in self._settings:
-                logger.info(f"{self}: Updating setting {key} to: [{value}]")
-                self._settings[key] = value
-            else:
-                logger.warning(f"{self}: Unknown setting {key}, ignoring")
-
-    def _build_response_params(self, invocation_params: OpenAIResponsesLLMInvocationParams) -> dict:
-        """Build parameters for the responses.create() call.
-
-        Args:
-            invocation_params: Parameters derived from the LLM context.
-
-        Returns:
-            Dictionary of parameters for the Responses API call.
-        """
-        params: Dict[str, Any] = {
-            "model": self.model_name,
-            "stream": True,
-            "store": False,
-            "input": invocation_params["input"],
-        }
-
-        # instructions (set by the adapter when input is non-empty)
-        if "instructions" in invocation_params:
-            params["instructions"] = invocation_params["instructions"]
-
-        # Optional parameters — only include if explicitly given
-        temperature = self._settings.get("temperature")
-        if isinstance(temperature, (int, float)):
-            params["temperature"] = temperature
-
-        top_p = self._settings.get("top_p")
-        if isinstance(top_p, (int, float)):
-            params["top_p"] = top_p
-
-        max_completion_tokens = self._settings.get("max_completion_tokens")
-        if isinstance(max_completion_tokens, int):
-            params["max_output_tokens"] = max_completion_tokens
-
-        frequency_penalty = self._settings.get("frequency_penalty")
-        if isinstance(frequency_penalty, (int, float)):
-            params["frequency_penalty"] = frequency_penalty
-
-        presence_penalty = self._settings.get("presence_penalty")
-        if isinstance(presence_penalty, (int, float)):
-            params["presence_penalty"] = presence_penalty
-
-        seed = self._settings.get("seed")
-        if isinstance(seed, int):
-            params["seed"] = seed
-
-        if self._service_tier is not None:
-            params["service_tier"] = self._service_tier
-
-        # Tools
-        tools = invocation_params.get("tools")
-        if tools is not None and not isinstance(tools, type(NOT_GIVEN)):
-            params["tools"] = tools
-
-        # Tool choice (e.g., "auto", "none", "required", or {"type": "function", "name": "..."})
-        tool_choice = invocation_params.get("tool_choice")
-        if tool_choice is not None and not isinstance(tool_choice, type(NOT_GIVEN)):
-            params["tool_choice"] = tool_choice
-
-        # Extra settings (e.g., reasoning_effort, parallel_tool_calls)
-        extra = self._settings.get("extra", {})
-        if extra:
-            params.update(extra)
-
-        return params
-
-    async def run_inference(
-        self,
-        context: LLMContext,
-        max_tokens: Optional[int] = None,
-        system_instruction: Optional[str] = None,
-    ) -> Optional[str]:
-        """Run a one-shot, out-of-band inference with the given LLM context.
-
-        Args:
-            context: The LLM context containing conversation history.
-            max_tokens: Optional maximum number of tokens to generate.
-            system_instruction: Optional system instruction for this inference.
-
-        Returns:
-            The LLM's response as a string, or None if no response is generated.
-        """
-        adapter: OpenAIResponsesLLMAdapter = self.get_llm_adapter()
-        effective_instruction = system_instruction or self._system_instruction
-        invocation_params = adapter.get_llm_invocation_params(
-            context, system_instruction=effective_instruction
-        )
-
-        params = self._build_response_params(invocation_params)
-
-        # Override for non-streaming
-        params["stream"] = False
-
-        if max_tokens is not None:
-            params["max_output_tokens"] = max_tokens
-
-        response = await self._client.responses.create(**params)
-
-        return response.output_text
-
-    def _is_gpt5_model(self) -> bool:
-        """Check if the current model is a GPT-5 series model."""
-        model = (self.model_name or "").lower()
-        return model.startswith("gpt-5")
-
-    async def _handle_warmup_frame(self, frame: WarmupLLMFrame):
-        """Handle WarmupLLMFrame to prime the LLM cache via the Responses API.
-
-        Sends a minimal non-streaming request to warm up provider-side caches.
-        The response is discarded and no frames are emitted.
-
-        Args:
-            frame: WarmupLLMFrame containing the messages to cache.
-        """
-        if not self._enable_warmup:
-            self.logger.debug("LLM warmup is disabled, skipping")
-            return
-
-        try:
-            # Convert warmup messages to Responses API input format
-            adapter: OpenAIResponsesLLMAdapter = self.get_llm_adapter()
-            # Create a minimal LLMContext from warmup messages
-            warmup_context = LLMContext(messages=frame.messages)
-            invocation_params = adapter.get_llm_invocation_params(
-                warmup_context, system_instruction=self._system_instruction
-            )
-
-            warmup_params: Dict[str, Any] = {
-                "model": self.model_name,
-                "input": invocation_params["input"],
-                "stream": False,
-                "store": False,
-                "max_output_tokens": self._warmup_max_tokens,
-            }
-
-            if "instructions" in invocation_params:
-                warmup_params["instructions"] = invocation_params["instructions"]
-
-            await self._client.responses.create(**warmup_params)
-
-            self.logger.info("LLM cache warmed successfully via Responses API")
-
-        except Exception as e:
-            self.logger.error(f"Failed to warm LLM cache: {e}")
-            # Don't propagate error — warmup failure shouldn't break the bot
+            await self.run_function_calls(self._process_function_calls(context, function_calls))
 
 
-__all__ = ["OpenAIResponsesLLMService"]
+__all__ = [
+    "OpenAIResponsesHttpLLMService",
+    "OpenAIResponsesInputParams",
+    "OpenAIResponsesLLMService",
+]
