@@ -12,15 +12,15 @@ import pytest
 
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.services.openai.responses.llm import (
-    OpenAIResponsesLLMService,
+    OpenAIResponsesWebsocketLLMService,
     _ConnectionLimitReachedError,
     _PreviousResponseNotFoundError,
 )
 
 
 def _make_service(**kwargs):
-    with patch.object(OpenAIResponsesLLMService, "_create_client"):
-        service = OpenAIResponsesLLMService(api_key="test-key", **kwargs)
+    with patch.object(OpenAIResponsesWebsocketLLMService, "_create_client"):
+        service = OpenAIResponsesWebsocketLLMService(api_key="test-key", **kwargs)
         service._client = AsyncMock()
         return service
 
@@ -37,7 +37,7 @@ def _ws_events(*events):
 class TestPreviousResponseOptimization:
     def test_same_input_same_hash(self):
         items = [{"role": "user", "content": "hello"}]
-        assert OpenAIResponsesLLMService._hash_input_items(items) == OpenAIResponsesLLMService._hash_input_items(items)
+        assert OpenAIResponsesWebsocketLLMService._hash_input_items(items) == OpenAIResponsesWebsocketLLMService._hash_input_items(items)
 
     def test_matching_prefix_sends_incremental(self):
         service = _make_service()

@@ -713,7 +713,11 @@ class WebsocketLLMService(WebsocketService):
             return
         try:
             await self._websocket.send(json.dumps(message))
-        except ConnectionClosed:
+        except ConnectionClosed as e:
+            logger.error(
+                f"{self} WS closed in send: code={getattr(e, 'code', None)}, "
+                f"reason={getattr(e, 'reason', None)!r}, type={type(e).__name__}"
+            )
             if self._disconnecting:
                 return
             if await self._try_reconnect(report_error=self._report_error):
@@ -724,7 +728,11 @@ class WebsocketLLMService(WebsocketService):
         try:
             raw = await self._websocket.recv()
             return json.loads(raw)
-        except ConnectionClosed:
+        except ConnectionClosed as e:
+            logger.error(
+                f"{self} WS closed in recv: code={getattr(e, 'code', None)}, "
+                f"reason={getattr(e, 'reason', None)!r}, type={type(e).__name__}"
+            )
             if self._disconnecting:
                 raise
             if await self._try_reconnect(report_error=self._report_error):

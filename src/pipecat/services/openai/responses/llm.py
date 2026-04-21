@@ -327,7 +327,7 @@ class _BaseOpenAIResponsesLLMService(LLMService):
         return fc_list
 
 
-class OpenAIResponsesLLMService(WebsocketLLMService, _BaseOpenAIResponsesLLMService):
+class OpenAIResponsesWebsocketLLMService(WebsocketLLMService, _BaseOpenAIResponsesLLMService):
     """OpenAI Responses service using WebSocket transport."""
 
     InputParams = OpenAIResponsesInputParams
@@ -703,7 +703,7 @@ class OpenAIResponsesLLMService(WebsocketLLMService, _BaseOpenAIResponsesLLMServ
             await self.run_function_calls(self._process_function_calls(context, function_calls))
 
 
-class OpenAIResponsesHttpLLMService(_BaseOpenAIResponsesLLMService):
+class OpenAIResponsesLLMService(_BaseOpenAIResponsesLLMService):
     """OpenAI Responses service using HTTP streaming transport."""
 
     InputParams = OpenAIResponsesInputParams
@@ -855,7 +855,7 @@ class OpenAIResponsesHttpLLMService(_BaseOpenAIResponsesLLMService):
 
 
 __all__ = [
-    "OpenAIResponsesHttpLLMService",
     "OpenAIResponsesInputParams",
     "OpenAIResponsesLLMService",
+    "OpenAIResponsesWebsocketLLMService",
 ]
