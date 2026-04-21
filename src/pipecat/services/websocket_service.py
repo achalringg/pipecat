@@ -36,6 +36,45 @@ class WebsocketService(ABC):
         """
         self._websocket: Optional[websockets.WebSocketClientProtocol] = None
         self._reconnect_on_error = reconnect_on_error
+        self._disconnecting = False
+
+    async def _try_reconnect(
+        self,
+        *,
+        report_error: Callable[[ErrorFrame], Awaitable[None]],
+        max_retries: int = 3,
+    ) -> bool:
+        """Attempt to reconnect with exponential backoff.
+
+        Args:
+            report_error: Callback used to surface reconnection errors.
+            max_retries: Maximum number of reconnect attempts.
+
+        Returns:
+            True if reconnection succeeds, otherwise False.
+        """
+        if not self._reconnect_on_error:
+            return False
+
+        for retry_count in range(1, max_retries + 1):
+            try:
+                if await self._reconnect_websocket(retry_count):
+                    return True
+            except Exception as e:
+                logger.error(f"{self} reconnection attempt {retry_count} failed: {e}")
+
+            fatal = retry_count >= max_retries
+            await report_error(
+                ErrorFrame(
+                    f"{self} connection error, reconnect attempt {retry_count}/{max_retries}",
+                    fatal=fatal,
+                )
+            )
+
+            if not fatal:
+                await asyncio.sleep(exponential_backoff_time(retry_count))
+
+        return False
 
     async def _verify_connection(self) -> bool:
         """Verify the websocket connection is active and responsive.

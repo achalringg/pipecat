@@ -8,6 +8,7 @@
 
 import asyncio
 import inspect
+import json
 from dataclasses import dataclass
 from typing import (
     Any,
@@ -22,6 +23,8 @@ from typing import (
 )
 
 from loguru import logger
+from websockets.exceptions import ConnectionClosed
+from websockets.protocol import State
 
 from pipecat.adapters.base_llm_adapter import BaseLLMAdapter
 from pipecat.adapters.schemas.direct_function import DirectFunction, DirectFunctionWrapper
@@ -29,6 +32,7 @@ from pipecat.adapters.services.open_ai_adapter import OpenAILLMAdapter
 from pipecat.frames.frames import (
     CancelFrame,
     EndFrame,
+    ErrorFrame,
     Frame,
     FunctionCallCancelFrame,
     FunctionCallFromLLM,
@@ -52,6 +56,7 @@ from pipecat.processors.aggregators.llm_response import (
 from pipecat.processors.aggregators.openai_llm_context import OpenAILLMContext
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.ai_service import AIService
+from pipecat.services.websocket_service import WebsocketService
 
 # Type alias for a callable that handles LLM function calls.
 FunctionCallHandler = Callable[["FunctionCallParams"], Awaitable[None]]
@@ -517,6 +522,10 @@ class LLMService(AIService):
             FrameDirection.UPSTREAM,
         )
 
+    async def _push_llm_text(self, text: str):
+        """Push streamed LLM text downstream."""
+        await self.push_frame(LLMTextFrame(text))
+
     async def _create_sequential_runner_task(self):
         if not self._sequential_runner_task:
             self._sequential_runner_queue = asyncio.Queue()
@@ -664,3 +673,83 @@ class LLMService(AIService):
     def _function_call_task_finished(self, task: asyncio.Task):
         if task in self._function_call_tasks:
             del self._function_call_tasks[task]
+
+
+class WebsocketReconnectedError(Exception):
+    """Raised when a websocket reconnect succeeds and inference must restart."""
+
+
+class WebsocketLLMService(WebsocketService):
+    """Base mixin for websocket-backed LLM services."""
+
+    def __init__(self, *, reconnect_on_error: bool = True, **kwargs):
+        super().__init__(reconnect_on_error=reconnect_on_error, **kwargs)
+        self._register_event_handler("on_connection_error")
+
+    async def _connect(self):
+        await self._connect_websocket()
+
+    async def _disconnect(self):
+        self._disconnecting = True
+        try:
+            await self._disconnect_websocket()
+        finally:
+            self._disconnecting = False
+
+    async def start(self, frame: StartFrame):
+        await super().start(frame)
+        await self._connect()
+
+    async def stop(self, frame: EndFrame):
+        await super().stop(frame)
+        await self._disconnect()
+
+    async def cancel(self, frame: CancelFrame):
+        await super().cancel(frame)
+        await self._disconnect()
+
+    async def _ws_send(self, message: dict):
+        if self._disconnecting or not self._websocket:
+            return
+        try:
+            await self._websocket.send(json.dumps(message))
+        except ConnectionClosed as e:
+            logger.error(
+                f"{self} WS closed in send: code={getattr(e, 'code', None)}, "
+                f"reason={getattr(e, 'reason', None)!r}, type={type(e).__name__}"
+            )
+            if self._disconnecting:
+                return
+            if await self._try_reconnect(report_error=self._report_error):
+                raise WebsocketReconnectedError()
+            raise
+
+    async def _ws_recv(self) -> dict:
+        try:
+            raw = await self._websocket.recv()
+            return json.loads(raw)
+        except ConnectionClosed as e:
+            logger.error(
+                f"{self} WS closed in recv: code={getattr(e, 'code', None)}, "
+                f"reason={getattr(e, 'reason', None)!r}, type={type(e).__name__}"
+            )
+            if self._disconnecting:
+                raise
+            if await self._try_reconnect(report_error=self._report_error):
+                raise WebsocketReconnectedError()
+            raise
+
+    async def _ensure_connected(self):
+        if self._websocket and self._websocket.state is not State.CLOSED:
+            return
+        if not await self._try_reconnect(report_error=self._report_error):
+            raise ConnectionError(f"{self} failed to establish WebSocket connection")
+
+    async def _receive_messages(self):
+        raise NotImplementedError(
+            "WebsocketLLMService receives messages inline during inference"
+        )
+
+    async def _report_error(self, error: ErrorFrame):
+        await self._call_event_handler("on_connection_error", self, error.error)
+        await self.push_error(error)
