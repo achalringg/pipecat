@@ -407,7 +407,7 @@ class CartesiaTTSService(AudioContextWordTTSService):
             )
             await self._call_event_handler("on_connected")
         except Exception as e:
-            logger.error(f"{self} initialization error: {e}")
+            self.logger.error(f"{self} initialization error: {e}")
             self._websocket = None
             await self._call_event_handler("on_connection_error", f"{e}")
 

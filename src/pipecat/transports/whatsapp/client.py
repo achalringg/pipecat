@@ -348,6 +348,13 @@ class WhatsAppClient:
                 logger.debug(
                     f"Peer connection closed: {webrtc_connection.pc_id} for call {call.id}"
                 )
+                # Notify Meta to terminate the call if we initiated the disconnect
+                # (i.e. call is still in the map — Meta didn't send a terminate webhook first)
+                if call.id in self._ongoing_calls_map:
+                    try:
+                        await self._whatsapp_api.terminate_call_to_whatsapp(call.id)
+                    except Exception as e:
+                        logger.debug(f"Meta terminate API for call {call.id}: {e}")
                 # Clean up from ongoing calls map
                 self._ongoing_calls_map.pop(call.id, None)
 
@@ -388,7 +395,9 @@ class WhatsAppClient:
 
         try:
             if call.id in self._ongoing_calls_map:
-                pipecat_connection = self._ongoing_calls_map[call.id]
+                # Pop from map BEFORE disconnect so the "closed" event handler
+                # knows Meta already initiated the hangup and skips the terminate API call
+                pipecat_connection = self._ongoing_calls_map.pop(call.id)
                 logger.debug(f"Disconnecting WebRTC connection for call {call.id}")
 
                 try:
@@ -398,9 +407,6 @@ class WhatsAppClient:
                     logger.error(
                         f"Failed to disconnect WebRTC connection for call {call.id}: {disconnect_error}"
                     )
-
-                # Remove from ongoing calls map
-                self._ongoing_calls_map.pop(call.id, None)
             else:
                 logger.warning(f"Call {call.id} not found in ongoing calls map")
 

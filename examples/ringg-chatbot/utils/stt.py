@@ -14,7 +14,12 @@ from pipecat.services.gladia.stt import GladiaSTTService, language_to_gladia_lan
 from pipecat.services.google.stt import GoogleSTTService
 
 # from pipecat.services.hamsa.stt import HamsaSTTService
-from pipecat.services.ringg.stt import RinggParrotInputParams, RinggParrotSTTService
+from pipecat.services.ringg.stt import (
+    RinggParrotInputParams,
+    RinggParrotSTTService,
+    RinggParrotSTTV2Service,
+    RinggParrotV2InputParams,
+)
 from pipecat.services.speechmatics.stt import AdditionalVocabEntry, SpeechmaticsSTTService
 from pipecat.transcriptions.language import Language
 
@@ -253,6 +258,28 @@ def initialize_stt_service(
             audio_passthrough=record_locally,
         )
         logger.debug("Ringg Parrot STT initialized")
+    elif stt_provider == "ringg_v2":
+        logger.debug("Initializing Ringg Parrot STT V2")
+
+        ringg_language = Language.HI
+
+        params = RinggParrotV2InputParams(
+            encoding="int16",
+            language=ringg_language,
+            mode="on_final",
+            drop_last_chunk=False,
+        )
+
+        logger.info(
+            f"Ringg Parrot STT V2 language={ringg_language}, url={api_config.RINGG_PARROT_STT_V2_URL}"
+        )
+
+        stt = RinggParrotSTTV2Service(
+            url=api_config.RINGG_PARROT_STT_V2_URL,
+            params=params,
+            audio_passthrough=record_locally,
+        )
+        logger.debug("Ringg Parrot STT V2 initialized")
     # elif stt_provider == "hamsa":
     #     logger.debug("Initializing Hamsa STT")
 
