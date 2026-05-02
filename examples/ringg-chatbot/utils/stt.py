@@ -15,10 +15,8 @@ from pipecat.services.google.stt import GoogleSTTService
 
 # from pipecat.services.hamsa.stt import HamsaSTTService
 from pipecat.services.ringg.stt import (
-    RinggParrotInputParams,
-    RinggParrotSTTService,
-    RinggParrotSTTV2Service,
-    RinggParrotV2InputParams,
+    RinggSTTParams,
+    RinggSTTService,
 )
 from pipecat.services.speechmatics.stt import AdditionalVocabEntry, SpeechmaticsSTTService
 from pipecat.transcriptions.language import Language
@@ -236,50 +234,25 @@ def initialize_stt_service(
             # Audio passthrough is handled by SegmentedSTTService
         )
         logger.debug("ElevenLabs STT initialized")
-    elif stt_provider == "ringg":
-        logger.debug("Initializing Ringg Parrot STT")
+    elif stt_provider == "ringg" or stt_provider == "ringg_v2":
+        logger.debug("Initializing Ringg STT")
 
-        # Map language to Ringg Parrot format
+        # Map language to Ringg format
         ringg_language = Language.HI
 
-        params = RinggParrotInputParams(
+        params = RinggSTTParams(
             encoding="int16",
             language=ringg_language,
             punctuate=False, # This is False since we currently use an external model for this. We will add punct directly into the model
             partial_chunk_ms=400,
         )
 
-        logger.info(f"Ringg Parrot STT language={ringg_language}, url={api_config.RINGG_PARROT_STT_URL}")
-
-        stt = RinggParrotSTTService(
-            url=api_config.RINGG_PARROT_STT_URL,
-            sample_rate=8000,
+        stt = RinggSTTService(
+            sample_rate=None,
             params=params,
             audio_passthrough=record_locally,
         )
-        logger.debug("Ringg Parrot STT initialized")
-    elif stt_provider == "ringg_v2":
-        logger.debug("Initializing Ringg Parrot STT V2")
-
-        ringg_language = Language.HI
-
-        params = RinggParrotV2InputParams(
-            encoding="int16",
-            language=ringg_language,
-            mode="on_final",
-            drop_last_chunk=False,
-        )
-
-        logger.info(
-            f"Ringg Parrot STT V2 language={ringg_language}, url={api_config.RINGG_PARROT_STT_V2_URL}"
-        )
-
-        stt = RinggParrotSTTV2Service(
-            url=api_config.RINGG_PARROT_STT_V2_URL,
-            params=params,
-            audio_passthrough=record_locally,
-        )
-        logger.debug("Ringg Parrot STT V2 initialized")
+        logger.debug("Ringg STT initialized")
     # elif stt_provider == "hamsa":
     #     logger.debug("Initializing Hamsa STT")
 

@@ -129,6 +129,12 @@ class TransportParams(BaseModel):
     audio_out_channels: int = 1
     audio_out_bitrate: int = 96000
     audio_out_10ms_chunks: int = 4
+    # When True, flush the sub-chunk audio remainder to the transport on
+    # ``TTSStoppedFrame``. Only useful for transports with large
+    # ``audio_out_10ms_chunks`` (e.g. Knowlarity at 90 = 900ms), where the
+    # trailing remainder is audibly long. Default False keeps existing
+    # transports byte-for-byte identical.
+    flush_audio_on_tts_stop: bool = False
     audio_out_mixer: Optional[BaseAudioMixer | Mapping[Optional[str], BaseAudioMixer]] = None
     audio_out_destinations: List[str] = Field(default_factory=list)
     audio_in_enabled: bool = False

@@ -27,6 +27,7 @@ twilio==9.6.3
 kubernetes_asyncio==29.0.0
 # PyTorch CPU-only for pyrnnoise
 --extra-index-url https://download.pytorch.org/whl/cpu
+ringglabs
 torch
 torchvision
 torchaudio

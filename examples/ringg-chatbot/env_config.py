@@ -207,10 +207,6 @@ class Config(BaseSettings):
     WHISKER_SERVER_PORT: int = 9090  # Port for Whisker WebSocket server
     SARVAM_API_KEY: str = "sarvam_api_key"
 
-    # Ringg Parrot STT Configuration
-    RINGG_PARROT_STT_URL: str = "ws://13.234.40.75:8888/v1/audio/stream"
-    RINGG_PARROT_STT_V2_URL: str = "ws://43.204.215.249:7860/v1/audio/stream"
-
     # # Analyzer Pool Configuration for Turn Detection
     # ANALYZER_POOL_SIZE: int = 5  # Number of analyzer pairs to pre-warm
     # ENABLE_SMART_TURN: bool = False  # Enable Smart Turn v2 semantic turn detection

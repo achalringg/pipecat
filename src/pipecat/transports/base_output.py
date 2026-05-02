@@ -43,6 +43,7 @@ from pipecat.frames.frames import (
     StartFrame,
     SystemFrame,
     TTSAudioRawFrame,
+    TTSStoppedFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.transports.base_transport import TransportParams
@@ -337,6 +338,18 @@ class BaseOutputTransport(FrameProcessor):
             return
 
         sender = self._media_senders[frame.transport_destination]
+
+        # Opt-in trailing-audio flush. Cartesia attaches a presentation
+        # timestamp to TTSStoppedFrame, so it routes through the clock task
+        # and the audio task never sees it — leaving the sub-chunk remainder
+        # stranded in the buffer. With small chunks this is inaudible; with
+        # large chunks (Knowlarity, 900ms) it drops the last word. Gated by
+        # ``flush_audio_on_tts_stop`` so other transports stay unchanged.
+        if (
+            isinstance(frame, TTSStoppedFrame)
+            and getattr(self._params, "flush_audio_on_tts_stop", False)
+        ):
+            await sender._flush_audio_buffer()
 
         if isinstance(frame, InterruptionFrame):
             await sender.handle_interruptions(frame)
@@ -674,6 +687,34 @@ class BaseOutputTransport(FrameProcessor):
             # Speech stream case.
             elif isinstance(frame, SpeechOutputAudioRawFrame):
                 await self._maybe_bot_currently_speaking(frame)
+
+        async def _flush_audio_buffer(self, num_channels: int = 1):
+            """Emit any sub-chunk-size audio left in the accumulator.
+
+            ``handle_audio_frame`` only emits chunks of exactly
+            ``audio_chunk_size``; without an explicit flush the trailing
+            <chunk-size remainder of every utterance stays in the buffer and
+            never reaches the transport. Called on ``TTSStoppedFrame`` (i.e.
+            when the TTS service signals end of an utterance).
+            """
+            if not self._audio_buffer:
+                return
+            if not self._params.audio_out_enabled:
+                self._audio_buffer = bytearray()
+                return
+            # Use TTSAudioRawFrame so the audio task's _handle_bot_speech path
+            # still fires _bot_currently_speaking() for the trailing chunk.
+            # Otherwise large-chunk providers (Knowlarity, 900ms) don't emit
+            # a BotSpeakingFrame for the final partial chunk and the end-call
+            # inactivity check fires before playback completes.
+            chunk = TTSAudioRawFrame(
+                audio=bytes(self._audio_buffer),
+                sample_rate=self._sample_rate,
+                num_channels=num_channels,
+            )
+            chunk.transport_destination = self._destination
+            await self._audio_queue.put(chunk)
+            self._audio_buffer = bytearray()
 
         async def _handle_frame(self, frame: Frame):
             """Handle various frame types with appropriate processing.

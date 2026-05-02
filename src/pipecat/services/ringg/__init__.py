@@ -4,8 +4,14 @@
 # SPDX-License-Identifier: BSD 2-Clause License
 #
 
-"""Ringg Parrot STT service integration."""
+"""Ringg STT service integration."""
 
-from pipecat.services.ringg.stt import RinggParrotSTTService
+from pipecat.services.ringg.stt import (
+    RinggSTTParams,
+    RinggSTTService,
+)
 
-__all__ = ["RinggParrotSTTService"]
+__all__ = [
+    "RinggSTTService",
+    "RinggSTTParams",
+]

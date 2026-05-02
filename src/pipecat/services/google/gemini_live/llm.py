@@ -11,6 +11,7 @@ Gemini Live API, supporting both text and audio modalities with
 voice transcription, streaming responses, and tool usage.
 """
 
+import asyncio
 import base64
 import io
 import json
@@ -92,6 +93,7 @@ try:
         FunctionResponse,
         GenerationConfig,
         GroundingMetadata,
+        HistoryConfig,
         HttpOptions,
         LiveConnectConfig,
         LiveServerMessage,
@@ -612,6 +614,7 @@ class GeminiLiveLLMService(LLMService):
         self._bot_is_speaking = False
         self._user_audio_buffer = bytearray()
         self._user_transcription_buffer = ""
+        self._transcription_timeout_task = None
         self._last_transcription_sent = ""
         self._bot_audio_buffer = bytearray()
         self._bot_text_buffer = ""
@@ -928,6 +931,10 @@ class GeminiLiveLLMService(LLMService):
                 input_audio_transcription=AudioTranscriptionConfig(),
                 output_audio_transcription=AudioTranscriptionConfig(),
                 session_resumption=SessionResumptionConfig(handle=session_resumption_handle),
+                # Without this, newer Live models (e.g. flash-live-preview)
+                # accept the connection and our send_client_content but never
+                # generate — server only emits session-resumption pings.
+                history_config=HistoryConfig(initial_history_in_client_content=True),
             )
 
             # Add context window compression to configuration, if enabled
@@ -1026,24 +1033,26 @@ class GeminiLiveLLMService(LLMService):
                         # Reset failure counter if connection has been stable
                         self._check_and_reset_failure_counter()
 
-                        if message.server_content and message.server_content.model_turn:
+                        # Independent if-checks (not elif): a single server
+                        # message can bundle multiple fields (e.g. model_turn
+                        # together with input_transcription / output_transcription).
+                        # An elif chain would silently drop the bundled
+                        # transcripts and leave the user with bot-only output.
+                        sc = message.server_content
+                        if sc and sc.model_turn:
                             await self._handle_msg_model_turn(message)
-                        elif (
-                            message.server_content
-                            and message.server_content.turn_complete
-                            and message.usage_metadata
-                        ):
+                        if sc and sc.input_transcription:
+                            await self._handle_msg_input_transcription(message)
+                        if sc and sc.output_transcription:
+                            await self._handle_msg_output_transcription(message)
+                        if sc and sc.grounding_metadata:
+                            await self._handle_msg_grounding_metadata(message)
+                        if sc and sc.turn_complete and message.usage_metadata:
                             await self._handle_msg_turn_complete(message)
                             await self._handle_msg_usage_metadata(message)
-                        elif message.server_content and message.server_content.input_transcription:
-                            await self._handle_msg_input_transcription(message)
-                        elif message.server_content and message.server_content.output_transcription:
-                            await self._handle_msg_output_transcription(message)
-                        elif message.server_content and message.server_content.grounding_metadata:
-                            await self._handle_msg_grounding_metadata(message)
-                        elif message.tool_call:
+                        if message.tool_call:
                             await self._handle_msg_tool_call(message)
-                        elif message.session_resumption_update:
+                        if message.session_resumption_update:
                             self._handle_msg_resumption_update(message)
                 except Exception as e:
                     if not self._disconnecting:
@@ -1207,6 +1216,17 @@ class GeminiLiveLLMService(LLMService):
             await self._session.send_client_content(
                 turns=messages, turn_complete=self._inference_on_context_initialization
             )
+            # Gemini 3.x accepts the seeded context with turn_complete=True
+            # but won't actually run inference until a realtime_input event
+            # arrives. Without this nudge, the bot waits for the user's
+            # first utterance before responding (TTFB ~30s on phone). Older
+            # 2.x families (incl. native-audio-preview) generate immediately
+            # from the seed, so the nudge is gated to gemini-3*.
+            if (
+                self._inference_on_context_initialization
+                and "gemini-3" in (self._model_name or "")
+            ):
+                await self._session.send_realtime_input(text=" ")
         except Exception as e:
             await self._handle_send_error(e)
 
@@ -1388,12 +1408,41 @@ class GeminiLiveLLMService(LLMService):
         """Handle a transcription result with tracing."""
         pass
 
+    async def _push_buffered_user_transcription(
+        self, text: str, result: Optional[LiveServerMessage]
+    ):
+        await self._handle_user_transcription(text, True, self._settings["language"])
+        await self.push_frame(
+            TranscriptionFrame(
+                text=text,
+                user_id="",
+                timestamp=time_now_iso8601(),
+                result=result,
+            ),
+            FrameDirection.UPSTREAM,
+        )
+
+    async def _transcription_timeout_handler(self):
+        # Gemini Live often omits trailing punctuation (and Hindi/Arabic etc.
+        # rarely emit Western EOS markers at all), so the EOS-based split in
+        # _handle_msg_input_transcription would otherwise leave whole user
+        # utterances stranded in the buffer. Flush after a short idle window.
+        try:
+            await asyncio.sleep(0.5)
+            if self._user_transcription_buffer:
+                complete_sentence = self._user_transcription_buffer
+                self._user_transcription_buffer = ""
+                await self._push_buffered_user_transcription(complete_sentence, result=None)
+        except asyncio.CancelledError:
+            raise
+
     async def _handle_msg_input_transcription(self, message: LiveServerMessage):
         """Handle the input transcription message.
 
         Gemini Live sends user transcriptions in either single words or multi-word
         phrases. As a result, we have to aggregate the input transcription. This handler
-        aggregates into sentences, splitting on the end of sentence markers.
+        aggregates into sentences, splitting on the end of sentence markers. If no
+        punctuation arrives within a short timeout, the buffer is flushed automatically.
         """
         if not message.server_content.input_transcription:
             return
@@ -1402,6 +1451,11 @@ class GeminiLiveLLMService(LLMService):
 
         if not text:
             return
+
+        # Cancel any pending flush — fresh chunk arrived, restart the idle window.
+        if self._transcription_timeout_task:
+            await self.cancel_task(self._transcription_timeout_task)
+            self._transcription_timeout_task = None
 
         # Strip leading space from sentence starts if buffer is empty
         if text.startswith(" ") and not self._user_transcription_buffer:
@@ -1423,18 +1477,16 @@ class GeminiLiveLLMService(LLMService):
 
             # Send a TranscriptionFrame with the complete sentence
             logger.debug(f"[Transcription:user] [{complete_sentence}]")
-            await self._handle_user_transcription(
-                complete_sentence, True, self._settings["language"]
+            await self._push_buffered_user_transcription(complete_sentence, result=message)
+
+        # Buffer still has un-flushed text without an EOS marker — schedule a
+        # timeout-based flush. Subsequent chunks will cancel and reschedule.
+        if self._user_transcription_buffer:
+            self._transcription_timeout_task = self.create_task(
+                self._transcription_timeout_handler()
             )
-            await self.push_frame(
-                TranscriptionFrame(
-                    text=complete_sentence,
-                    user_id="",
-                    timestamp=time_now_iso8601(),
-                    result=message,
-                ),
-                FrameDirection.UPSTREAM,
-            )
+            # Let the event loop schedule the task before any cancellation.
+            await asyncio.sleep(0)
 
     async def _handle_msg_output_transcription(self, message: LiveServerMessage):
         """Handle the output transcription message."""
