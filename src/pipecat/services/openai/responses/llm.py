@@ -350,6 +350,9 @@ class OpenAIResponsesWebsocketLLMService(WebsocketLLMService, _BaseOpenAIRespons
         self._current_response_id: Optional[str] = None
         self._cancel_pending_response = False
         self._needs_drain = False
+        # Azure gpt-4.1 sometimes emits multiple `message` output items per
+        # response; we only stream the first one to avoid concatenated paraphrases.
+        self._first_streamed_item_id: Optional[str] = None
 
     async def _connect_websocket(self):
         try:
@@ -614,6 +617,13 @@ class OpenAIResponsesWebsocketLLMService(WebsocketLLMService, _BaseOpenAIRespons
                 continue
 
             if event_type == "response.output_text.delta":
+                item_id = event.get("item_id")
+                if self._first_streamed_item_id is None:
+                    self._first_streamed_item_id = item_id
+                elif item_id != self._first_streamed_item_id:
+                    # Azure gpt-4.1 occasionally emits a second message item
+                    # that paraphrases the first. Drop it.
+                    continue
                 await self.stop_ttfb_metrics()
                 await self._push_llm_text(event.get("delta", ""))
 
@@ -674,6 +684,7 @@ class OpenAIResponsesWebsocketLLMService(WebsocketLLMService, _BaseOpenAIRespons
                     )
 
                 self._current_response_id = None
+                self._first_streamed_item_id = None
                 break
 
             elif event_type in ("response.failed", "response.incomplete"):
@@ -682,6 +693,7 @@ class OpenAIResponsesWebsocketLLMService(WebsocketLLMService, _BaseOpenAIRespons
                 error_info = status_details.get("error") or {}
                 error_msg = error_info.get("message", f"Response {event_type.split('.')[-1]}")
                 self._current_response_id = None
+                self._first_streamed_item_id = None
                 await self.push_error(ErrorFrame(error=f"LLM response error: {error_msg}"))
                 break
 
@@ -690,6 +702,7 @@ class OpenAIResponsesWebsocketLLMService(WebsocketLLMService, _BaseOpenAIRespons
                 code = error.get("code", "")
                 message = error.get("message", "Unknown error")
                 self._current_response_id = None
+                self._first_streamed_item_id = None
 
                 if code == "previous_response_not_found":
                     raise _PreviousResponseNotFoundError(message)
@@ -775,6 +788,7 @@ class OpenAIResponsesLLMService(_BaseOpenAIResponsesLLMService):
 
         function_calls: Dict[str, Dict[str, str]] = {}
         current_arguments: Dict[str, str] = {}
+        first_streamed_item_id: Optional[str] = None
 
         @asynccontextmanager
         async def _closing(response_stream):
@@ -792,6 +806,13 @@ class OpenAIResponsesLLMService(_BaseOpenAIResponsesLLMService):
         async with _closing(stream) as event_iter:
             async for event in event_iter:
                 if isinstance(event, ResponseTextDeltaEvent):
+                    item_id = getattr(event, "item_id", None)
+                    if first_streamed_item_id is None:
+                        first_streamed_item_id = item_id
+                    elif item_id != first_streamed_item_id:
+                        # Azure gpt-4.1 occasionally emits a second message item
+                        # that paraphrases the first. Drop it.
+                        continue
                     await self.stop_ttfb_metrics()
                     await self._push_llm_text(event.delta)
 

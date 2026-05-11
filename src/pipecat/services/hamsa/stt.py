@@ -112,6 +112,7 @@ class HamsaSTTService(SegmentedSTTService):
         api_key: str,
         language: Language = Language.AR,
         eos_threshold: float = 0.3,
+        is_eos_enabled: bool = False,
         base_url: str = "https://api.tryhamsa.com",
         aiohttp_session: Optional[aiohttp.ClientSession] = None,
         **kwargs,
@@ -122,6 +123,7 @@ class HamsaSTTService(SegmentedSTTService):
         self._base_url = base_url.rstrip("/")
         self._language = language_to_hamsa_language(language) or "ar"
         self._eos_threshold = eos_threshold
+        self._is_eos_enabled = is_eos_enabled
         self._aiohttp_session = aiohttp_session
         self._endpoint = f"{self._base_url}/v1/realtime/stt"
 
@@ -129,6 +131,7 @@ class HamsaSTTService(SegmentedSTTService):
         self._settings = {
             "language": self._language,
             "eos_threshold": self._eos_threshold,
+            "is_eos_enabled": self._is_eos_enabled,
         }
 
     async def set_language(self, language: Language):
@@ -146,6 +149,12 @@ class HamsaSTTService(SegmentedSTTService):
             logger.warning(f"Language {language} not supported by Hamsa STT")
 
     @traced_stt
+    async def _handle_transcription(
+        self, transcript: str, is_final: bool, language: Optional[Language] = None
+    ):
+        """Handle a transcription result with tracing."""
+        pass
+
     @override
     async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame, None]:
         """Run speech-to-text transcription on the provided audio.
@@ -160,11 +169,13 @@ class HamsaSTTService(SegmentedSTTService):
             # Convert audio bytes to base64
             audio_b64 = base64.b64encode(audio).decode("utf-8")
 
-            # Prepare request payload
+            # Hamsa API uses camelCase keys; isEosEnabled gates EOS-based
+            # transcription mode and is required for non-empty results.
             payload = {
                 "audioBase64": audio_b64,
                 "language": self._language,
-                "eos_threshold": self._eos_threshold,
+                "isEosEnabled": self._is_eos_enabled,
+                "eosThreshold": self._eos_threshold,
             }
 
             headers = {
@@ -191,11 +202,20 @@ class HamsaSTTService(SegmentedSTTService):
                     if response.status == 200:
                         result = await response.json()
 
-                        # Extract transcribed text from response
-                        transcription = result.get("text", "").strip()
+                        # Hamsa response shape: {"success": true, "data": {"text": "..."}}
+                        # Sentinel "[THINKING]" means Hamsa wants more audio (EOS-streaming
+                        # mode); we run EOS off, but treat it as no-transcript regardless.
+                        transcription = (
+                            (result.get("data") or {}).get("text", "") or ""
+                        ).strip()
 
-                        if transcription:
+                        if transcription and transcription != "[THINKING]":
                             logger.debug(f"Hamsa STT transcription: {transcription}")
+                            await self._handle_transcription(
+                                transcription,
+                                True,
+                                Language(self._language),
+                            )
                             yield TranscriptionFrame(
                                 text=transcription,
                                 user_id="user",

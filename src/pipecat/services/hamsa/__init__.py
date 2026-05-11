@@ -5,5 +5,6 @@
 #
 
 from .stt import HamsaSTTService
+from .tts import HamsaTTSService
 
-__all__ = ["HamsaSTTService"]
+__all__ = ["HamsaSTTService", "HamsaTTSService"]

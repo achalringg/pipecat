@@ -151,9 +151,32 @@ class OpenAIRealtimeLLMService(LLMService):
         self._user_and_response_message_tuple = None
         self._pending_function_calls = {}  # Track function calls by call_id
 
+        # OpenAI Realtime PCMAudioFormat is locked to 24 kHz. Transports often
+        # feed 16 kHz (what Silero VAD requires), so we resample on the way
+        # out. Created lazily on the first frame to avoid pulling soxr in
+        # text-only sessions.
+        self._input_resampler = None
+        self._target_input_rate = self._resolve_target_input_rate()
+
         self._register_event_handler("on_conversation_item_created")
         self._register_event_handler("on_conversation_item_updated")
         self._retrieve_conversation_item_futures = {}
+
+    def _resolve_target_input_rate(self) -> int:
+        """Pick the PCM input rate the API expects, based on session format.
+
+        Defaults to 24000 (PCMAudioFormat). PCMU/PCMA carry their own rate
+        on the server side; we keep 8000 for them so resampling targets the
+        right rate.
+        """
+        sp = self._session_properties
+        fmt = sp.audio.input.format if sp.audio and sp.audio.input else None
+        if fmt is None:
+            return 24000
+        type_ = getattr(fmt, "type", None)
+        if type_ in ("audio/pcmu", "audio/pcma"):
+            return 8000
+        return getattr(fmt, "rate", 24000)
 
     def can_generate_metrics(self) -> bool:
         """Check if the service can generate usage metrics.
@@ -389,7 +412,31 @@ class OpenAIRealtimeLLMService(LLMService):
         await self.push_frame(frame, direction)
 
     async def _handle_messages_append(self, frame):
-        logger.error("!!! NEED TO IMPLEMENT MESSAGES APPEND")
+        """Forward runtime-appended messages to OpenAI's server-side conversation.
+
+        The aggregator upstream appends these messages to the *local* context,
+        but OpenAI Realtime keeps its own server-side conversation state that
+        only contains items it has acknowledged. Without forwarding them here,
+        a follow-up ResponseCreateEvent would generate a reply against the
+        old server state — e.g. an idle-warning prompt appended mid-call has
+        no effect, and the model just paraphrases its previous turn.
+
+        We skip the pre-initial case: before the first _create_response, the
+        local context still hasn't been seeded to OpenAI, so the upcoming
+        initial-history send (driven by `llm_needs_initial_messages`) will
+        flush these messages anyway. Sending them here would double-add.
+        """
+        if not self._context or self._context.llm_needs_initial_messages:
+            return
+        for msg in frame.messages or []:
+            item = self._context.from_standard_message(msg)
+            if not item:
+                continue
+            # Mark so we skip processing when OpenAI echoes it back via
+            # `conversation.item.added` — the local context already has it
+            # via the aggregator path.
+            self._messages_added_manually[item.id] = True
+            await self.send_client_event(events.ConversationItemCreateEvent(item=item))
 
     async def _handle_function_call_result(self, frame):
         item = events.ConversationItem(
@@ -508,9 +555,19 @@ class OpenAIRealtimeLLMService(LLMService):
                 await self._handle_evt_function_call_arguments_done(evt)
             elif evt.type == "error":
                 if not await self._maybe_handle_evt_retrieve_conversation_item_error(evt):
-                    await self._handle_evt_error(evt)
-                    # errors are fatal, so exit the receive loop
-                    return
+                    # Some server errors are benign races (e.g. cancelling a
+                    # response that already finished, or starting one while
+                    # another is active). Logging and continuing avoids
+                    # tearing down the WebSocket on every barge-in.
+                    if evt.error.code in (
+                        "response_cancel_not_active",
+                        "conversation_already_has_active_response",
+                    ):
+                        logger.debug(f"{self} {evt.error.message}")
+                    else:
+                        await self._handle_evt_error(evt)
+                        # errors are fatal, so exit the receive loop
+                        return
 
     @traced_openai_realtime(operation="llm_setup")
     async def _handle_evt_session_created(self, evt):
@@ -530,6 +587,18 @@ class OpenAIRealtimeLLMService(LLMService):
         # note: ttfb is faster by 1/2 RTT than ttfb as measured for other services, since we're getting
         # this event from the server
         await self.stop_ttfb_metrics()
+
+        # If a delta arrives for a different item before the previous response's
+        # BotStoppedSpeakingFrame cleared `_current_audio_response`, the size
+        # accumulator would carry over across responses and corrupt the next
+        # truncation calculation. Force-clear so we start fresh for the new item.
+        if self._current_audio_response and self._current_audio_response.item_id != evt.item_id:
+            logger.warning(
+                "Received audio delta for a new item before BotStoppedSpeakingFrame "
+                "for the previous response; clearing stale current_audio_response."
+            )
+            self._current_audio_response = None
+
         if not self._current_audio_response:
             self._current_audio_response = CurrentAudioResponse(
                 item_id=evt.item_id,
@@ -588,9 +657,16 @@ class OpenAIRealtimeLLMService(LLMService):
 
     async def _handle_evt_input_audio_transcription_delta(self, evt):
         if self._send_transcription_frames:
+            # Push UPSTREAM. Realtime pipelines (Gemini Live, OpenAI Realtime)
+            # place the user transcript processor / context aggregator on the
+            # upstream side of the LLM, since the LLM consumes audio directly
+            # and is the producer of user transcripts. Downstream of the LLM
+            # there's only TTS-bridge / output transport, which would discard
+            # this frame.
             await self.push_frame(
                 # no way to get a language code?
-                InterimTranscriptionFrame(evt.delta, "", time_now_iso8601(), result=evt)
+                InterimTranscriptionFrame(evt.delta, "", time_now_iso8601(), result=evt),
+                FrameDirection.UPSTREAM,
             )
 
     @traced_stt
@@ -609,9 +685,11 @@ class OpenAIRealtimeLLMService(LLMService):
         await self._call_event_handler("on_conversation_item_updated", evt.item_id, None)
 
         if self._send_transcription_frames:
+            # Push UPSTREAM — see comment in _handle_evt_input_audio_transcription_delta.
             await self.push_frame(
                 # no way to get a language code?
-                TranscriptionFrame(evt.transcript, "", time_now_iso8601(), result=evt)
+                TranscriptionFrame(evt.transcript, "", time_now_iso8601(), result=evt),
+                FrameDirection.UPSTREAM,
             )
             await self._handle_user_transcription(evt.transcript, True, Language.EN)
         pair = self._user_and_response_message_tuple
@@ -795,7 +873,22 @@ class OpenAIRealtimeLLMService(LLMService):
         )
 
     async def _send_user_audio(self, frame):
-        payload = base64.b64encode(frame.audio).decode("utf-8")
+        audio_bytes = frame.audio
+        frame_rate = getattr(frame, "sample_rate", None)
+        if frame_rate and frame_rate != self._target_input_rate:
+            if self._input_resampler is None:
+                from pipecat.audio.utils import create_stream_resampler
+
+                self._input_resampler = create_stream_resampler()
+            audio_bytes = await self._input_resampler.resample(
+                audio_bytes, frame_rate, self._target_input_rate
+            )
+        # Streaming resamplers buffer internally and may emit zero bytes on
+        # the first few chunks. The Realtime API rejects empty audio frames
+        # as a fatal `invalid_value` error, so drop the no-op send.
+        if not audio_bytes:
+            return
+        payload = base64.b64encode(audio_bytes).decode("utf-8")
         await self.send_client_event(events.InputAudioBufferAppendEvent(audio=payload))
 
     def create_context_aggregator(

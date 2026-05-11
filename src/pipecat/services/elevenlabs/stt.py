@@ -74,6 +74,7 @@ def language_to_elevenlabs_language(language: Language) -> Optional[str]:
         Language.BS: "bos",  # Bosnian
         Language.BG: "bul",  # Bulgarian
         Language.MY: "mya",  # Burmese
+        Language.MY_MM: "mya",  # Burmese (BCP-47 my-MM)
         Language.YUE: "yue",  # Cantonese
         Language.CA: "cat",  # Catalan
         Language.CEB: "ceb",  # Cebuano
