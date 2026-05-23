@@ -7,11 +7,13 @@
 """Bus carriers for the UI Worker protocol.
 
 These dataclasses are the on-the-bus shape that ``UIWorker`` (see
-``pipecat.workers.ui``) and the native RTVI⇄bus bridge in
-``PipelineWorker`` exchange. They are NOT the on-the-wire format the
-client sees; that lives in ``pipecat.processors.frameworks.rtvi.models``
-(``UIEventMessage``, ``UICommandMessage``, ``UIJobGroupMessage``, ...). The
-bridge translates between the two.
+``pipecat.workers.ui``) and ``PipelineWorker`` exchange. They are NOT
+the on-the-wire format the client sees; that lives in
+``pipecat.processors.frameworks.rtvi.models`` (``UIEventMessage``,
+``UICommandMessage``, ``UIJobGroupMessage``, ...). When RTVI is enabled,
+``PipelineWorker`` translates between the two: its ``on_ui_message``
+handler republishes inbound client messages onto the bus, and its
+``on_bus_message`` handler turns outbound carriers into RTVI frames.
 
 - ``BusUIEventMessage`` and ``BusUICommandMessage`` carry client
   events and server commands respectively.
@@ -31,7 +33,7 @@ from typing import Any
 
 from pipecat.bus.messages import BusDataMessage
 
-#: Internal ``event_name`` used by the UI bridge when republishing a
+#: Internal ``event_name`` used by ``PipelineWorker`` when republishing a
 #: ``ui-snapshot`` wire message onto the bus as a
 #: ``BusUIEventMessage``. ``UIWorker``'s bus dispatch matches on this
 #: name to route the snapshot into ``_latest_snapshot`` storage. The
@@ -39,7 +41,7 @@ from pipecat.bus.messages import BusDataMessage
 #: ``@ui_event`` handlers can't collide with it.
 _UI_SNAPSHOT_BUS_EVENT_NAME = "__ui_snapshot"
 
-#: Internal ``event_name`` used by the UI bridge when republishing a
+#: Internal ``event_name`` used by ``PipelineWorker`` when republishing a
 #: ``ui-cancel-job-group`` wire message onto the bus as a
 #: ``BusUIEventMessage``. ``UIWorker``'s bus dispatch matches on this
 #: name to route to ``cancel_job_group``. Internal; not part of the
@@ -51,7 +53,7 @@ _UI_CANCEL_JOB_GROUP_BUS_EVENT_NAME = "__cancel_job_group"
 class BusUIEventMessage(BusDataMessage):
     """A UI event sent from the client to a server-side worker.
 
-    Emitted by the native UI bridge in ``PipelineWorker`` when the
+    Emitted by ``PipelineWorker`` when the
     client dispatches an event via
     ``PipecatClient.sendUIEvent(event, payload)``. ``UIWorker``
     subclasses dispatch these to ``@ui_event(name)`` handlers.
@@ -69,8 +71,8 @@ class BusUIEventMessage(BusDataMessage):
 class BusUICommandMessage(BusDataMessage):
     """A UI command sent from a server-side worker to the client.
 
-    Published by ``UIWorker.send_command(name, payload)``. The native
-    UI bridge in ``PipelineWorker`` translates this to an
+    Published by ``UIWorker.send_command(name, payload)``. ``PipelineWorker``
+    (in ``on_bus_message``) translates this to an
     ``RTVIUICommandFrame(command=command_name, payload=payload)`` and
     pushes it through the pipeline.
 
@@ -93,7 +95,7 @@ class BusUICommandMessage(BusDataMessage):
 class BusUIJobGroupStartedMessage(BusDataMessage):
     """A user-facing job group has been dispatched.
 
-    Published by ``UIWorker.user_job_group(...)`` on entry. The bridge
+    Published by ``UIWorker.user_job_group(...)`` on entry. ``PipelineWorker``
     forwards it to the client as a ``ui-job-group`` envelope with
     ``kind = "group_started"``.
 
@@ -118,7 +120,7 @@ class BusUIJobUpdateMessage(BusDataMessage):
 
     Forwarded by the ``UIWorker`` whenever a worker emits a
     ``BusJobUpdateMessage`` whose ``job_id`` matches a registered user
-    job group. The bridge forwards to the client as a ``ui-job-group``
+    job group. ``PipelineWorker`` forwards to the client as a ``ui-job-group``
     envelope with ``kind = "job_update"``.
 
     Parameters:
@@ -140,7 +142,7 @@ class BusUIJobCompletedMessage(BusDataMessage):
 
     Forwarded by the ``UIWorker`` whenever a worker's
     ``BusJobResponseMessage`` arrives for a registered user job group.
-    The bridge forwards to the client as a ``ui-job-group`` envelope with
+    ``PipelineWorker`` forwards to the client as a ``ui-job-group`` envelope with
     ``kind = "job_completed"``.
 
     Parameters:
@@ -163,7 +165,7 @@ class BusUIJobGroupCompletedMessage(BusDataMessage):
     """A user-facing job group has completed.
 
     Published when ``UIWorker.user_job_group(...)`` exits, after every
-    worker has responded (or the group has been cancelled). The bridge
+    worker has responded (or the group has been cancelled). ``PipelineWorker``
     forwards to the client as a ``ui-job-group`` envelope with
     ``kind = "group_completed"``.
 

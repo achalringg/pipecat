@@ -12,9 +12,9 @@ snapshots, and server-emitted UI commands (in
 ``ReplyToolMixin`` exposing the canonical bundled reply tool
 (``answer`` + optional ``scroll_to`` / ``highlight`` / ...).
 
-The RTVI⇄bus bridge that connects a ``UIWorker`` to the client is built
-into ``PipelineWorker`` and is active whenever RTVI is enabled — there
-is no decorator or bridge to wire up.
+``PipelineWorker`` connects a ``UIWorker`` to the client whenever RTVI
+is enabled (via its ``on_ui_message`` / ``on_bus_message`` handlers) —
+there is no decorator or separate component to wire up.
 """
 
 from pipecat.bus.ui.messages import (
